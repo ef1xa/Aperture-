@@ -959,36 +959,40 @@ class GalleryViewModel(
                 return@launch
             }
 
-            val now = System.currentTimeMillis()
-            val records = candidatesToExport.mapNotNull { item ->
-                val fp = item.localFingerprint
-                if (fp.sha256.isBlank()) null
-                else ExportedGooglePhotoRecord(
-                    sha256 = fp.sha256,
-                    dHash = fp.dHash,
-                    width = fp.width,
-                    height = fp.height,
-                    sizeBytes = fp.sizeBytes,
-                    displayName = item.photo.displayName,
-                    mediaType = item.photo.mediaType,
-                    exportedAtMillis = now
-                )
-            }
-            if (records.isNotEmpty()) {
-                preferencesRepository.addExportedGooglePhotoRecords(records)
-                preferencesRepository.setLastGooglePhotosSyncMillis(now)
-            }
-
-            val launched = GooglePhotosBridge.exportPhotosToGooglePhotos(
+            val exportedCount = GooglePhotosBridge.exportPhotosToGooglePhotos(
                 context = app,
                 photos = candidatesToExport.map { it.photo }
             )
-            if (launched) {
+            if (exportedCount > 0) {
+                val now = System.currentTimeMillis()
+                val records = candidatesToExport.take(exportedCount).mapNotNull { item ->
+                    val fp = item.localFingerprint
+                    if (fp.sha256.isBlank()) null
+                    else ExportedGooglePhotoRecord(
+                        sha256 = fp.sha256,
+                        dHash = fp.dHash,
+                        width = fp.width,
+                        height = fp.height,
+                        sizeBytes = fp.sizeBytes,
+                        displayName = item.photo.displayName,
+                        mediaType = item.photo.mediaType,
+                        exportedAtMillis = now
+                    )
+                }
+                if (records.isNotEmpty()) {
+                    preferencesRepository.addExportedGooglePhotoRecords(records)
+                    preferencesRepository.setLastGooglePhotosSyncMillis(now)
+                }
+                val message = if (exportedCount < candidatesToExport.size) {
+                    "Sent $exportedCount of ${candidatesToExport.size} items to Google Photos (tap Export again for the remaining ${candidatesToExport.size - exportedCount})"
+                } else {
+                    "Sent $exportedCount item${if (exportedCount == 1) "" else "s"} to Google Photos"
+                }
                 internalState.update {
                     it.copy(
                         isSelectionMode = false,
                         selectedPhotoIds = emptySet(),
-                        statusBannerMessage = "Sent ${candidatesToExport.size} item${if (candidatesToExport.size == 1) "" else "s"} to Google Photos"
+                        statusBannerMessage = message
                     )
                 }
             } else {

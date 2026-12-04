@@ -1,11 +1,14 @@
 package com.example.data
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.TransactionTooLargeException
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
@@ -223,10 +226,32 @@ object GooglePhotosBridge {
         }.getOrNull()
     }
 
-    fun exportPhotosToGooglePhotos(context: Context, photos: List<PhotoItem>): Boolean {
-        if (photos.isEmpty()) return false
-        val shareUris = photos.mapNotNull { photo ->
-            if (photo.uri.scheme == ContentResolver.SCHEME_FILE) {
+    fun exportPhotosToGooglePhotos(context: Context, photos: List<PhotoItem>): Int {
+        if (photos.isEmpty()) return 0
+
+        val directRes = tryLaunchExportIntent(context, photos)
+        if (directRes > 0) return directRes
+
+        // Large multi-hundred item batches can exceed Android's 1MB Binder transaction limit
+        // when sending hundreds of SAF document URIs in one Intent. Retry with a safe chunk size.
+        if (photos.size > 150) {
+            val capped = photos.take(150)
+            val chunkRes = tryLaunchExportIntent(context, capped)
+            if (chunkRes > 0) {
+                AppLogger.i(
+                    AppLogCategory.GOOGLE_PHOTOS,
+                    TAG,
+                    "Exported chunk of $chunkRes/${photos.size} items to fit Binder transaction limit"
+                )
+                return chunkRes
+            }
+        }
+        return 0
+    }
+
+    private fun tryLaunchExportIntent(context: Context, photos: List<PhotoItem>): Int {
+        val resolvedPairs = photos.mapNotNull { photo ->
+            val shareUri = if (photo.uri.scheme == ContentResolver.SCHEME_FILE) {
                 val path = photo.uri.path ?: return@mapNotNull null
                 runCatching {
                     FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(path))
@@ -234,68 +259,107 @@ object GooglePhotosBridge {
             } else {
                 photo.uri
             }
+            shareUri?.let { photo to it }
         }
-        if (shareUris.isEmpty()) return false
+        if (resolvedPairs.isEmpty()) return 0
 
-        val hasPhotos = photos.any { !it.isVideo }
-        val hasVideos = photos.any { it.isVideo }
+        val shareUris = resolvedPairs.map { it.second }
+        val exportedPhotos = resolvedPairs.map { it.first }
+        val hasPhotos = exportedPhotos.any { !it.isVideo }
+        val hasVideos = exportedPhotos.any { it.isVideo }
         val mime = when {
             hasPhotos && hasVideos -> "*/*"
-            photos.size == 1 -> photos.first().mimeType.ifBlank {
-                if (photos.first().isVideo) "video/*" else "image/*"
+            exportedPhotos.size == 1 -> exportedPhotos.first().mimeType.ifBlank {
+                if (exportedPhotos.first().isVideo) "video/*" else "image/*"
             }
             hasVideos -> "video/*"
             else -> "image/*"
         }
 
-        val intent = if (shareUris.size == 1) {
+        val clipData = ClipData.newRawUri("Export to Google Photos", shareUris.first()).apply {
+            for (i in 1 until shareUris.size) {
+                addItem(ClipData.Item(shareUris[i]))
+            }
+        }
+
+        val baseIntent = if (shareUris.size == 1) {
             Intent(Intent.ACTION_SEND).apply {
                 type = mime
                 putExtra(Intent.EXTRA_STREAM, shareUris.first())
+                this.clipData = clipData
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         } else {
             Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                 type = mime
                 putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(shareUris))
+                this.clipData = clipData
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
 
         if (isGooglePhotosInstalled(context)) {
-            val directIntent = Intent(intent).apply {
+            val directIntent = Intent(baseIntent).apply {
                 setPackage(GOOGLE_PHOTOS_PACKAGE)
+                withSafeStartFlags(context)
             }
-            if (runCatching { context.startActivity(directIntent); true }.getOrDefault(false)) {
+            val directAttempt = runCatching {
+                context.startActivity(directIntent)
                 AppLogger.i(
                     AppLogCategory.GOOGLE_PHOTOS,
                     TAG,
-                    "Exported ${shareUris.size} item(s) to Google Photos (${intent.action})"
+                    "Exported ${shareUris.size} item(s) to Google Photos (${baseIntent.action})"
                 )
-                return true
+                shareUris.size
+            }.onFailure { err ->
+                AppLogger.w(
+                    AppLogCategory.GOOGLE_PHOTOS,
+                    TAG,
+                    "Direct Google Photos share fell back (${err.javaClass.simpleName}): ${err.message}"
+                )
             }
+            val count = directAttempt.getOrDefault(0)
+            if (count > 0) return count
+            if (isBinderSizeFailure(directAttempt.exceptionOrNull())) return 0
         }
 
+        val chooserIntent = Intent.createChooser(baseIntent, "Export to Google Photos")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .withSafeStartFlags(context)
+
         return runCatching {
-            context.startActivity(Intent.createChooser(intent, "Export to Google Photos"))
+            context.startActivity(chooserIntent)
             AppLogger.i(
                 AppLogCategory.GOOGLE_PHOTOS,
                 TAG,
                 "Opened chooser to export ${shareUris.size} item(s) to Google Photos"
             )
-            true
+            shareUris.size
         }.onFailure { err ->
             AppLogger.e(AppLogCategory.GOOGLE_PHOTOS, TAG, "Failed to export media to Google Photos", err)
-        }.getOrDefault(false)
+        }.getOrDefault(0)
+    }
+
+    private fun isBinderSizeFailure(error: Throwable?): Boolean {
+        var cur = error
+        while (cur != null) {
+            if (cur is TransactionTooLargeException) return true
+            if (cur.message?.contains("TransactionTooLarge", ignoreCase = true) == true) return true
+            cur = cur.cause
+        }
+        return false
     }
 
     fun openGooglePhotosApp(context: Context): Boolean {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(GOOGLE_PHOTOS_PACKAGE)
             ?: return false
+        launchIntent.withSafeStartFlags(context)
         return runCatching {
             context.startActivity(launchIntent)
             AppLogger.i(AppLogCategory.GOOGLE_PHOTOS, TAG, "Launched Google Photos app")
             true
+        }.onFailure { err ->
+            AppLogger.e(AppLogCategory.GOOGLE_PHOTOS, TAG, "Failed to launch Google Photos app", err)
         }.getOrDefault(false)
     }
 
@@ -335,6 +399,7 @@ object GooglePhotosBridge {
             setDataAndType(targetUri, mime)
             setPackage(GOOGLE_PHOTOS_PACKAGE)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            withSafeStartFlags(context)
         }
         if (runCatching { context.startActivity(viewIntent); true }.getOrDefault(false)) {
             AppLogger.i(AppLogCategory.GOOGLE_PHOTOS, TAG, "Opened ${photo.displayName} in Google Photos (ACTION_VIEW)")
@@ -346,6 +411,7 @@ object GooglePhotosBridge {
             putExtra(Intent.EXTRA_STREAM, targetUri)
             setPackage(GOOGLE_PHOTOS_PACKAGE)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            withSafeStartFlags(context)
         }
         if (runCatching { context.startActivity(sendIntent); true }.getOrDefault(false)) {
             AppLogger.i(AppLogCategory.GOOGLE_PHOTOS, TAG, "Sent ${photo.displayName} to Google Photos (ACTION_SEND)")
@@ -356,10 +422,22 @@ object GooglePhotosBridge {
             setDataAndType(targetUri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        val chooserIntent = Intent.createChooser(genericView, "Open in Google Photos")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .withSafeStartFlags(context)
         return runCatching {
-            context.startActivity(Intent.createChooser(genericView, "Open in Google Photos"))
+            context.startActivity(chooserIntent)
             true
+        }.onFailure { err ->
+            AppLogger.e(AppLogCategory.GOOGLE_PHOTOS, TAG, "Failed to open photo in Google Photos", err)
         }.getOrDefault(false)
+    }
+
+    private fun Intent.withSafeStartFlags(context: Context): Intent {
+        if (context !is Activity) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return this
     }
 
     private fun sha256Short(input: String): String {
