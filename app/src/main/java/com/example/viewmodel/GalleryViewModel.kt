@@ -144,10 +144,13 @@ class GalleryViewModel(
     private var pendingCaptureUri: Uri? = null
     private var pendingVideoCaptureUri: Uri? = null
     private var pendingOpenViewerUri: String? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val debouncedMediaRescan = Runnable { triggerRescan() }
 
-    private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+    private val mediaObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean) {
-            triggerRescan()
+            mainHandler.removeCallbacks(debouncedMediaRescan)
+            mainHandler.postDelayed(debouncedMediaRescan, 450L)
         }
     }
 
@@ -250,6 +253,7 @@ class GalleryViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        mainHandler.removeCallbacks(debouncedMediaRescan)
         runCatching {
             getApplication<Application>().contentResolver.unregisterContentObserver(mediaObserver)
         }

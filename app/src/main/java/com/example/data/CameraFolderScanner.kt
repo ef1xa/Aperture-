@@ -140,7 +140,8 @@ class CameraFolderScanner(private val context: Context) {
                         while (cursor.moveToNext()) {
                             val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
                             val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
-                            if (name.isBlank() || name.startsWith(".")) continue
+                            val docLeaf = docId.substringAfterLast('/').substringAfterLast(':')
+                            if (name.isBlank() || name.startsWith(".") || docLeaf.startsWith(".")) continue
 
                             val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
                             val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else 0L

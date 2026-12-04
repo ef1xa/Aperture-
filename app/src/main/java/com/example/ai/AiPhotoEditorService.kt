@@ -13,16 +13,21 @@ import android.util.Log
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -47,8 +52,10 @@ class AiPhotoEditorService(private val context: Context) {
     companion object {
         private const val TAG = "AiPhotoEditorService"
         private const val IMAGE_MODEL_NAME = "gemini-nano-banana-2.1"
+        private const val FALLBACK_IMAGE_MODEL_NAME = "gemini-3.1-flash-lite-image"
         private const val MAX_INPUT_EDGE_PX = 1536
         private const val EDIT_TIMEOUT_MS = 60_000L
+        private const val FALLBACK_TIMEOUT_MS = 45_000L
 
         val PRESETS: List<AiEditPreset> = listOf(
             AiEditPreset(
@@ -95,13 +102,55 @@ class AiPhotoEditorService(private val context: Context) {
     }
 
     // Lazy initialization ensures configureAppCheck() in MainActivity.onCreate() always runs first.
-    private val model by lazy {
-        Firebase.ai.generativeModel(
-            modelName = IMAGE_MODEL_NAME,
+    private val primaryModel: GenerativeModel by lazy {
+        createImageModel(IMAGE_MODEL_NAME)
+    }
+
+    private val fallbackModel: GenerativeModel by lazy {
+        createImageModel(FALLBACK_IMAGE_MODEL_NAME)
+    }
+
+    private fun createImageModel(modelName: String): GenerativeModel {
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
             generationConfig = generationConfig {
                 responseModalities = listOf(ResponseModality.IMAGE, ResponseModality.TEXT)
             }
         )
+    }
+
+    private fun isTransientAvailabilityError(e: Exception): Boolean {
+        if (e is QuotaExceededException) {
+            val raw = e.message.orEmpty()
+            return !raw.contains("limit: 0", ignoreCase = true) &&
+                !raw.contains("free_tier", ignoreCase = true)
+        }
+        if (e is RequestTimeoutException) {
+            return true
+        }
+        if (e is ServerException) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("app check" in msg || Regex("\\b(?:400|401|403)\\b").containsMatchIn(msg)) {
+                return false
+            }
+            return msg.contains("429") ||
+                msg.contains("503") ||
+                msg.contains("504") ||
+                msg.contains("unavailable") ||
+                msg.contains("overloaded") ||
+                msg.contains("quota") ||
+                msg.contains("rate limit")
+        }
+        return false
+    }
+
+    private fun formatQuotaErrorMessage(e: QuotaExceededException): String {
+        val raw = e.message.orEmpty()
+        return if (raw.contains("free_tier", ignoreCase = true) || raw.contains("limit: 0", ignoreCase = true)) {
+            "Gemini image editing has a Free Tier quota of 0. Upgrade your Firebase project's billing plan to Blaze (pay-as-you-go) in Firebase Console to enable AI Photo Editing."
+        } else {
+            "AI editing rate limit reached. Please wait a moment and try again."
+        }
     }
 
     suspend fun editPhoto(
@@ -139,14 +188,32 @@ class AiPhotoEditorService(private val context: Context) {
             throw IllegalStateException(missingConfigMsg)
         }
 
+        val promptContent = content {
+            image(inputBitmap)
+            text(fullPrompt)
+        }
+
         try {
-            val response = withTimeout(EDIT_TIMEOUT_MS) {
-                model.generateContent(
-                    content {
-                        image(inputBitmap)
-                        text(fullPrompt)
-                    }
-                )
+            val response = try {
+                withTimeout(EDIT_TIMEOUT_MS) {
+                    primaryModel.generateContent(promptContent)
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                AppLogger.w(AppLogCategory.AI_EDITOR, TAG, "$IMAGE_MODEL_NAME timed out; trying $FALLBACK_IMAGE_MODEL_NAME")
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    fallbackModel.generateContent(promptContent)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isTransientAvailabilityError(e)) {
+                    throw e
+                }
+                AppLogger.w(AppLogCategory.AI_EDITOR, TAG, "$IMAGE_MODEL_NAME unavailable (${e.javaClass.simpleName}); trying $FALLBACK_IMAGE_MODEL_NAME")
+                withTimeout(FALLBACK_TIMEOUT_MS) {
+                    fallbackModel.generateContent(promptContent)
+                }
             }
 
             val parts = response.candidates.firstOrNull()?.content?.parts.orEmpty()
@@ -169,7 +236,7 @@ class AiPhotoEditorService(private val context: Context) {
         } catch (e: QuotaExceededException) {
             Log.e(TAG, "AI photo editing quota exceeded", e)
             AppLogger.e(AppLogCategory.AI_EDITOR, TAG, "AI photo editing quota exceeded", e)
-            throw IllegalStateException("AI editing rate limit reached. Please wait a moment and try again.", e)
+            throw IllegalStateException(formatQuotaErrorMessage(e), e)
         } catch (e: CancellationException) {
             AppLogger.d(AppLogCategory.AI_EDITOR, TAG, "AI photo editing cancelled by caller")
             throw e
