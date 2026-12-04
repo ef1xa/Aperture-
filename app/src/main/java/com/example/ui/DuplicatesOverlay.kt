@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -94,6 +96,7 @@ fun DuplicatesOverlay(
     totalLibraryPhotosCount: Int,
     onRescanDuplicates: () -> Unit,
     onCleanGroup: (groupId: String, keepIds: Set<String>, permanently: Boolean) -> Unit,
+    onDismissGroup: (groupId: String) -> Unit = {},
     onCleanAllBestQuality: (permanently: Boolean) -> Unit,
     onOpenPhoto: (photoId: String) -> Unit,
     onClose: () -> Unit
@@ -297,6 +300,7 @@ fun DuplicatesOverlay(
                     DuplicateGroupCard(
                         group = group,
                         onOpenPhoto = onOpenPhoto,
+                        onDismissGroup = { onDismissGroup(group.groupId) },
                         onRequestCleanGroup = { groupId, keepIds ->
                             val removing = group.items.filterNot { it.photo.id in keepIds }
                             deletePermanently = false
@@ -398,10 +402,12 @@ fun DuplicatesOverlay(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DuplicateGroupCard(
     group: DuplicateGroup,
     onOpenPhoto: (photoId: String) -> Unit,
+    onDismissGroup: () -> Unit,
     onRequestCleanGroup: (groupId: String, keepIds: Set<String>) -> Unit
 ) {
     val keepMap = remember(group.groupId, group.items) {
@@ -412,8 +418,15 @@ private fun DuplicateGroupCard(
         }
     }
 
-    val keepIds = keepMap.filterValues { it }.keys
+    val keepIds = keepMap.filterValues { it }.keys.toSet()
     val trashCount = group.items.count { it.photo.id !in keepIds }
+    val phoneIds = remember(group.items) {
+        group.items.filter { it.photo.source != PhotoSource.GOOGLE_PHOTOS }.map { it.photo.id }.toSet()
+    }
+    val googleIds = remember(group.items) {
+        group.items.filter { it.photo.source == PhotoSource.GOOGLE_PHOTOS }.map { it.photo.id }.toSet()
+    }
+    val hasCrossSource = phoneIds.isNotEmpty() && googleIds.isNotEmpty()
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -497,6 +510,74 @@ private fun DuplicateGroupCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    onClick = {
+                        onRequestCleanGroup(group.groupId, setOf(group.recommendedKeepId))
+                    },
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.testTag("dup_keep_best_${group.groupId}")
+                ) {
+                    Text(
+                        text = stringResource(R.string.duplicates_action_keep_best),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+
+                if (hasCrossSource) {
+                    Surface(
+                        onClick = { onRequestCleanGroup(group.groupId, phoneIds) },
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.testTag("dup_keep_phone_${group.groupId}")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.duplicates_action_keep_phone),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+
+                    Surface(
+                        onClick = { onRequestCleanGroup(group.groupId, googleIds) },
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.testTag("dup_keep_google_${group.groupId}")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.duplicates_action_keep_google),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onDismissGroup,
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.testTag("dup_keep_both_${group.groupId}")
+                ) {
+                    Text(
+                        text = stringResource(R.string.duplicates_action_keep_both),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             FilledTonalButton(
                 onClick = { onRequestCleanGroup(group.groupId, keepIds) },
                 enabled = trashCount > 0 && keepIds.isNotEmpty(),
@@ -517,7 +598,7 @@ private fun DuplicateGroupCard(
                     text = if (keepIds.isEmpty()) {
                         "Keep at least 1 copy checked"
                     } else if (trashCount > 0) {
-                        "Delete $trashCount lower-quality copy${if (trashCount == 1) "" else "ies"}"
+                        "Remove $trashCount selected copy${if (trashCount == 1) "" else "ies"}"
                     } else {
                         "Select copies to remove"
                     }

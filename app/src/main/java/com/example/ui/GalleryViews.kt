@@ -41,10 +41,12 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
@@ -274,6 +276,7 @@ fun FolderHighlightsCarousel(
     folders: List<ScannedFolder>,
     selectedFolderPath: String?,
     onSelectFolder: (String?) -> Unit,
+    onOpenAllCollections: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val highlightFolders = remember(folders) {
@@ -282,13 +285,71 @@ fun FolderHighlightsCarousel(
     if (highlightFolders.isEmpty()) return
 
     val context = LocalContext.current
-    LazyRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("folder_highlights_carousel"),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.nav_folders),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        text = "${highlightFolders.size}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            if (onOpenAllCollections != null) {
+                Surface(
+                    onClick = onOpenAllCollections,
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.testTag("photos_collections_see_all_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.collections_see_all),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("folder_highlights_carousel"),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
         items(highlightFolders, key = { "highlight_${it.path}" }) { folder ->
             val isSelected = selectedFolderPath == folder.path
             Box(
@@ -381,6 +442,7 @@ fun FolderHighlightsCarousel(
                 }
             }
         }
+        }
     }
 }
 
@@ -470,6 +532,7 @@ fun GalleryPhotosContent(
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit,
+    onOpenAllCollections: (() -> Unit)? = null,
     topContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -548,7 +611,7 @@ fun GalleryPhotosContent(
                     zoomSteps = zoomSteps,
                     groupingMode = groupingMode,
                     useOriginalTimestamp = useOriginalTimestamp,
-                    showCarousel = showCarousel && groupingMode != PhotoGroupingMode.ALL_PHOTOS,
+                    showCarousel = showCarousel,
                     isSelectionMode = isSelectionMode,
                     selectedPhotoIds = selectedPhotoIds,
                     topContentPadding = topContentPadding,
@@ -558,6 +621,7 @@ fun GalleryPhotosContent(
                         onGridColumnsChange(committed)
                     },
                     onSelectFolder = onSelectFolder,
+                    onOpenAllCollections = onOpenAllCollections,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
                 )
@@ -582,6 +646,7 @@ fun GalleryPhotosContent(
                     selectedPhotoIds = selectedPhotoIds,
                     topContentPadding = topContentPadding,
                     onSelectFolder = onSelectFolder,
+                    onOpenAllCollections = onOpenAllCollections,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
                 )
@@ -605,6 +670,7 @@ fun GalleryPhotosContent(
                     selectedPhotoIds = selectedPhotoIds,
                     topContentPadding = topContentPadding,
                     onSelectFolder = onSelectFolder,
+                    onOpenAllCollections = onOpenAllCollections,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
                 )
@@ -618,11 +684,16 @@ fun GalleryPhotosContent(
                 }
                 MasonryPhotoWall(
                     photos = photos,
+                    folders = folders,
+                    selectedFolderPath = selectedFolderPath,
                     columns = cols,
                     useOriginalTimestamp = useOriginalTimestamp,
+                    showCarousel = showCarousel,
                     isSelectionMode = isSelectionMode,
                     selectedPhotoIds = selectedPhotoIds,
                     topContentPadding = topContentPadding,
+                    onSelectFolder = onSelectFolder,
+                    onOpenAllCollections = onOpenAllCollections,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
                 )
@@ -631,11 +702,16 @@ fun GalleryPhotosContent(
             GalleryViewMode.LIST -> {
                 DetailedPhotoList(
                     photos = photos,
+                    folders = folders,
+                    selectedFolderPath = selectedFolderPath,
                     groupByDate = isDateSorted,
                     useOriginalTimestamp = useOriginalTimestamp,
+                    showCarousel = showCarousel,
                     isSelectionMode = isSelectionMode,
                     selectedPhotoIds = selectedPhotoIds,
                     topContentPadding = topContentPadding,
+                    onSelectFolder = onSelectFolder,
+                    onOpenAllCollections = onOpenAllCollections,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick,
                     onSharePhoto = onSharePhoto
@@ -717,6 +793,7 @@ private fun PinchZoomTimelineGrid(
     onLiveColumnsChange: (Int) -> Unit,
     onCommitColumns: (Int) -> Unit,
     onSelectFolder: (String?) -> Unit,
+    onOpenAllCollections: (() -> Unit)?,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit
 ) {
@@ -950,6 +1027,7 @@ private fun PinchZoomTimelineGrid(
                         folders = folders,
                         selectedFolderPath = selectedFolderPath,
                         onSelectFolder = onSelectFolder,
+                        onOpenAllCollections = onOpenAllCollections,
                         modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
                     )
                 }
@@ -1062,6 +1140,7 @@ private fun TimelinePhotoGrid(
     selectedPhotoIds: Set<String>,
     topContentPadding: Dp,
     onSelectFolder: (String?) -> Unit,
+    onOpenAllCollections: (() -> Unit)?,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit
 ) {
@@ -1088,6 +1167,7 @@ private fun TimelinePhotoGrid(
                     folders = folders,
                     selectedFolderPath = selectedFolderPath,
                     onSelectFolder = onSelectFolder,
+                    onOpenAllCollections = onOpenAllCollections,
                     modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
                 )
             }
@@ -1242,6 +1322,7 @@ private fun ComfortablePhotoGrid(
     selectedPhotoIds: Set<String>,
     topContentPadding: Dp,
     onSelectFolder: (String?) -> Unit,
+    onOpenAllCollections: (() -> Unit)?,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit
 ) {
@@ -1268,6 +1349,7 @@ private fun ComfortablePhotoGrid(
                     folders = folders,
                     selectedFolderPath = selectedFolderPath,
                     onSelectFolder = onSelectFolder,
+                    onOpenAllCollections = onOpenAllCollections,
                     modifier = Modifier.padding(vertical = 4.dp)
                 )
             }
@@ -1409,11 +1491,16 @@ private fun ComfortablePhotoCard(
 @Composable
 private fun MasonryPhotoWall(
     photos: List<PhotoItem>,
+    folders: List<ScannedFolder>,
+    selectedFolderPath: String?,
     columns: Int,
     useOriginalTimestamp: Boolean,
+    showCarousel: Boolean,
     isSelectionMode: Boolean,
     selectedPhotoIds: Set<String>,
     topContentPadding: Dp,
+    onSelectFolder: (String?) -> Unit,
+    onOpenAllCollections: (() -> Unit)?,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit
 ) {
@@ -1427,6 +1514,20 @@ private fun MasonryPhotoWall(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalItemSpacing = 8.dp
     ) {
+        if (showCarousel) {
+            item(
+                key = "masonry_carousel",
+                span = StaggeredGridItemSpan.FullLine
+            ) {
+                FolderHighlightsCarousel(
+                    folders = folders,
+                    selectedFolderPath = selectedFolderPath,
+                    onSelectFolder = onSelectFolder,
+                    onOpenAllCollections = onOpenAllCollections,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+        }
         items(photos, key = { it.id }) { photo ->
             val isSelected = photo.id in selectedPhotoIds
             val displayMillis = if (useOriginalTimestamp) {
@@ -1510,11 +1611,16 @@ private fun MasonryPhotoWall(
 @Composable
 private fun DetailedPhotoList(
     photos: List<PhotoItem>,
+    folders: List<ScannedFolder>,
+    selectedFolderPath: String?,
     groupByDate: Boolean,
     useOriginalTimestamp: Boolean,
+    showCarousel: Boolean,
     isSelectionMode: Boolean,
     selectedPhotoIds: Set<String>,
     topContentPadding: Dp,
+    onSelectFolder: (String?) -> Unit,
+    onOpenAllCollections: (() -> Unit)?,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit
@@ -1531,6 +1637,17 @@ private fun DetailedPhotoList(
         contentPadding = PaddingValues(top = topContentPadding, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        if (showCarousel) {
+            item(key = "list_carousel") {
+                FolderHighlightsCarousel(
+                    folders = folders,
+                    selectedFolderPath = selectedFolderPath,
+                    onSelectFolder = onSelectFolder,
+                    onOpenAllCollections = onOpenAllCollections,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
+                )
+            }
+        }
         if (groupByDate) {
             dateGroups.forEach { group ->
                 item(key = "list_header_${group.headerKey}") {

@@ -1,11 +1,16 @@
 package com.example
 
+import com.example.data.DriveBackedUpFile
 import com.example.data.DuplicateMatchType
 import com.example.data.DuplicateQualityLogic
+import com.example.data.GoogleDriveBackupManager
+import com.example.data.GoogleDriveUploadProgress
+import com.example.data.GooglePhotosSyncSummary
 import com.example.data.MediaFingerprint
 import com.example.data.MediaType
 import com.example.data.PhotoSource
 import com.example.data.RecycleBinCodec
+import com.example.data.SyncStorageRetention
 import com.example.data.TrashedMediaItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -231,5 +236,60 @@ class DuplicateAndRecycleBinTest {
                 lowResCloud.hasRichExif
             )
         )
+    }
+
+    @Test
+    fun `sync storage retention and drive backup metadata defaults are well-formed`() {
+        val options = SyncStorageRetention.entries
+        assertEquals(3, options.size)
+        assertEquals(
+            setOf(
+                SyncStorageRetention.KEEP_BOTH,
+                SyncStorageRetention.KEEP_ON_PHONE_ONLY,
+                SyncStorageRetention.KEEP_ON_GOOGLE_PHOTOS_ONLY
+            ),
+            options.toSet()
+        )
+        options.forEach { option ->
+            assertTrue(option.label.isNotBlank())
+            assertTrue(option.shortLabel.isNotBlank())
+            assertTrue(option.subtitle.isNotBlank())
+        }
+
+        val summary = GooglePhotosSyncSummary(
+            backedUpLocalPhotoIds = listOf("local_1", "local_2"),
+            backedUpLocalReclaimableBytes = 9_000_000L,
+            matchedGooglePhotoIds = listOf("gp_1"),
+            matchedGooglePhotosReclaimableBytes = 2_400_000L
+        )
+        assertEquals(2, summary.backedUpLocalPhotoIds.size)
+        assertEquals(1, summary.matchedGooglePhotoIds.size)
+
+        assertEquals("https://www.googleapis.com/auth/drive.file", GoogleDriveBackupManager.DRIVE_FILE_SCOPE)
+        assertEquals("Aperture Backup", GoogleDriveBackupManager.APERTURE_FOLDER_NAME)
+
+        val progress = GoogleDriveUploadProgress(
+            isRunning = true,
+            processedCount = 3,
+            totalCount = 10,
+            uploadedCount = 2,
+            skippedDuplicateCount = 1,
+            failedCount = 0,
+            currentFileName = "IMG_2026.jpg"
+        )
+        assertTrue(progress.isRunning)
+        assertEquals("IMG_2026.jpg", progress.currentFileName)
+
+        val driveFile = DriveBackedUpFile(
+            id = "drive_abc",
+            name = "IMG_2026.jpg",
+            mimeType = "image/jpeg",
+            sizeBytes = 4_500_000L,
+            modifiedTimeMillis = 1_765_000_000_000L,
+            sha256 = "deadbeef",
+            originalFolder = "DCIM/Camera",
+            webViewLink = ""
+        )
+        assertEquals("DCIM/Camera", driveFile.originalFolder)
     }
 }

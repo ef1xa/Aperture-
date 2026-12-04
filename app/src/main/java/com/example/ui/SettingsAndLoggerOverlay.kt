@@ -117,10 +117,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.AppThemeConfig
 import com.example.data.ConnectedTreeRoot
 import com.example.data.GooglePhotosSyncSummary
 import com.example.data.MediaStorageAccess
 import com.example.data.ScanProgress
+import com.example.data.SyncStorageRetention
+import com.example.data.ThemePalettePreset
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogEntry
 import com.example.logging.AppLogLevel
@@ -132,6 +135,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsAndLoggerOverlay(
     darkTheme: Boolean,
+    themeConfig: AppThemeConfig = AppThemeConfig(),
     includeSubfolders: Boolean,
     smartQualityFilter: Boolean = true,
     filteredLowQualityCount: Int = 0,
@@ -154,12 +158,19 @@ fun SettingsAndLoggerOverlay(
     keepHigherQualityOnGooglePhotos: Boolean = true,
     skipDuplicatesOnGooglePhotos: Boolean = true,
     autoSyncGooglePhotosCheck: Boolean = true,
+    syncStorageRetention: SyncStorageRetention = SyncStorageRetention.KEEP_BOTH,
+    googleDriveAccountEmail: String = "",
+    googleDriveBackedUpCount: Int = 0,
+    lastGoogleDriveBackupMillis: Long = 0L,
     onToggleDarkTheme: () -> Unit,
+    onUpdateThemeConfig: (AppThemeConfig) -> Unit = {},
+    onResetThemeConfig: () -> Unit = {},
     onToggleIncludeSubfolders: (Boolean) -> Unit,
     onToggleSmartQualityFilter: (Boolean) -> Unit = {},
     onToggleKeepHigherQuality: (Boolean) -> Unit = {},
     onToggleSkipDuplicates: (Boolean) -> Unit = {},
     onToggleAutoSyncCheck: (Boolean) -> Unit = {},
+    onSelectSyncStorageRetention: (SyncStorageRetention) -> Unit = {},
     onUpdateLoggerConfig: (LoggerConfig) -> Unit,
     onClearLogs: () -> Unit,
     onEmitTestLog: () -> Unit,
@@ -171,6 +182,7 @@ fun SettingsAndLoggerOverlay(
     onRescan: () -> Unit = {},
     onDisconnectRoot: (String) -> Unit = {},
     onOpenGooglePhotosSync: () -> Unit = {},
+    onOpenGoogleDriveBackup: () -> Unit = {},
     onOpenPrivateVault: () -> Unit = {},
     onOpenDuplicateCheck: () -> Unit = {},
     onOpenRecycleBin: () -> Unit = {},
@@ -186,8 +198,9 @@ fun SettingsAndLoggerOverlay(
     val logFileSizeBytes by AppLogger.logFileSizeBytes.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var showThemeCustomizer by remember { mutableStateOf(false) }
 
-    BackHandler(onBack = onClose)
+    BackHandler(enabled = !showThemeCustomizer, onBack = onClose)
 
     val shareExportedLogs: (List<AppLogEntry>) -> Unit = { entriesToShare ->
         scope.launch {
@@ -219,10 +232,11 @@ fun SettingsAndLoggerOverlay(
         }
     }
 
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("settings_logger_overlay"),
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("settings_logger_overlay"),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
@@ -304,6 +318,7 @@ fun SettingsAndLoggerOverlay(
             if (selectedTab == 0) {
                 LoggerSettingsTab(
                     darkTheme = darkTheme,
+                    themeConfig = themeConfig,
                     includeSubfolders = includeSubfolders,
                     smartQualityFilter = smartQualityFilter,
                     filteredLowQualityCount = filteredLowQualityCount,
@@ -326,14 +341,21 @@ fun SettingsAndLoggerOverlay(
                     keepHigherQualityOnGooglePhotos = keepHigherQualityOnGooglePhotos,
                     skipDuplicatesOnGooglePhotos = skipDuplicatesOnGooglePhotos,
                     autoSyncGooglePhotosCheck = autoSyncGooglePhotosCheck,
+                    syncStorageRetention = syncStorageRetention,
+                    googleDriveAccountEmail = googleDriveAccountEmail,
+                    googleDriveBackedUpCount = googleDriveBackedUpCount,
+                    lastGoogleDriveBackupMillis = lastGoogleDriveBackupMillis,
                     totalEntries = logEntries.size,
                     logFileSizeBytes = logFileSizeBytes,
                     onToggleDarkTheme = onToggleDarkTheme,
+                    onUpdateThemeConfig = onUpdateThemeConfig,
+                    onOpenThemeCustomizer = { showThemeCustomizer = true },
                     onToggleIncludeSubfolders = onToggleIncludeSubfolders,
                     onToggleSmartQualityFilter = onToggleSmartQualityFilter,
                     onToggleKeepHigherQuality = onToggleKeepHigherQuality,
                     onToggleSkipDuplicates = onToggleSkipDuplicates,
                     onToggleAutoSyncCheck = onToggleAutoSyncCheck,
+                    onSelectSyncStorageRetention = onSelectSyncStorageRetention,
                     onUpdateLoggerConfig = onUpdateLoggerConfig,
                     onOpenLiveLogs = { selectedTab = 1 },
                     onEmitTestLog = {
@@ -356,6 +378,7 @@ fun SettingsAndLoggerOverlay(
                     onRescan = onRescan,
                     onDisconnectRoot = onDisconnectRoot,
                     onOpenGooglePhotosSync = onOpenGooglePhotosSync,
+                    onOpenGoogleDriveBackup = onOpenGoogleDriveBackup,
                     onOpenPrivateVault = onOpenPrivateVault,
                     onOpenDuplicateCheck = onOpenDuplicateCheck,
                     onOpenRecycleBin = onOpenRecycleBin,
@@ -378,6 +401,16 @@ fun SettingsAndLoggerOverlay(
                 )
             }
         }
+        }
+
+        if (showThemeCustomizer) {
+            ThemeCustomizerOverlay(
+                themeConfig = themeConfig,
+                onUpdateThemeConfig = onUpdateThemeConfig,
+                onResetThemeConfig = onResetThemeConfig,
+                onClose = { showThemeCustomizer = false }
+            )
+        }
     }
 }
 
@@ -385,6 +418,7 @@ fun SettingsAndLoggerOverlay(
 @Composable
 private fun LoggerSettingsTab(
     darkTheme: Boolean,
+    themeConfig: AppThemeConfig,
     includeSubfolders: Boolean,
     smartQualityFilter: Boolean,
     filteredLowQualityCount: Int,
@@ -407,14 +441,21 @@ private fun LoggerSettingsTab(
     keepHigherQualityOnGooglePhotos: Boolean,
     skipDuplicatesOnGooglePhotos: Boolean,
     autoSyncGooglePhotosCheck: Boolean,
+    syncStorageRetention: SyncStorageRetention,
+    googleDriveAccountEmail: String,
+    googleDriveBackedUpCount: Int,
+    lastGoogleDriveBackupMillis: Long,
     totalEntries: Int,
     logFileSizeBytes: Long,
     onToggleDarkTheme: () -> Unit,
+    onUpdateThemeConfig: (AppThemeConfig) -> Unit,
+    onOpenThemeCustomizer: () -> Unit,
     onToggleIncludeSubfolders: (Boolean) -> Unit,
     onToggleSmartQualityFilter: (Boolean) -> Unit,
     onToggleKeepHigherQuality: (Boolean) -> Unit,
     onToggleSkipDuplicates: (Boolean) -> Unit,
     onToggleAutoSyncCheck: (Boolean) -> Unit,
+    onSelectSyncStorageRetention: (SyncStorageRetention) -> Unit,
     onUpdateLoggerConfig: (LoggerConfig) -> Unit,
     onOpenLiveLogs: () -> Unit,
     onEmitTestLog: () -> Unit,
@@ -427,6 +468,7 @@ private fun LoggerSettingsTab(
     onRescan: () -> Unit,
     onDisconnectRoot: (String) -> Unit,
     onOpenGooglePhotosSync: () -> Unit,
+    onOpenGoogleDriveBackup: () -> Unit,
     onOpenPrivateVault: () -> Unit,
     onOpenDuplicateCheck: () -> Unit,
     onOpenRecycleBin: () -> Unit,
@@ -446,18 +488,49 @@ private fun LoggerSettingsTab(
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Appearance (everyday preference right at the top)
+        // 1. Appearance (quick mode, palette swatches & full Theme Studio)
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_display),
             icon = Icons.Filled.Palette
         ) {
-            SettingsSwitchRow(
-                icon = Icons.Filled.DarkMode,
-                title = stringResource(R.string.settings_dark_theme),
-                subtitle = stringResource(R.string.settings_dark_theme_desc),
-                checked = darkTheme,
-                testTag = "settings_dark_theme_switch",
-                onCheckedChange = { onToggleDarkTheme() }
+            ThemeModeSegmentedRow(
+                selectedMode = themeConfig.themeMode,
+                onSelectMode = { mode ->
+                    onUpdateThemeConfig(themeConfig.copy(themeMode = mode))
+                }
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            ThemePalettePresetStrip(
+                selectedPreset = themeConfig.palettePreset,
+                customSeedArgb = themeConfig.customSeedColorArgb,
+                onSelectPreset = { preset ->
+                    if (preset == ThemePalettePreset.CUSTOM) {
+                        onUpdateThemeConfig(themeConfig.copy(palettePreset = ThemePalettePreset.CUSTOM))
+                        onOpenThemeCustomizer()
+                    } else {
+                        onUpdateThemeConfig(
+                            themeConfig.copy(
+                                palettePreset = preset,
+                                customSeedColorArgb = preset.seedColorArgb
+                            )
+                        )
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+            SettingsRowDivider()
+
+            SettingsNavigationRow(
+                icon = Icons.Filled.Tune,
+                title = stringResource(R.string.theme_customize_title),
+                subtitle = "Custom hex/HSL colors, AMOLED black, corners & text scale",
+                badgeText = themeConfig.cornerStyle.label,
+                badgeHighlighted = themeConfig.palettePreset == ThemePalettePreset.CUSTOM,
+                testTag = "settings_customize_theme_row",
+                onClick = onOpenThemeCustomizer
             )
         }
 
@@ -969,6 +1042,59 @@ private fun LoggerSettingsTab(
                 checked = autoSyncGooglePhotosCheck,
                 testTag = "settings_gp_auto_sync_switch",
                 onCheckedChange = onToggleAutoSyncCheck
+            )
+
+            SettingsRowDivider()
+
+            Text(
+                text = stringResource(R.string.gp_retention_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            Text(
+                text = syncStorageRetention.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SyncStorageRetention.entries.forEach { option ->
+                    FilterChip(
+                        selected = syncStorageRetention == option,
+                        onClick = { onSelectSyncStorageRetention(option) },
+                        label = { Text(option.label) },
+                        modifier = Modifier.testTag("settings_retention_${option.name.lowercase()}")
+                    )
+                }
+            }
+
+            SettingsRowDivider()
+
+            val driveSubtitle = if (googleDriveAccountEmail.isNotBlank()) {
+                if (lastGoogleDriveBackupMillis > 0L) {
+                    "$googleDriveAccountEmail • Last backup ${Formatters.formatShortDate(lastGoogleDriveBackupMillis)}"
+                } else {
+                    "$googleDriveAccountEmail • Ready in Aperture Backup"
+                }
+            } else {
+                stringResource(R.string.google_drive_backup_subtitle)
+            }
+            SettingsNavigationRow(
+                icon = Icons.Filled.CloudUpload,
+                title = stringResource(R.string.google_drive_backup_title),
+                subtitle = driveSubtitle,
+                badgeText = if (googleDriveAccountEmail.isNotBlank()) {
+                    "$googleDriveBackedUpCount backed up"
+                } else {
+                    "Connect"
+                },
+                badgeHighlighted = googleDriveAccountEmail.isNotBlank(),
+                testTag = "settings_open_google_drive_backup_row",
+                onClick = onOpenGoogleDriveBackup
             )
         }
 

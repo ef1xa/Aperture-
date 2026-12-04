@@ -38,10 +38,20 @@ data class GalleryPreferences(
     val exportedGooglePhotosRecords: List<ExportedGooglePhotoRecord> = emptyList(),
     val smartQualityFilter: Boolean = true,
     val vaultPinHash: String = "",
-    val vaultPinSalt: String = ""
+    val vaultPinSalt: String = "",
+    val themeConfig: AppThemeConfig = AppThemeConfig(),
+    val syncStorageRetention: SyncStorageRetention = SyncStorageRetention.KEEP_BOTH,
+    val googleDriveAccountEmail: String = "",
+    val googleDriveAccountName: String = "",
+    val googleDriveFolderId: String = "",
+    val lastGoogleDriveBackupMillis: Long = 0L,
+    val googleDriveBackedUpSha256s: Set<String> = emptySet()
 ) {
     val hasCustomVaultPin: Boolean
         get() = vaultPinHash.isNotBlank() && vaultPinSalt.isNotBlank()
+
+    val isGoogleDriveConnected: Boolean
+        get() = googleDriveAccountEmail.isNotBlank()
 }
 
 class GalleryPreferencesRepository(private val context: Context) {
@@ -71,6 +81,19 @@ class GalleryPreferencesRepository(private val context: Context) {
         val SMART_QUALITY_FILTER = booleanPreferencesKey("smart_quality_filter")
         val VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
         val VAULT_PIN_SALT = stringPreferencesKey("vault_pin_salt")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val THEME_PALETTE_PRESET = stringPreferencesKey("theme_palette_preset")
+        val THEME_CUSTOM_SEED_ARGB = longPreferencesKey("theme_custom_seed_argb")
+        val THEME_DARK_SURFACE_STYLE = stringPreferencesKey("theme_dark_surface_style")
+        val THEME_CORNER_STYLE = stringPreferencesKey("theme_corner_style")
+        val THEME_FONT_SCALE = stringPreferencesKey("theme_font_scale")
+        val THEME_TINTED_SURFACES = booleanPreferencesKey("theme_tinted_surfaces")
+        val SYNC_STORAGE_RETENTION = stringPreferencesKey("sync_storage_retention")
+        val GOOGLE_DRIVE_ACCOUNT_EMAIL = stringPreferencesKey("google_drive_account_email")
+        val GOOGLE_DRIVE_ACCOUNT_NAME = stringPreferencesKey("google_drive_account_name")
+        val GOOGLE_DRIVE_FOLDER_ID = stringPreferencesKey("google_drive_folder_id")
+        val LAST_GOOGLE_DRIVE_BACKUP_MILLIS = longPreferencesKey("last_google_drive_backup_millis")
+        val GOOGLE_DRIVE_BACKED_UP_SHA256S = stringSetPreferencesKey("google_drive_backed_up_sha256s")
     }
 
     val preferencesFlow: Flow<GalleryPreferences> = context.galleryDataStore.data.map { prefs ->
@@ -108,12 +131,47 @@ class GalleryPreferencesRepository(private val context: Context) {
             ExportedGooglePhotoCodec.decode(raw)
         } ?: emptyList()
 
+        val legacyDark = prefs[Keys.DARK_THEME] ?: false
+        val themeMode = prefs[Keys.THEME_MODE]?.let { raw ->
+            runCatching { ThemeMode.valueOf(raw) }.getOrNull()
+        } ?: if (legacyDark) ThemeMode.DARK else ThemeMode.LIGHT
+
+        val palettePreset = prefs[Keys.THEME_PALETTE_PRESET]?.let { raw ->
+            runCatching { ThemePalettePreset.valueOf(raw) }.getOrNull()
+        } ?: ThemePalettePreset.OCEAN_BLUE
+
+        val darkSurfaceStyle = prefs[Keys.THEME_DARK_SURFACE_STYLE]?.let { raw ->
+            runCatching { DarkSurfaceStyle.valueOf(raw) }.getOrNull()
+        } ?: DarkSurfaceStyle.CHARCOAL
+
+        val cornerStyle = prefs[Keys.THEME_CORNER_STYLE]?.let { raw ->
+            runCatching { CornerStyle.valueOf(raw) }.getOrNull()
+        } ?: CornerStyle.BALANCED
+
+        val fontScale = prefs[Keys.THEME_FONT_SCALE]?.let { raw ->
+            runCatching { FontScaleOption.valueOf(raw) }.getOrNull()
+        } ?: FontScaleOption.STANDARD
+
+        val themeConfig = AppThemeConfig(
+            themeMode = themeMode,
+            palettePreset = palettePreset,
+            customSeedColorArgb = prefs[Keys.THEME_CUSTOM_SEED_ARGB] ?: 0xFF0B57D0L,
+            darkSurfaceStyle = darkSurfaceStyle,
+            cornerStyle = cornerStyle,
+            fontScale = fontScale,
+            tintedSurfaces = prefs[Keys.THEME_TINTED_SURFACES] ?: true
+        )
+
+        val syncRetention = prefs[Keys.SYNC_STORAGE_RETENTION]?.let { raw ->
+            runCatching { SyncStorageRetention.valueOf(raw) }.getOrNull()
+        } ?: SyncStorageRetention.KEEP_BOTH
+
         GalleryPreferences(
             viewMode = viewMode,
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 0).coerceIn(0, 16),
             sortOrder = sortOrder,
             includeSubfolders = prefs[Keys.INCLUDE_SUBFOLDERS] ?: true,
-            darkTheme = prefs[Keys.DARK_THEME] ?: false,
+            darkTheme = themeMode == ThemeMode.DARK,
             hdrViewingEnabled = prefs[Keys.HDR_VIEWING_ENABLED] ?: true,
             loggerConfig = loggerConfig,
             connectedTreeUris = prefs[Keys.CONNECTED_TREE_URIS] ?: emptySet(),
@@ -126,7 +184,14 @@ class GalleryPreferencesRepository(private val context: Context) {
             exportedGooglePhotosRecords = exportedRecords,
             smartQualityFilter = prefs[Keys.SMART_QUALITY_FILTER] ?: true,
             vaultPinHash = prefs[Keys.VAULT_PIN_HASH] ?: "",
-            vaultPinSalt = prefs[Keys.VAULT_PIN_SALT] ?: ""
+            vaultPinSalt = prefs[Keys.VAULT_PIN_SALT] ?: "",
+            themeConfig = themeConfig,
+            syncStorageRetention = syncRetention,
+            googleDriveAccountEmail = prefs[Keys.GOOGLE_DRIVE_ACCOUNT_EMAIL] ?: "",
+            googleDriveAccountName = prefs[Keys.GOOGLE_DRIVE_ACCOUNT_NAME] ?: "",
+            googleDriveFolderId = prefs[Keys.GOOGLE_DRIVE_FOLDER_ID] ?: "",
+            lastGoogleDriveBackupMillis = prefs[Keys.LAST_GOOGLE_DRIVE_BACKUP_MILLIS] ?: 0L,
+            googleDriveBackedUpSha256s = prefs[Keys.GOOGLE_DRIVE_BACKED_UP_SHA256S] ?: emptySet()
         )
     }
 
@@ -147,7 +212,23 @@ class GalleryPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setDarkTheme(dark: Boolean) {
-        context.galleryDataStore.edit { it[Keys.DARK_THEME] = dark }
+        context.galleryDataStore.edit {
+            it[Keys.DARK_THEME] = dark
+            it[Keys.THEME_MODE] = if (dark) ThemeMode.DARK.name else ThemeMode.LIGHT.name
+        }
+    }
+
+    suspend fun setThemeConfig(config: AppThemeConfig) {
+        context.galleryDataStore.edit {
+            it[Keys.THEME_MODE] = config.themeMode.name
+            it[Keys.DARK_THEME] = config.themeMode == ThemeMode.DARK
+            it[Keys.THEME_PALETTE_PRESET] = config.palettePreset.name
+            it[Keys.THEME_CUSTOM_SEED_ARGB] = config.customSeedColorArgb
+            it[Keys.THEME_DARK_SURFACE_STYLE] = config.darkSurfaceStyle.name
+            it[Keys.THEME_CORNER_STYLE] = config.cornerStyle.name
+            it[Keys.THEME_FONT_SCALE] = config.fontScale.name
+            it[Keys.THEME_TINTED_SURFACES] = config.tintedSurfaces
+        }
     }
 
     suspend fun setHdrViewingEnabled(enabled: Boolean) {
@@ -222,6 +303,46 @@ class GalleryPreferencesRepository(private val context: Context) {
 
     suspend fun setLastGooglePhotosSyncMillis(timestampMillis: Long) {
         context.galleryDataStore.edit { it[Keys.LAST_GOOGLE_PHOTOS_SYNC_MILLIS] = timestampMillis }
+    }
+
+    suspend fun setSyncStorageRetention(retention: SyncStorageRetention) {
+        context.galleryDataStore.edit { it[Keys.SYNC_STORAGE_RETENTION] = retention.name }
+    }
+
+    suspend fun setGoogleDriveAccount(email: String, displayName: String) {
+        context.galleryDataStore.edit {
+            it[Keys.GOOGLE_DRIVE_ACCOUNT_EMAIL] = email
+            it[Keys.GOOGLE_DRIVE_ACCOUNT_NAME] = displayName
+        }
+    }
+
+    suspend fun setGoogleDriveFolderId(folderId: String) {
+        context.galleryDataStore.edit { it[Keys.GOOGLE_DRIVE_FOLDER_ID] = folderId }
+    }
+
+    suspend fun recordGoogleDriveBackedUpSha256s(
+        sha256s: Collection<String>,
+        timestampMillis: Long
+    ) {
+        context.galleryDataStore.edit { prefs ->
+            val current = prefs[Keys.GOOGLE_DRIVE_BACKED_UP_SHA256S] ?: emptySet()
+            prefs[Keys.GOOGLE_DRIVE_BACKED_UP_SHA256S] = (current + sha256s)
+                .filter { it.isNotBlank() }
+                .toList()
+                .takeLast(5000)
+                .toSet()
+            prefs[Keys.LAST_GOOGLE_DRIVE_BACKUP_MILLIS] = timestampMillis
+        }
+    }
+
+    suspend fun clearGoogleDriveConnection() {
+        context.galleryDataStore.edit {
+            it.remove(Keys.GOOGLE_DRIVE_ACCOUNT_EMAIL)
+            it.remove(Keys.GOOGLE_DRIVE_ACCOUNT_NAME)
+            it.remove(Keys.GOOGLE_DRIVE_FOLDER_ID)
+            it.remove(Keys.LAST_GOOGLE_DRIVE_BACKUP_MILLIS)
+            it.remove(Keys.GOOGLE_DRIVE_BACKED_UP_SHA256S)
+        }
     }
 
     suspend fun addExportedGooglePhotoRecords(newRecords: List<ExportedGooglePhotoRecord>) {

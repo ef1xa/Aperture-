@@ -1,7 +1,9 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
@@ -11,14 +13,19 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.AppThemeConfig
 import com.example.data.CameraFolderScanner
 import com.example.data.ConnectedTreeRoot
+import com.example.data.DriveAuthOutcome
+import com.example.data.DriveBackedUpFile
 import com.example.data.DuplicateGroup
 import com.example.data.DuplicatePhotoDetector
 import com.example.data.ExportedGooglePhotoRecord
 import com.example.data.GalleryPreferences
 import com.example.data.GalleryPreferencesRepository
 import com.example.data.GalleryViewMode
+import com.example.data.GoogleDriveBackupManager
+import com.example.data.GoogleDriveUploadProgress
 import com.example.data.GooglePhotosBridge
 import com.example.data.GooglePhotosExportAnalysis
 import com.example.data.GooglePhotosExportCandidate
@@ -43,6 +50,8 @@ import com.example.data.SmartSearchEngine
 import com.example.data.SmartSearchFacetSummary
 import com.example.data.SmartSearchPreset
 import com.example.data.SortOrder
+import com.example.data.SyncStorageRetention
+import com.example.data.ThemeMode
 import com.example.data.TrashedMediaItem
 import com.example.data.VaultPinCrypto
 import com.example.editor.OfflinePhotoEditorEngine
@@ -71,9 +80,11 @@ data class GalleryUiState(
     val includeSubfolders: Boolean = true,
     val smartQualityFilter: Boolean = true,
     val darkTheme: Boolean = false,
+    val themeConfig: AppThemeConfig = AppThemeConfig(),
     val keepHigherQualityOnGooglePhotos: Boolean = true,
     val skipDuplicatesOnGooglePhotos: Boolean = true,
     val autoSyncGooglePhotosCheck: Boolean = true,
+    val syncStorageRetention: SyncStorageRetention = SyncStorageRetention.KEEP_BOTH,
     val loggerConfig: LoggerConfig = LoggerConfig(),
     val allPhotos: List<PhotoItem> = emptyList(),
     val visiblePhotos: List<PhotoItem> = emptyList(),
@@ -109,7 +120,17 @@ data class GalleryUiState(
     val vaultItems: List<PrivateVaultItem> = emptyList(),
     val isVaultUnlocked: Boolean = false,
     val isVaultActionRunning: Boolean = false,
-    val hasCustomVaultPin: Boolean = false
+    val hasCustomVaultPin: Boolean = false,
+    val googleDriveAccountEmail: String = "",
+    val googleDriveAccountName: String = "",
+    val googleDriveFolderId: String = "",
+    val lastGoogleDriveBackupMillis: Long = 0L,
+    val googleDriveBackedUpCount: Int = 0,
+    val isGoogleDriveAppInstalled: Boolean = false,
+    val googleDriveFiles: List<DriveBackedUpFile> = emptyList(),
+    val isLoadingGoogleDriveFiles: Boolean = false,
+    val googleDriveUploadProgress: GoogleDriveUploadProgress = GoogleDriveUploadProgress(),
+    val pendingDriveAuthIntentSender: IntentSender? = null
 ) {
     val hasActiveSmartSearch: Boolean
         get() = searchQuery.isNotBlank() ||
@@ -187,6 +208,7 @@ private data class InternalState(
     val isScanningDuplicates: Boolean = false,
     val hasScannedDuplicates: Boolean = false,
     val isCleaningDuplicates: Boolean = false,
+    val dismissedDuplicateGroupIds: Set<String> = emptySet(),
     val pendingExportAnalysis: GooglePhotosExportAnalysis? = null,
     val isAnalyzingExport: Boolean = false,
     val pendingImportAnalysis: ImportDuplicateAnalysis? = null,
@@ -200,7 +222,12 @@ private data class InternalState(
     val isIndexingSmartSearch: Boolean = false,
     val vaultItems: List<PrivateVaultItem> = emptyList(),
     val isVaultUnlocked: Boolean = false,
-    val isVaultActionRunning: Boolean = false
+    val isVaultActionRunning: Boolean = false,
+    val isGoogleDriveAppInstalled: Boolean = false,
+    val googleDriveFiles: List<DriveBackedUpFile> = emptyList(),
+    val isLoadingGoogleDriveFiles: Boolean = false,
+    val googleDriveUploadProgress: GoogleDriveUploadProgress = GoogleDriveUploadProgress(),
+    val pendingDriveAuthIntentSender: IntentSender? = null
 )
 
 class GalleryViewModel(
@@ -210,7 +237,8 @@ class GalleryViewModel(
     private val recycleBinManager: RecycleBinManager = RecycleBinManager(application),
     private val duplicateDetector: DuplicatePhotoDetector = DuplicatePhotoDetector(application),
     private val privateVaultManager: PrivateVaultManager = PrivateVaultManager(application),
-    private val smartSearchEngine: SmartSearchEngine = SmartSearchEngine(application)
+    private val smartSearchEngine: SmartSearchEngine = SmartSearchEngine(application),
+    private val googleDriveBackupManager: GoogleDriveBackupManager = GoogleDriveBackupManager(application)
 ) : AndroidViewModel(application) {
 
     private val internalState = MutableStateFlow(InternalState())
@@ -220,6 +248,8 @@ class GalleryViewModel(
     private var smartIndexJob: Job? = null
     private var duplicateScanJob: Job? = null
     private var syncJob: Job? = null
+    private var driveJob: Job? = null
+    private var pendingDriveAction: ((String) -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val debouncedMediaRescan = Runnable { triggerRescan() }
 
@@ -261,9 +291,11 @@ class GalleryViewModel(
             includeSubfolders = prefs.includeSubfolders,
             smartQualityFilter = prefs.smartQualityFilter,
             darkTheme = prefs.darkTheme,
+            themeConfig = prefs.themeConfig,
             keepHigherQualityOnGooglePhotos = prefs.keepHigherQualityOnGooglePhotos,
             skipDuplicatesOnGooglePhotos = prefs.skipDuplicatesOnGooglePhotos,
             autoSyncGooglePhotosCheck = prefs.autoSyncGooglePhotosCheck,
+            syncStorageRetention = prefs.syncStorageRetention,
             loggerConfig = prefs.loggerConfig,
             allPhotos = state.allPhotos,
             visiblePhotos = filtered,
@@ -304,7 +336,20 @@ class GalleryViewModel(
             vaultItems = state.vaultItems,
             isVaultUnlocked = state.isVaultUnlocked,
             isVaultActionRunning = state.isVaultActionRunning,
-            hasCustomVaultPin = prefs.hasCustomVaultPin
+            hasCustomVaultPin = prefs.hasCustomVaultPin,
+            googleDriveAccountEmail = prefs.googleDriveAccountEmail,
+            googleDriveAccountName = prefs.googleDriveAccountName,
+            googleDriveFolderId = prefs.googleDriveFolderId,
+            lastGoogleDriveBackupMillis = prefs.lastGoogleDriveBackupMillis,
+            googleDriveBackedUpCount = maxOf(
+                prefs.googleDriveBackedUpSha256s.size,
+                state.googleDriveFiles.size
+            ),
+            isGoogleDriveAppInstalled = state.isGoogleDriveAppInstalled,
+            googleDriveFiles = state.googleDriveFiles,
+            isLoadingGoogleDriveFiles = state.isLoadingGoogleDriveFiles,
+            googleDriveUploadProgress = state.googleDriveUploadProgress,
+            pendingDriveAuthIntentSender = state.pendingDriveAuthIntentSender
         )
     }.stateIn(
         scope = viewModelScope,
@@ -315,6 +360,7 @@ class GalleryViewModel(
     init {
         refreshStoragePermissionState()
         refreshGooglePhotosAvailability()
+        refreshGoogleDriveAvailability()
         refreshRecycleBin()
         refreshPrivateVault()
         internalState.update {
@@ -488,11 +534,32 @@ class GalleryViewModel(
     }
 
     fun toggleDarkTheme() {
-        val next = !uiState.value.darkTheme
-        AppLogger.d(AppLogCategory.UI, "GalleryVM", "Dark theme set to $next")
-        viewModelScope.launch {
-            preferencesRepository.setDarkTheme(next)
+        val nextMode = if (uiState.value.themeConfig.themeMode == ThemeMode.DARK) {
+            ThemeMode.LIGHT
+        } else {
+            ThemeMode.DARK
         }
+        setThemeMode(nextMode)
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        val updated = latestPreferences.themeConfig.copy(themeMode = mode)
+        updateThemeConfig(updated)
+    }
+
+    fun updateThemeConfig(config: AppThemeConfig) {
+        AppLogger.d(
+            AppLogCategory.UI,
+            "GalleryVM",
+            "Theme updated: mode=${config.themeMode}, preset=${config.palettePreset}, corners=${config.cornerStyle}, font=${config.fontScale}"
+        )
+        viewModelScope.launch {
+            preferencesRepository.setThemeConfig(config)
+        }
+    }
+
+    fun resetThemeConfig() {
+        updateThemeConfig(AppThemeConfig())
     }
 
     fun setKeepHigherQualityOnGooglePhotos(enabled: Boolean) {
@@ -510,6 +577,12 @@ class GalleryViewModel(
     fun setAutoSyncGooglePhotosCheck(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setAutoSyncGooglePhotosCheck(enabled)
+        }
+    }
+
+    fun setSyncStorageRetention(retention: SyncStorageRetention) {
+        viewModelScope.launch {
+            preferencesRepository.setSyncStorageRetention(retention)
         }
     }
 
@@ -778,6 +851,11 @@ class GalleryViewModel(
                 }
             }
 
+            val remainingBackedUpIds = state.googlePhotosSyncSummary.backedUpLocalPhotoIds.filterNot { it in removedIds }
+            val remainingMatchedGpIds = state.googlePhotosSyncSummary.matchedGooglePhotoIds.filterNot { it in removedIds }
+            val remainingAllGpIds = state.googlePhotosSyncSummary.allGooglePhotoIds.filterNot { it in removedIds }
+            val remainingById = remaining.associateBy { it.id }
+
             state.copy(
                 allPhotos = remaining,
                 selectedPhotoIds = remainingSelected,
@@ -785,11 +863,17 @@ class GalleryViewModel(
                 trashedItems = updatedTrash,
                 duplicateGroups = updatedDupGroups,
                 googlePhotosSyncSummary = state.googlePhotosSyncSummary.copy(
+                    syncedLibraryCount = remainingAllGpIds.size,
                     duplicateGroupCount = updatedDupGroups.size,
                     lowerQualityDuplicateCount = lowerPhone + lowerGoogle,
                     lowerQualityPhoneCount = lowerPhone,
                     lowerQualityGooglePhotosCount = lowerGoogle,
-                    reclaimableDuplicateBytes = reclaimable
+                    reclaimableDuplicateBytes = reclaimable,
+                    backedUpLocalPhotoIds = remainingBackedUpIds,
+                    backedUpLocalReclaimableBytes = remainingBackedUpIds.sumOf { remainingById[it]?.sizeBytes ?: 0L },
+                    matchedGooglePhotoIds = remainingMatchedGpIds,
+                    matchedGooglePhotosReclaimableBytes = remainingMatchedGpIds.sumOf { remainingById[it]?.sizeBytes ?: 0L },
+                    allGooglePhotoIds = remainingAllGpIds
                 )
             )
         }
@@ -1095,7 +1179,12 @@ class GalleryViewModel(
         val photos = internalState.value.allPhotos
         duplicateScanJob?.cancel()
         duplicateScanJob = viewModelScope.launch {
-            internalState.update { it.copy(isScanningDuplicates = true) }
+            internalState.update {
+                it.copy(
+                    isScanningDuplicates = true,
+                    dismissedDuplicateGroupIds = emptySet()
+                )
+            }
             val groups = duplicateDetector.scanLibraryDuplicates(photos)
             var lowerPhone = 0
             var lowerGoogle = 0
@@ -1139,6 +1228,35 @@ class GalleryViewModel(
         deletePhotos(toDelete, permanently = permanently)
     }
 
+    fun dismissDuplicateGroup(groupId: String) {
+        internalState.update { state ->
+            val updatedGroups = state.duplicateGroups.filterNot { it.groupId == groupId }
+            var lowerPhone = 0
+            var lowerGoogle = 0
+            var reclaimable = 0L
+            for (group in updatedGroups) {
+                reclaimable += group.reclaimableBytes
+                for (candidate in group.items) {
+                    if (candidate.photo.id != group.recommendedKeepId) {
+                        if (candidate.photo.source == PhotoSource.GOOGLE_PHOTOS) lowerGoogle++ else lowerPhone++
+                    }
+                }
+            }
+            state.copy(
+                dismissedDuplicateGroupIds = state.dismissedDuplicateGroupIds + groupId,
+                duplicateGroups = updatedGroups,
+                googlePhotosSyncSummary = state.googlePhotosSyncSummary.copy(
+                    duplicateGroupCount = updatedGroups.size,
+                    lowerQualityDuplicateCount = lowerPhone + lowerGoogle,
+                    lowerQualityPhoneCount = lowerPhone,
+                    lowerQualityGooglePhotosCount = lowerGoogle,
+                    reclaimableDuplicateBytes = reclaimable
+                ),
+                statusBannerMessage = "Kept all copies for this duplicate group"
+            )
+        }
+    }
+
     fun cleanAllLowerQualityDuplicates(permanently: Boolean = false) {
         val groups = internalState.value.duplicateGroups
         if (groups.isEmpty()) return
@@ -1154,6 +1272,65 @@ class GalleryViewModel(
         internalState.update { it.copy(isCleaningDuplicates = false) }
     }
 
+    fun applySyncStorageRetention(
+        retention: SyncStorageRetention,
+        permanently: Boolean = false,
+        includeUnmatchedGooglePhotos: Boolean = false
+    ) {
+        viewModelScope.launch {
+            preferencesRepository.setSyncStorageRetention(retention)
+            val summary = internalState.value.googlePhotosSyncSummary
+            val allPhotosById = internalState.value.allPhotos.associateBy { it.id }
+
+            when (retention) {
+                SyncStorageRetention.KEEP_BOTH -> {
+                    internalState.update {
+                        it.copy(statusBannerMessage = "Keeping synced photos on both Phone Storage & Google Photos")
+                    }
+                }
+
+                SyncStorageRetention.KEEP_ON_PHONE_ONLY -> {
+                    val targetIds = if (includeUnmatchedGooglePhotos) {
+                        summary.allGooglePhotoIds
+                    } else {
+                        summary.matchedGooglePhotoIds
+                    }
+                    val targets = targetIds.mapNotNull { allPhotosById[it] }
+                    if (targets.isEmpty()) {
+                        internalState.update {
+                            it.copy(
+                                statusBannerMessage = if (summary.syncedLibraryCount > 0) {
+                                    "Kept Phone Storage policy • ${summary.syncedLibraryCount} unique Google Photos item(s) untouched"
+                                } else {
+                                    "Kept Phone Storage policy • no duplicate Google Photos copies to remove"
+                                }
+                            )
+                        }
+                    } else {
+                        deletePhotos(targets, permanently = permanently)
+                    }
+                }
+
+                SyncStorageRetention.KEEP_ON_GOOGLE_PHOTOS_ONLY -> {
+                    val targets = summary.backedUpLocalPhotoIds.mapNotNull { allPhotosById[it] }
+                    if (targets.isEmpty()) {
+                        internalState.update {
+                            it.copy(
+                                statusBannerMessage = if (summary.pendingUploadCount > 0) {
+                                    "No backed-up phone files to remove yet (${summary.pendingUploadCount} still need export)"
+                                } else {
+                                    "Kept Google Photos policy • no backed-up local files to remove"
+                                }
+                            )
+                        }
+                    } else {
+                        deletePhotos(targets, permanently = permanently)
+                    }
+                }
+            }
+        }
+    }
+
     // --- Google Photos Export, Import Duplicate Check & Two-Way Sync ---
 
     fun syncWithGooglePhotos() {
@@ -1166,6 +1343,7 @@ class GalleryViewModel(
 
             internalState.update {
                 it.copy(
+                    dismissedDuplicateGroupIds = emptySet(),
                     googlePhotosSyncSummary = it.googlePhotosSyncSummary.copy(
                         isSyncing = true,
                         syncProcessedCount = 0,
@@ -1218,8 +1396,8 @@ class GalleryViewModel(
 
             val banner = buildString {
                 append("Sync checked: ${summary.pendingUploadCount} new, ${summary.upgradesAvailableCount} upgrades")
-                if (summary.lowerQualityDuplicateCount > 0) {
-                    append(" • ${summary.lowerQualityDuplicateCount} lower-quality duplicate(s) found")
+                if (groups.isNotEmpty()) {
+                    append(" • ${groups.size} duplicate group(s) found")
                 }
             }
             internalState.update {
@@ -1236,6 +1414,244 @@ class GalleryViewModel(
                 "GalleryVM",
                 "Google Photos sync complete: synced=${summary.syncedLibraryCount}, backedUp=${summary.backedUpLocalCount}, pending=${summary.pendingUploadCount}, upgrades=${summary.upgradesAvailableCount}, lowerQualityDupes=${summary.lowerQualityDuplicateCount}"
             )
+        }
+    }
+
+    // --- Google Drive OAuth Backup & Restore ---
+
+    fun refreshGoogleDriveAvailability() {
+        val installed = googleDriveBackupManager.isDriveAppInstalled()
+        internalState.update { it.copy(isGoogleDriveAppInstalled = installed) }
+    }
+
+    fun connectGoogleDriveAccount(activityContext: Context) {
+        viewModelScope.launch {
+            val signInResult = googleDriveBackupManager.signInWithGoogle(activityContext)
+            signInResult.onSuccess { account ->
+                preferencesRepository.setGoogleDriveAccount(account.email, account.displayName)
+            }
+            authorizeGoogleDriveAndRun { token ->
+                loadGoogleDriveFolderAndFiles(token)
+            }
+        }
+    }
+
+    fun refreshGoogleDriveBackups() {
+        authorizeGoogleDriveAndRun { token ->
+            loadGoogleDriveFolderAndFiles(token)
+        }
+    }
+
+    fun backupAllToGoogleDrive() {
+        val localPhotos = internalState.value.allPhotos.filter { it.source != PhotoSource.GOOGLE_PHOTOS }
+        val candidates = if (localPhotos.isNotEmpty()) localPhotos else internalState.value.allPhotos
+        if (candidates.isEmpty()) {
+            showBannerMessage("No photos or videos available to back up yet")
+            return
+        }
+        backupPhotosToGoogleDrive(candidates)
+    }
+
+    fun backupPhotosToGoogleDrive(photos: List<PhotoItem>) {
+        if (photos.isEmpty()) return
+        authorizeGoogleDriveAndRun { token ->
+            executeGoogleDriveBackup(token, photos)
+        }
+    }
+
+    fun restoreDriveFileToGallery(driveFile: DriveBackedUpFile) {
+        authorizeGoogleDriveAndRun { token ->
+            driveJob?.cancel()
+            driveJob = viewModelScope.launch {
+                internalState.update { it.copy(isLoadingGoogleDriveFiles = true) }
+                val res = googleDriveBackupManager.downloadAndRestoreToGallery(token, driveFile)
+                internalState.update { it.copy(isLoadingGoogleDriveFiles = false) }
+                res.onSuccess {
+                    showBannerMessage("Saved ${driveFile.name} to Gallery (Aperture Restored)")
+                    triggerRescan()
+                }.onFailure { err ->
+                    showBannerMessage(err.localizedMessage ?: "Failed to download ${driveFile.name}")
+                }
+            }
+        }
+    }
+
+    fun deleteDriveBackupFile(driveFile: DriveBackedUpFile) {
+        authorizeGoogleDriveAndRun { token ->
+            driveJob?.cancel()
+            driveJob = viewModelScope.launch {
+                internalState.update { it.copy(isLoadingGoogleDriveFiles = true) }
+                val res = googleDriveBackupManager.deleteDriveFile(token, driveFile.id)
+                res.onSuccess {
+                    internalState.update { state ->
+                        state.copy(
+                            isLoadingGoogleDriveFiles = false,
+                            googleDriveFiles = state.googleDriveFiles.filterNot { it.id == driveFile.id },
+                            statusBannerMessage = "Deleted ${driveFile.name} from Google Drive"
+                        )
+                    }
+                }.onFailure { err ->
+                    internalState.update { it.copy(isLoadingGoogleDriveFiles = false) }
+                    showBannerMessage(err.localizedMessage ?: "Failed to delete Drive file")
+                }
+            }
+        }
+    }
+
+    fun disconnectGoogleDrive() {
+        viewModelScope.launch {
+            googleDriveBackupManager.signOutGoogleAccount()
+            preferencesRepository.clearGoogleDriveConnection()
+            internalState.update {
+                it.copy(
+                    googleDriveFiles = emptyList(),
+                    googleDriveUploadProgress = GoogleDriveUploadProgress(),
+                    statusBannerMessage = "Disconnected Google Drive backup account"
+                )
+            }
+        }
+    }
+
+    fun sharePhotosViaGoogleDriveApp(photos: List<PhotoItem>) {
+        val candidates = if (photos.isNotEmpty()) {
+            photos
+        } else {
+            internalState.value.allPhotos.filter { it.source != PhotoSource.GOOGLE_PHOTOS }
+                .ifEmpty { internalState.value.allPhotos }
+        }
+        if (candidates.isEmpty()) {
+            showBannerMessage("No photos or videos selected to send to Drive")
+            return
+        }
+        val launchedCount = googleDriveBackupManager.sharePhotosViaDriveApp(candidates)
+        if (launchedCount > 0) {
+            showBannerMessage("Sent $launchedCount item(s) to Google Drive")
+        } else {
+            showBannerMessage("Install Google Drive or connect your Google account to back up")
+        }
+    }
+
+    fun onGoogleDriveConsentResult(data: Intent?) {
+        val action = pendingDriveAction
+        pendingDriveAction = null
+        internalState.update { it.copy(pendingDriveAuthIntentSender = null) }
+        val token = googleDriveBackupManager.extractTokenFromConsentResult(data)
+        if (!token.isNullOrBlank()) {
+            viewModelScope.launch {
+                ensureDriveAccountPopulated(token)
+                action?.invoke(token)
+            }
+        } else if (action != null) {
+            showBannerMessage("Google Drive permission was cancelled")
+        }
+    }
+
+    private fun authorizeGoogleDriveAndRun(onAuthorized: (String) -> Unit) {
+        viewModelScope.launch {
+            when (val outcome = googleDriveBackupManager.requestDriveAuthorization()) {
+                is DriveAuthOutcome.Ready -> {
+                    ensureDriveAccountPopulated(outcome.accessToken)
+                    onAuthorized(outcome.accessToken)
+                }
+                is DriveAuthOutcome.NeedsConsent -> {
+                    pendingDriveAction = onAuthorized
+                    internalState.update { it.copy(pendingDriveAuthIntentSender = outcome.intentSender) }
+                }
+                is DriveAuthOutcome.Error -> {
+                    showBannerMessage(outcome.message)
+                }
+            }
+        }
+    }
+
+    private suspend fun ensureDriveAccountPopulated(accessToken: String) {
+        if (latestPreferences.googleDriveAccountEmail.isBlank()) {
+            val info = googleDriveBackupManager.fetchGoogleUserEmail(accessToken)
+            if (info != null) {
+                preferencesRepository.setGoogleDriveAccount(info.email, info.displayName)
+            }
+        }
+    }
+
+    private fun loadGoogleDriveFolderAndFiles(accessToken: String) {
+        driveJob?.cancel()
+        driveJob = viewModelScope.launch {
+            internalState.update { it.copy(isLoadingGoogleDriveFiles = true) }
+            val folderRes = googleDriveBackupManager.ensureApertureBackupFolder(
+                accessToken = accessToken,
+                cachedFolderId = latestPreferences.googleDriveFolderId.takeIf { it.isNotBlank() }
+            )
+            val folderId = folderRes.getOrNull()
+            if (folderId.isNullOrBlank()) {
+                internalState.update { it.copy(isLoadingGoogleDriveFiles = false) }
+                showBannerMessage(folderRes.exceptionOrNull()?.localizedMessage ?: "Could not access Aperture Backup folder in Drive")
+                return@launch
+            }
+            preferencesRepository.setGoogleDriveFolderId(folderId)
+            val filesRes = googleDriveBackupManager.listBackedUpFiles(accessToken, folderId)
+            filesRes.onSuccess { files ->
+                internalState.update {
+                    it.copy(
+                        isLoadingGoogleDriveFiles = false,
+                        googleDriveFiles = files
+                    )
+                }
+                val shas = files.mapNotNull { it.sha256.takeIf(String::isNotBlank) }
+                if (shas.isNotEmpty()) {
+                    preferencesRepository.recordGoogleDriveBackedUpSha256s(
+                        sha256s = shas,
+                        timestampMillis = latestPreferences.lastGoogleDriveBackupMillis.takeIf { ts -> ts > 0L }
+                            ?: System.currentTimeMillis()
+                    )
+                }
+            }.onFailure { err ->
+                internalState.update { it.copy(isLoadingGoogleDriveFiles = false) }
+                showBannerMessage(err.localizedMessage ?: "Failed to load Google Drive backup folder")
+            }
+        }
+    }
+
+    private fun executeGoogleDriveBackup(accessToken: String, photos: List<PhotoItem>) {
+        driveJob?.cancel()
+        driveJob = viewModelScope.launch {
+            val prefs = latestPreferences
+            val result = googleDriveBackupManager.backupPhotosToDrive(
+                accessToken = accessToken,
+                cachedFolderId = prefs.googleDriveFolderId.takeIf { it.isNotBlank() },
+                photos = photos,
+                knownBackedUpSha256s = prefs.googleDriveBackedUpSha256s,
+                onProgress = { progress ->
+                    internalState.update { it.copy(googleDriveUploadProgress = progress) }
+                }
+            )
+            result.onSuccess { outcome ->
+                preferencesRepository.setGoogleDriveFolderId(outcome.folderId)
+                preferencesRepository.recordGoogleDriveBackedUpSha256s(
+                    sha256s = outcome.uploadedSha256s,
+                    timestampMillis = System.currentTimeMillis()
+                )
+                val listed = googleDriveBackupManager.listBackedUpFiles(accessToken, outcome.folderId)
+                    .getOrDefault(internalState.value.googleDriveFiles)
+                val msg = buildString {
+                    append("Drive backup complete: ${outcome.uploadedCount} uploaded")
+                    if (outcome.skippedCount > 0) append(", ${outcome.skippedCount} already backed up")
+                    if (outcome.failedCount > 0) append(", ${outcome.failedCount} failed")
+                }
+                internalState.update {
+                    it.copy(
+                        googleDriveFiles = listed,
+                        googleDriveUploadProgress = GoogleDriveUploadProgress(),
+                        statusBannerMessage = msg
+                    )
+                }
+            }.onFailure { err ->
+                internalState.update {
+                    it.copy(
+                        googleDriveUploadProgress = GoogleDriveUploadProgress(),
+                        statusBannerMessage = err.localizedMessage ?: "Google Drive backup failed"
+                    )
+                }
+            }
         }
     }
 
@@ -1950,6 +2366,7 @@ class GalleryViewModel(
             val duplicateDetector = DuplicatePhotoDetector(application)
             val privateVault = PrivateVaultManager(application)
             val smartSearch = SmartSearchEngine(application)
+            val driveBackup = GoogleDriveBackupManager(application)
             return GalleryViewModel(
                 application = application,
                 preferencesRepository = prefsRepo,
@@ -1957,7 +2374,8 @@ class GalleryViewModel(
                 recycleBinManager = recycleBin,
                 duplicateDetector = duplicateDetector,
                 privateVaultManager = privateVault,
-                smartSearchEngine = smartSearch
+                smartSearchEngine = smartSearch,
+                googleDriveBackupManager = driveBackup
             ) as T
         }
     }

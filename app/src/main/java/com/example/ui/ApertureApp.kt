@@ -48,6 +48,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
@@ -144,6 +145,8 @@ import com.example.data.MainDestination
 import com.example.data.MediaFilter
 import com.example.data.MediaStorageAccess
 import com.example.data.PhotoItem
+import com.example.data.PhotoSource
+import com.example.data.ScannedFolder
 import com.example.data.SmartSearchFacetSummary
 import com.example.data.SmartSearchPreset
 import com.example.data.SortOrder
@@ -162,6 +165,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     var showDuplicatesOverlay by remember { mutableStateOf(false) }
     var showPrivateFolderOverlay by remember { mutableStateOf(false) }
     var showGooglePhotosSyncSheet by remember { mutableStateOf(false) }
+    var showGoogleDriveBackupSheet by remember { mutableStateOf(false) }
+    var driveBackupTargetPhotos by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var showSearchDropdown by remember { mutableStateOf(false) }
     var activeViewerPhotoId by remember { mutableStateOf<String?>(null) }
     var editingPhoto by remember { mutableStateOf<PhotoItem?>(null) }
@@ -281,6 +286,25 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         }
     }
 
+    val driveAuthConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onGoogleDriveConsentResult(result.data)
+    }
+
+    LaunchedEffect(uiState.pendingDriveAuthIntentSender) {
+        val sender = uiState.pendingDriveAuthIntentSender
+        if (sender != null) {
+            runCatching {
+                driveAuthConsentLauncher.launch(
+                    IntentSenderRequest.Builder(sender).build()
+                )
+            }.onFailure {
+                viewModel.onGoogleDriveConsentResult(null)
+            }
+        }
+    }
+
     val launchConnectCameraFolder = {
         folderTreeLauncher.launch(CameraFolderScanner.DEFAULT_CAMERA_INITIAL_URI)
     }
@@ -370,7 +394,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     }
 
     val dockDestinations = remember {
-        listOf(MainDestination.GALLERY, MainDestination.FOLDERS)
+        listOf(MainDestination.GALLERY)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -389,7 +413,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                         ApertureBrandMark(size = 36.dp)
                         Spacer(modifier = Modifier.height(20.dp))
                         dockDestinations.forEach { dest ->
-                            val selected = uiState.destination == dest
+                            val selected = uiState.destination == dest ||
+                                (dest == MainDestination.GALLERY && uiState.destination == MainDestination.FOLDERS)
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { viewModel.selectDestination(dest) },
@@ -408,6 +433,23 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 modifier = Modifier.testTag("nav_rail_${dest.name.lowercase()}")
                             )
                         }
+                        NavigationRailItem(
+                            selected = showPrivateFolderOverlay,
+                            onClick = { showPrivateFolderOverlay = true },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = stringResource(R.string.action_lock_short)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.action_lock_short)) },
+                            colors = NavigationRailItemDefaults.colors(
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            modifier = Modifier.testTag("nav_rail_lock")
+                        )
                     }
                 }
 
@@ -464,6 +506,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onSelectMediaFilter = { viewModel.setMediaFilter(it) },
                                         onClearSmartSearch = { viewModel.clearSmartSearch() },
                                         onSelectFolder = { viewModel.selectFolder(it) },
+                                        onOpenAllCollections = { viewModel.selectDestination(MainDestination.FOLDERS) },
                                         onGridColumnsChange = { viewModel.setGridColumns(it) },
                                         onPhotoClick = { photo ->
                                             if (uiState.isSelectionMode) {
@@ -492,8 +535,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                             viewModel.selectFolder(folder.path, switchToGallery = true)
                                         },
                                         onConnectCameraFolder = launchScanPhoneStorage,
-                                        vaultCount = uiState.vaultCount,
-                                        onOpenPrivateVault = { showPrivateFolderOverlay = true },
                                         modifier = Modifier.padding(top = topChromePadding)
                                     )
                                 }
@@ -535,6 +576,13 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                                 viewModel.requestGooglePhotosExport(uiState.selectedPhotos)
                                             }
                                         },
+                                        onBackupDrive = {
+                                            if (uiState.selectedPhotos.isNotEmpty()) {
+                                                driveBackupTargetPhotos = uiState.selectedPhotos
+                                                viewModel.refreshGoogleDriveAvailability()
+                                                showGoogleDriveBackupSheet = true
+                                            }
+                                        },
                                         onShareSelected = {
                                             Formatters.sharePhotos(context, uiState.selectedPhotos)
                                         },
@@ -572,6 +620,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                             showSearchDropdown = false
                                             viewModel.clearSmartSearch()
                                         },
+                                        onBackToPhotos = { viewModel.selectDestination(MainDestination.GALLERY) },
                                         onClearFolder = { viewModel.selectFolder(null) },
                                         onEnterSelection = { viewModel.enterSelectionMode() },
                                         onToggleSearch = { viewModel.setSearchActive(!uiState.isSearchActive) },
@@ -603,6 +652,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         uiState.isAnalyzingExport ||
                                         uiState.isAnalyzingImport ||
                                         uiState.googlePhotosSyncSummary.isSyncing ||
+                                        uiState.googleDriveUploadProgress.isRunning ||
+                                        uiState.isLoadingGoogleDriveFiles ||
                                         uiState.isTrashActionRunning ||
                                         uiState.isVaultActionRunning
                                 ) {
@@ -630,6 +681,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 uiState = uiState,
                                 dockDestinations = dockDestinations,
                                 onSelectDestination = { viewModel.selectDestination(it) },
+                                onOpenPrivateVault = { showPrivateFolderOverlay = true },
                                 onLaunchCamera = launchStockCamera,
                                 onLockSelected = {
                                     if (uiState.selectedPhotos.isNotEmpty()) {
@@ -679,6 +731,9 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 onCleanGroup = { groupId, keepIds, permanently ->
                     viewModel.cleanDuplicateGroup(groupId, keepIds, permanently)
                 },
+                onDismissGroup = { groupId ->
+                    viewModel.dismissDuplicateGroup(groupId)
+                },
                 onCleanAllBestQuality = { permanently ->
                     viewModel.cleanAllLowerQualityDuplicates(permanently)
                 },
@@ -716,6 +771,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         if (showSettingsOverlay) {
             SettingsAndLoggerOverlay(
                 darkTheme = uiState.darkTheme,
+                themeConfig = uiState.themeConfig,
                 includeSubfolders = uiState.includeSubfolders,
                 smartQualityFilter = uiState.smartQualityFilter,
                 filteredLowQualityCount = uiState.filteredLowQualityCount,
@@ -738,12 +794,19 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 keepHigherQualityOnGooglePhotos = uiState.keepHigherQualityOnGooglePhotos,
                 skipDuplicatesOnGooglePhotos = uiState.skipDuplicatesOnGooglePhotos,
                 autoSyncGooglePhotosCheck = uiState.autoSyncGooglePhotosCheck,
+                syncStorageRetention = uiState.syncStorageRetention,
+                googleDriveAccountEmail = uiState.googleDriveAccountEmail,
+                googleDriveBackedUpCount = uiState.googleDriveBackedUpCount,
+                lastGoogleDriveBackupMillis = uiState.lastGoogleDriveBackupMillis,
                 onToggleDarkTheme = { viewModel.toggleDarkTheme() },
+                onUpdateThemeConfig = { viewModel.updateThemeConfig(it) },
+                onResetThemeConfig = { viewModel.resetThemeConfig() },
                 onToggleIncludeSubfolders = { viewModel.toggleIncludeSubfolders(it) },
                 onToggleSmartQualityFilter = { viewModel.toggleSmartQualityFilter(it) },
                 onToggleKeepHigherQuality = { viewModel.setKeepHigherQualityOnGooglePhotos(it) },
                 onToggleSkipDuplicates = { viewModel.setSkipDuplicatesOnGooglePhotos(it) },
                 onToggleAutoSyncCheck = { viewModel.setAutoSyncGooglePhotosCheck(it) },
+                onSelectSyncStorageRetention = { viewModel.setSyncStorageRetention(it) },
                 onUpdateLoggerConfig = { viewModel.updateLoggerConfig(it) },
                 onClearLogs = { viewModel.clearAppLogs() },
                 onEmitTestLog = { viewModel.emitDiagnosticTestLog() },
@@ -760,6 +823,12 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 onOpenGooglePhotosSync = {
                     showSettingsOverlay = false
                     showGooglePhotosSyncSheet = true
+                },
+                onOpenGoogleDriveBackup = {
+                    showSettingsOverlay = false
+                    driveBackupTargetPhotos = emptyList()
+                    viewModel.refreshGoogleDriveAvailability()
+                    showGoogleDriveBackupSheet = true
                 },
                 onOpenPrivateVault = {
                     showSettingsOverlay = false
@@ -865,6 +934,13 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 keepHigherQualityOnGooglePhotos = uiState.keepHigherQualityOnGooglePhotos,
                 skipDuplicatesOnGooglePhotos = uiState.skipDuplicatesOnGooglePhotos,
                 autoSyncCheck = uiState.autoSyncGooglePhotosCheck,
+                syncStorageRetention = uiState.syncStorageRetention,
+                duplicateGroups = uiState.duplicateGroups,
+                hasScannedDuplicates = uiState.hasScannedDuplicates,
+                onSelectSyncStorageRetention = { viewModel.setSyncStorageRetention(it) },
+                onApplySyncStorageRetention = { retention, permanently ->
+                    viewModel.applySyncStorageRetention(retention, permanently)
+                },
                 onSyncNow = { viewModel.syncWithGooglePhotos() },
                 onExportPendingToGooglePhotos = {
                     showGooglePhotosSyncSheet = false
@@ -884,10 +960,73 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     showGooglePhotosSyncSheet = false
                     showDuplicatesOverlay = true
                 },
+                onCleanDuplicateGroup = { groupId, keepIds, permanently ->
+                    viewModel.cleanDuplicateGroup(groupId, keepIds, permanently)
+                },
+                onDismissDuplicateGroup = { groupId ->
+                    viewModel.dismissDuplicateGroup(groupId)
+                },
+                onOpenPhoto = { photoId ->
+                    val target = uiState.allPhotos.firstOrNull { it.id == photoId }
+                    if (target != null) {
+                        showGooglePhotosSyncSheet = false
+                        openInInternalViewer(target)
+                    }
+                },
                 onDeleteLowerQualityDuplicates = { permanently ->
                     viewModel.cleanAllLowerQualityDuplicates(permanently)
                 },
                 onAutoClose = { showGooglePhotosSyncSheet = false }
+            )
+        }
+    }
+
+    if (showGoogleDriveBackupSheet) {
+        ModalBottomSheet(
+            onDismissRequest = {
+                showGoogleDriveBackupSheet = false
+                driveBackupTargetPhotos = emptyList()
+            },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+        ) {
+            val localPhotosCount = remember(uiState.allPhotos) {
+                val locals = uiState.allPhotos.count { it.source != PhotoSource.GOOGLE_PHOTOS }
+                if (locals > 0) locals else uiState.allPhotos.size
+            }
+            val activityCtx = LocalContext.current
+            GoogleDriveBackupSheet(
+                accountEmail = uiState.googleDriveAccountEmail,
+                accountName = uiState.googleDriveAccountName,
+                folderId = uiState.googleDriveFolderId,
+                lastBackupMillis = uiState.lastGoogleDriveBackupMillis,
+                backedUpCount = uiState.googleDriveBackedUpCount,
+                isDriveAppInstalled = uiState.isGoogleDriveAppInstalled,
+                driveFiles = uiState.googleDriveFiles,
+                isLoadingFiles = uiState.isLoadingGoogleDriveFiles,
+                uploadProgress = uiState.googleDriveUploadProgress,
+                selectedPhotosForBackupCount = driveBackupTargetPhotos.size,
+                totalLocalPhotosCount = localPhotosCount,
+                onConnectAccount = { viewModel.connectGoogleDriveAccount(activityCtx) },
+                onBackupNow = {
+                    if (driveBackupTargetPhotos.isNotEmpty()) {
+                        viewModel.backupPhotosToGoogleDrive(driveBackupTargetPhotos)
+                    } else {
+                        viewModel.backupAllToGoogleDrive()
+                    }
+                },
+                onRefreshFiles = { viewModel.refreshGoogleDriveBackups() },
+                onRestoreFile = { viewModel.restoreDriveFileToGallery(it) },
+                onDeleteFile = { viewModel.deleteDriveBackupFile(it) },
+                onDisconnect = { viewModel.disconnectGoogleDrive() },
+                onShareViaDriveApp = {
+                    viewModel.sharePhotosViaGoogleDriveApp(driveBackupTargetPhotos)
+                },
+                onDismiss = {
+                    showGoogleDriveBackupSheet = false
+                    driveBackupTargetPhotos = emptyList()
+                }
             )
         }
     }
@@ -1064,6 +1203,7 @@ private fun FloatingBottomDockContainer(
     uiState: GalleryUiState,
     dockDestinations: List<MainDestination>,
     onSelectDestination: (MainDestination) -> Unit,
+    onOpenPrivateVault: () -> Unit,
     onLaunchCamera: () -> Unit,
     onLockSelected: () -> Unit,
     onExportGooglePhotos: () -> Unit,
@@ -1253,15 +1393,20 @@ private fun FloatingBottomDockContainer(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
                                 modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 dockDestinations.forEach { dest ->
-                                    val selected = uiState.destination == dest
+                                    val selected = uiState.destination == dest ||
+                                        (dest == MainDestination.GALLERY && uiState.destination == MainDestination.FOLDERS)
+                                    val tabWeight = when (dest) {
+                                        MainDestination.GALLERY -> 1.15f
+                                        MainDestination.FOLDERS -> 1.0f
+                                    }
                                     Surface(
                                         onClick = { onSelectDestination(dest) },
                                         shape = RoundedCornerShape(24.dp),
@@ -1276,30 +1421,65 @@ private fun FloatingBottomDockContainer(
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                         modifier = Modifier
-                                            .weight(1f)
+                                            .weight(tabWeight)
                                             .height(48.dp)
                                             .testTag("nav_tab_${dest.name.lowercase()}")
                                     ) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(horizontal = 12.dp),
+                                                .padding(horizontal = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center
                                         ) {
                                             Icon(
                                                 imageVector = destinationIcon(dest, selected),
                                                 contentDescription = stringResource(dest.labelRes),
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(7.dp))
+                                            Spacer(modifier = Modifier.width(5.dp))
                                             Text(
                                                 text = stringResource(dest.labelRes),
                                                 style = MaterialTheme.typography.labelLarge,
                                                 maxLines = 1,
+                                                softWrap = false,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = onOpenPrivateVault,
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .weight(0.92f)
+                                        .height(48.dp)
+                                        .testTag("nav_tab_lock")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Lock,
+                                            contentDescription = stringResource(R.string.action_lock_short),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = stringResource(R.string.action_lock_short),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -1339,6 +1519,7 @@ private fun SelectionTopBar(
     onToggleSelectAll: () -> Unit,
     onLockSelected: () -> Unit,
     onExportGooglePhotos: () -> Unit,
+    onBackupDrive: () -> Unit,
     onShareSelected: () -> Unit,
     onDeleteSelected: () -> Unit
 ) {
@@ -1360,7 +1541,7 @@ private fun SelectionTopBar(
         },
         title = {
             Text(
-                text = "$selectedCount of $totalCount selected",
+                text = "$selectedCount/$totalCount",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1399,6 +1580,16 @@ private fun SelectionTopBar(
                 Icon(
                     imageVector = Icons.Filled.CloudUpload,
                     contentDescription = stringResource(R.string.action_export_google_photos)
+                )
+            }
+            IconButton(
+                onClick = onBackupDrive,
+                enabled = selectedCount > 0,
+                modifier = Modifier.testTag("selection_backup_drive_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Backup,
+                    contentDescription = stringResource(R.string.google_drive_backup_now)
                 )
             }
             IconButton(
@@ -1442,6 +1633,7 @@ private fun ApertureTopBar(
     onSelectSmartCamera: (String?) -> Unit,
     onSelectSmartLocation: (String?) -> Unit,
     onClearSmartSearch: () -> Unit,
+    onBackToPhotos: () -> Unit,
     onClearFolder: () -> Unit,
     onEnterSelection: () -> Unit,
     onToggleSearch: () -> Unit,
@@ -1456,7 +1648,17 @@ private fun ApertureTopBar(
             titleContentColor = MaterialTheme.colorScheme.onBackground
         ),
         navigationIcon = {
-            if (uiState.destination == MainDestination.GALLERY && uiState.selectedFolderPath != null && !uiState.isSearchActive) {
+            if (uiState.destination == MainDestination.FOLDERS) {
+                IconButton(
+                    onClick = onBackToPhotos,
+                    modifier = Modifier.testTag("top_bar_collections_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.action_back)
+                    )
+                }
+            } else if (uiState.destination == MainDestination.GALLERY && uiState.selectedFolderPath != null && !uiState.isSearchActive) {
                 IconButton(
                     onClick = onClearFolder,
                     modifier = Modifier.testTag("top_bar_clear_folder_button")
@@ -2092,6 +2294,7 @@ private fun GalleryTabContent(
     onSelectMediaFilter: (MediaFilter) -> Unit,
     onClearSmartSearch: () -> Unit,
     onSelectFolder: (String?) -> Unit,
+    onOpenAllCollections: () -> Unit,
     onGridColumnsChange: (Int) -> Unit,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit,
@@ -2109,8 +2312,11 @@ private fun GalleryTabContent(
                 hasSearchOrFilter = uiState.hasActiveSmartSearch ||
                     uiState.selectedFolderPath != null ||
                     uiState.mediaFilter != MediaFilter.ALL,
+                folders = uiState.scannedFolders,
                 topContentPadding = topContentPadding,
                 isGooglePhotosInstalled = isGooglePhotosInstalled,
+                onSelectFolder = onSelectFolder,
+                onOpenAllCollections = onOpenAllCollections,
                 onClearFilter = {
                     onSelectFolder(null)
                     onSelectMediaFilter(MediaFilter.ALL)
@@ -2133,6 +2339,7 @@ private fun GalleryTabContent(
                 selectedPhotoIds = uiState.selectedPhotoIds,
                 topContentPadding = topContentPadding,
                 onSelectFolder = onSelectFolder,
+                onOpenAllCollections = onOpenAllCollections,
                 onGridColumnsChange = onGridColumnsChange,
                 onPhotoClick = onPhotoClick,
                 onPhotoLongClick = onPhotoLongClick,
@@ -2146,8 +2353,11 @@ private fun GalleryTabContent(
 @Composable
 private fun ApertureEmptyState(
     hasSearchOrFilter: Boolean,
+    folders: List<ScannedFolder>,
     topContentPadding: Dp,
     isGooglePhotosInstalled: Boolean,
+    onSelectFolder: (String?) -> Unit,
+    onOpenAllCollections: () -> Unit,
     onClearFilter: () -> Unit,
     onConnectCameraFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
@@ -2158,16 +2368,31 @@ private fun ApertureEmptyState(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = topContentPadding + 16.dp, bottom = 120.dp),
+            .padding(top = topContentPadding + 12.dp, bottom = 120.dp),
         contentAlignment = Alignment.TopCenter
     ) {
-        Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 520.dp)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (folders.isNotEmpty()) {
+                FolderHighlightsCarousel(
+                    folders = folders,
+                    selectedFolderPath = null,
+                    onSelectFolder = onSelectFolder,
+                    onOpenAllCollections = onOpenAllCollections,
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .padding(horizontal = 20.dp)
+            ) {
             Column(
                 modifier = Modifier.padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -2316,6 +2541,7 @@ private fun ApertureEmptyState(
                     }
                 }
             }
+        }
         }
     }
 }

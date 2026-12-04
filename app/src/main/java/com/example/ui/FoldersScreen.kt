@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
@@ -65,9 +63,7 @@ fun FoldersScreen(
     folders: List<ScannedFolder>,
     onFolderClick: (ScannedFolder) -> Unit,
     onConnectCameraFolder: () -> Unit,
-    modifier: Modifier = Modifier,
-    vaultCount: Int = 0,
-    onOpenPrivateVault: () -> Unit = {}
+    modifier: Modifier = Modifier
 ) {
     var folderAsList by rememberSaveable { mutableStateOf(false) }
 
@@ -83,8 +79,6 @@ fun FoldersScreen(
                 OnDeviceHeaderRow(
                     folderCount = folders.size,
                     folderAsList = true,
-                    vaultCount = vaultCount,
-                    onOpenPrivateVault = onOpenPrivateVault,
                     onToggleLayout = { folderAsList = false }
                 )
             }
@@ -123,8 +117,6 @@ fun FoldersScreen(
                     OnDeviceHeaderRow(
                         folderCount = folders.size,
                         folderAsList = false,
-                        vaultCount = vaultCount,
-                        onOpenPrivateVault = onOpenPrivateVault,
                         onToggleLayout = { folderAsList = true }
                     )
                 }
@@ -150,8 +142,6 @@ fun FoldersScreen(
 private fun OnDeviceHeaderRow(
     folderCount: Int,
     folderAsList: Boolean,
-    vaultCount: Int,
-    onOpenPrivateVault: () -> Unit,
     onToggleLayout: () -> Unit
 ) {
     Row(
@@ -176,47 +166,15 @@ private fun OnDeviceHeaderRow(
             )
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        IconButton(
+            onClick = onToggleLayout,
+            modifier = Modifier.testTag("toggle_folders_layout_button")
         ) {
-            Surface(
-                onClick = onOpenPrivateVault,
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 48.dp)
-                    .testTag("folders_locked_folder_button")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Lock,
-                        contentDescription = stringResource(R.string.private_vault_title),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (vaultCount > 0) "Locked ($vaultCount)" else "Locked",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onToggleLayout,
-                modifier = Modifier.testTag("toggle_folders_layout_button")
-            ) {
-                Icon(
-                    imageVector = if (folderAsList) Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList,
-                    contentDescription = stringResource(R.string.cd_view_mode),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Icon(
+                imageVector = if (folderAsList) Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList,
+                contentDescription = stringResource(R.string.cd_view_mode),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

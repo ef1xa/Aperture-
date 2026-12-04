@@ -7,6 +7,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.fragment.app.FragmentActivity
@@ -14,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.ImageLoader
 import coil.decode.VideoFrameDecoder
+import com.example.data.ThemeMode
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
 import com.example.ui.ApertureApp
@@ -44,15 +46,21 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         setContent {
             val uiState by galleryViewModel.uiState.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val effectiveDarkTheme = when (uiState.themeConfig.themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
 
-            LaunchedEffect(uiState.darkTheme) {
+            LaunchedEffect(effectiveDarkTheme) {
                 enableEdgeToEdge(
-                    statusBarStyle = if (uiState.darkTheme) {
+                    statusBarStyle = if (effectiveDarkTheme) {
                         SystemBarStyle.dark(Color.TRANSPARENT)
                     } else {
                         SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                     },
-                    navigationBarStyle = if (uiState.darkTheme) {
+                    navigationBarStyle = if (effectiveDarkTheme) {
                         SystemBarStyle.dark(Color.TRANSPARENT)
                     } else {
                         SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -60,7 +68,10 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
-            ApertureTheme(darkTheme = uiState.darkTheme) {
+            ApertureTheme(
+                darkTheme = effectiveDarkTheme,
+                themeConfig = uiState.themeConfig
+            ) {
                 ApertureApp(viewModel = galleryViewModel)
             }
         }

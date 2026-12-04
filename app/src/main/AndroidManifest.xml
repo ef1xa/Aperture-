@@ -24,6 +24,7 @@
             <data android:scheme="google.navigation" />
         </intent>
         <package android:name="com.google.android.apps.photos" />
+        <package android:name="com.google.android.apps.docs" />
         <intent>
             <action android:name="android.intent.action.GET_CONTENT" />
             <data android:mimeType="image/*" />

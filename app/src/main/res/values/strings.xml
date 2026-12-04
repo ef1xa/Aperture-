@@ -248,4 +248,36 @@
     <string name="smart_search_menu_title">Smart Search</string>
     <string name="smart_search_keyword_action">Search by keyword…</string>
     <string name="smart_search_clear_all">Clear search &amp; filters</string>
+
+    <!-- Theme Customization -->
+    <string name="theme_studio_title">Theme Studio</string>
+    <string name="theme_customize_title">Customize Theme</string>
+    <string name="theme_mode_title">Theme mode</string>
+    <string name="theme_palette_title">Accent palette</string>
+    <string name="theme_custom_color_title">Custom color</string>
+    <string name="theme_dark_surface_title">Dark surface style</string>
+    <string name="theme_corner_style_title">Corner roundness</string>
+    <string name="theme_font_scale_title">Text size</string>
+    <string name="theme_tinted_surfaces_title">Tinted surfaces</string>
+    <string name="theme_tinted_surfaces_desc">Blend accent tone softly into cards and backgrounds</string>
+    <string name="theme_reset">Reset</string>
+
+    <!-- Collections in Photos & Post-Sync Storage Retention -->
+    <string name="collections_see_all">See all</string>
+    <string name="gp_retention_title">After syncing, keep photos on</string>
+    <string name="gp_retention_both">Keep on Both</string>
+    <string name="gp_retention_phone">Phone Storage</string>
+    <string name="gp_retention_google">Google Photos</string>
+    <string name="duplicates_action_keep_best">Keep Best</string>
+    <string name="duplicates_action_keep_phone">Keep Phone</string>
+    <string name="duplicates_action_keep_google">Keep Google</string>
+    <string name="duplicates_action_keep_both">Keep Both</string>
+
+    <!-- Google Drive Backup -->
+    <string name="google_drive_backup_title">Google Drive Backup</string>
+    <string name="google_drive_backup_subtitle">Back up full-resolution photos &amp; videos into your private Aperture Backup folder on Google Drive</string>
+    <string name="google_drive_connect_account">Connect Google Drive</string>
+    <string name="google_drive_backup_now">Back Up to Drive</string>
+    <string name="google_drive_restore_selected">Save to Gallery</string>
+    <string name="google_drive_share_app_fallback">Send via Drive App</string>
 </resources>

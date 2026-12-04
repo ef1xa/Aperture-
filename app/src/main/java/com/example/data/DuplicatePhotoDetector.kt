@@ -188,6 +188,28 @@ data class ImportDuplicateAnalysis(
         get() = candidates.count { it.isDuplicate && it.incomingIsHigherQuality }
 }
 
+enum class SyncStorageRetention(
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String
+) {
+    KEEP_BOTH(
+        label = "Keep on Both",
+        shortLabel = "Both",
+        subtitle = "Keep synced photos on both Phone Storage and Google Photos"
+    ),
+    KEEP_ON_PHONE_ONLY(
+        label = "Keep on Phone Storage",
+        shortLabel = "Phone Only",
+        subtitle = "Keep local files on Phone Storage and remove matched Google Photos copies from Aperture"
+    ),
+    KEEP_ON_GOOGLE_PHOTOS_ONLY(
+        label = "Keep on Google Photos",
+        shortLabel = "Google Photos",
+        subtitle = "Keep Google Photos copies and move backed-up phone files to Recycle Bin"
+    )
+}
+
 data class GooglePhotosSyncSummary(
     val syncedLibraryCount: Int = 0,
     val backedUpLocalCount: Int = 0,
@@ -204,7 +226,12 @@ data class GooglePhotosSyncSummary(
     val syncProcessedCount: Int = 0,
     val syncTotalCount: Int = 0,
     val syncPhaseLabel: String = "",
-    val syncCompletedSeq: Int = 0
+    val syncCompletedSeq: Int = 0,
+    val backedUpLocalPhotoIds: List<String> = emptyList(),
+    val backedUpLocalReclaimableBytes: Long = 0L,
+    val matchedGooglePhotoIds: List<String> = emptyList(),
+    val matchedGooglePhotosReclaimableBytes: Long = 0L,
+    val allGooglePhotoIds: List<String> = emptyList()
 )
 
 object DuplicateQualityLogic {
@@ -718,8 +745,36 @@ class DuplicatePhotoDetector(private val context: Context) {
                 }
             }
         }
+        val allGoogleItems = allLibraryPhotos.filter { it.source == PhotoSource.GOOGLE_PHOTOS }
+        val backedUpLocalItems = exportAnalysis.candidates
+            .filter {
+                it.status == ExportMatchStatus.EXACT_ALREADY_ON_GOOGLE_PHOTOS ||
+                    it.status == ExportMatchStatus.LOWER_QUALITY_LOCAL
+            }
+            .map { it.photo }
+            .distinctBy { it.id }
+
+        val matchedGoogleMap = LinkedHashMap<String, PhotoItem>()
+        for (candidate in exportAnalysis.candidates) {
+            val matchedGp = candidate.matchedGooglePhotoItem
+            if (matchedGp != null) {
+                matchedGoogleMap[matchedGp.id] = matchedGp
+            }
+        }
+        for (group in duplicateGroups) {
+            val hasPhone = group.items.any { it.photo.source != PhotoSource.GOOGLE_PHOTOS }
+            val hasGoogle = group.items.any { it.photo.source == PhotoSource.GOOGLE_PHOTOS }
+            if (hasPhone && hasGoogle) {
+                for (item in group.items) {
+                    if (item.photo.source == PhotoSource.GOOGLE_PHOTOS) {
+                        matchedGoogleMap[item.photo.id] = item.photo
+                    }
+                }
+            }
+        }
+
         GooglePhotosSyncSummary(
-            syncedLibraryCount = allLibraryPhotos.count { it.source == PhotoSource.GOOGLE_PHOTOS },
+            syncedLibraryCount = allGoogleItems.size,
             backedUpLocalCount = exportAnalysis.exactDuplicateCount,
             pendingUploadCount = exportAnalysis.newCount,
             upgradesAvailableCount = exportAnalysis.upgradeCount,
@@ -730,7 +785,12 @@ class DuplicatePhotoDetector(private val context: Context) {
             lowerQualityGooglePhotosCount = lowerGoogle,
             reclaimableDuplicateBytes = reclaimable,
             lastSyncMillis = lastSyncMillis,
-            isSyncing = false
+            isSyncing = false,
+            backedUpLocalPhotoIds = backedUpLocalItems.map { it.id },
+            backedUpLocalReclaimableBytes = backedUpLocalItems.sumOf { it.sizeBytes.coerceAtLeast(0L) },
+            matchedGooglePhotoIds = matchedGoogleMap.keys.toList(),
+            matchedGooglePhotosReclaimableBytes = matchedGoogleMap.values.sumOf { it.sizeBytes.coerceAtLeast(0L) },
+            allGooglePhotoIds = allGoogleItems.map { it.id }
         )
     }
 
