@@ -57,7 +57,6 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
@@ -118,13 +117,11 @@ fun PhotoViewerOverlay(
     inspectedExif: PhotoExifDetails?,
     isLoadingExif: Boolean,
     hdrViewingEnabled: Boolean,
-    isGooglePhotosInstalled: Boolean = false,
     onToggleHdrViewing: () -> Unit,
     onOpenEditor: (PhotoItem) -> Unit,
     onClose: () -> Unit,
     onShare: (PhotoItem) -> Unit,
     onExportToGooglePhotos: (PhotoItem) -> Unit = {},
-    onOpenInGooglePhotos: (PhotoItem) -> Unit = {},
     onRequestDelete: (PhotoItem) -> Unit,
     onOpenMaps: (latitude: Double, longitude: Double, label: String) -> Unit,
     onNavigateMaps: (latitude: Double, longitude: Double) -> Unit,
@@ -424,15 +421,6 @@ fun PhotoViewerOverlay(
                         )
                     }
 
-                    if (isGooglePhotosInstalled) {
-                        LightboxActionItem(
-                            icon = Icons.Filled.PhotoLibrary,
-                            label = stringResource(R.string.action_open_in_google_photos),
-                            testTag = "viewer_open_google_photos_button",
-                            onClick = { onOpenInGooglePhotos(currentPhoto) }
-                        )
-                    }
-
                     LightboxActionItem(
                         icon = Icons.Filled.Info,
                         label = "About",
@@ -466,12 +454,10 @@ fun PhotoViewerOverlay(
                 hdrBoostLabel = currentHdrBoostLabel,
                 hdrViewingEnabled = hdrViewingEnabled,
                 displaySupportsHdr = displayHdrCaps.displaySupportsHdr,
-                isGooglePhotosInstalled = isGooglePhotosInstalled,
                 onExportToGooglePhotos = {
                     showDetailsSheet = false
                     onExportToGooglePhotos(currentPhoto)
                 },
-                onOpenInGooglePhotos = { onOpenInGooglePhotos(currentPhoto) },
                 onOpenMaps = { lat, lng ->
                     onOpenMaps(lat, lng, activeExif?.locationLabel ?: currentPhoto.displayName)
                 },
@@ -504,7 +490,7 @@ private fun ZoomablePhotoPage(
         targetValue = scale,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = if (isActivelyTransforming) Spring.StiffnessHigh else 380f
+            stiffness = if (isActivelyTransforming) Spring.StiffnessHigh else 230f
         ),
         label = "viewerZoomScale"
     )
@@ -512,7 +498,7 @@ private fun ZoomablePhotoPage(
         targetValue = offset,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = if (isActivelyTransforming) Spring.StiffnessHigh else 380f
+            stiffness = if (isActivelyTransforming) Spring.StiffnessHigh else 230f
         ),
         label = "viewerZoomOffset"
     )
@@ -723,9 +709,7 @@ private fun PhotoDetailsSheet(
     hdrBoostLabel: String?,
     hdrViewingEnabled: Boolean,
     displaySupportsHdr: Boolean,
-    isGooglePhotosInstalled: Boolean,
     onExportToGooglePhotos: () -> Unit,
-    onOpenInGooglePhotos: () -> Unit,
     onOpenMaps: (latitude: Double, longitude: Double) -> Unit,
     onNavigateMaps: (latitude: Double, longitude: Double) -> Unit
 ) {
@@ -1052,25 +1036,6 @@ private fun PhotoDetailsSheet(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(stringResource(R.string.action_export_google_photos))
-        }
-
-        if (isGooglePhotosInstalled) {
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = onOpenInGooglePhotos,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("details_open_google_photos_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.PhotoLibrary,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.action_open_in_google_photos_full))
-            }
         }
 
         Spacer(modifier = Modifier.height(24.dp))

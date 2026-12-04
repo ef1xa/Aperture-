@@ -213,7 +213,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50)
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
         if (uris.isNotEmpty()) {
             viewModel.onPhotosImported(uris)
@@ -625,8 +625,12 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 isCleaning = uiState.isCleaningDuplicates,
                 totalLibraryPhotosCount = uiState.allPhotos.size,
                 onRescanDuplicates = { viewModel.scanForDuplicates() },
-                onCleanGroup = { groupId, keepIds -> viewModel.cleanDuplicateGroup(groupId, keepIds) },
-                onCleanAllBestQuality = { viewModel.cleanAllLowerQualityDuplicates() },
+                onCleanGroup = { groupId, keepIds, permanently ->
+                    viewModel.cleanDuplicateGroup(groupId, keepIds, permanently)
+                },
+                onCleanAllBestQuality = { permanently ->
+                    viewModel.cleanAllLowerQualityDuplicates(permanently)
+                },
                 onOpenPhoto = { photoId ->
                     showDuplicatesOverlay = false
                     viewModel.openPhotoViewer(photoId)
@@ -643,13 +647,11 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 inspectedExif = uiState.inspectedExif,
                 isLoadingExif = uiState.isLoadingExif,
                 hdrViewingEnabled = uiState.hdrViewingEnabled,
-                isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
                 onToggleHdrViewing = { viewModel.toggleHdrViewing() },
                 onOpenEditor = { photo -> viewModel.openPhotoEditor(photo) },
                 onClose = { viewModel.closePhotoViewer() },
                 onShare = { Formatters.sharePhoto(context, it) },
                 onExportToGooglePhotos = { photo -> viewModel.requestGooglePhotosExport(listOf(photo)) },
-                onOpenInGooglePhotos = { photo -> viewModel.openPhotoInGooglePhotos(photo) },
                 onRequestDelete = { photo ->
                     deletePermanentlyInstead = false
                     photosPendingDeleteConfirm = listOf(photo)
@@ -684,12 +686,33 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 loggerConfig = uiState.loggerConfig,
                 isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
                 googlePhotosCount = uiState.googlePhotosCount,
+                trashedCount = uiState.trashedCount,
+                duplicateExtraCount = uiState.duplicateExtraCount,
+                googlePhotosSyncSummary = uiState.googlePhotosSyncSummary,
+                keepHigherQualityOnGooglePhotos = uiState.keepHigherQualityOnGooglePhotos,
+                skipDuplicatesOnGooglePhotos = uiState.skipDuplicatesOnGooglePhotos,
+                autoSyncGooglePhotosCheck = uiState.autoSyncGooglePhotosCheck,
                 onToggleDarkTheme = { viewModel.toggleDarkTheme() },
                 onToggleHdrViewing = { viewModel.toggleHdrViewing() },
                 onToggleIncludeSubfolders = { viewModel.toggleIncludeSubfolders(it) },
+                onToggleKeepHigherQuality = { viewModel.setKeepHigherQualityOnGooglePhotos(it) },
+                onToggleSkipDuplicates = { viewModel.setSkipDuplicatesOnGooglePhotos(it) },
+                onToggleAutoSyncCheck = { viewModel.setAutoSyncGooglePhotosCheck(it) },
                 onUpdateLoggerConfig = { viewModel.updateLoggerConfig(it) },
                 onClearLogs = { viewModel.clearAppLogs() },
                 onEmitTestLog = { viewModel.emitDiagnosticTestLog() },
+                onOpenGooglePhotosSync = {
+                    showSettingsOverlay = false
+                    showGooglePhotosSyncSheet = true
+                },
+                onOpenDuplicateCheck = {
+                    showSettingsOverlay = false
+                    showDuplicatesOverlay = true
+                },
+                onOpenRecycleBin = {
+                    showSettingsOverlay = false
+                    showRecycleBinOverlay = true
+                },
                 onImportGooglePhotos = launchGooglePhotosImport,
                 onOpenCloudMediaSettings = launchCloudMediaSettings,
                 onClose = { showSettingsOverlay = false }
@@ -760,7 +783,14 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     launchGooglePhotosImport()
                 },
                 onOpenGooglePhotosApp = { viewModel.openGooglePhotosApp() },
-                onOpenCloudMediaSettings = launchCloudMediaSettings
+                onOpenCloudMediaSettings = launchCloudMediaSettings,
+                onReviewDuplicates = {
+                    showGooglePhotosSyncSheet = false
+                    showDuplicatesOverlay = true
+                },
+                onDeleteLowerQualityDuplicates = { permanently ->
+                    viewModel.cleanAllLowerQualityDuplicates(permanently)
+                }
             )
         }
     }
@@ -796,8 +826,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         ) {
             GooglePhotosImportDuplicateSheet(
                 analysis = pendingImportAnalysis,
-                onConfirmImport = { policy, moveLowerToBin ->
-                    viewModel.confirmImportWithPolicy(policy, moveLowerToBin)
+                onConfirmImport = { policy, moveLowerToBin, selectedUris, permanently ->
+                    viewModel.confirmImportWithPolicy(policy, moveLowerToBin, selectedUris, permanently)
                 },
                 onDismiss = { viewModel.dismissImportAnalysis() }
             )

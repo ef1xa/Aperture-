@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -43,12 +44,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +73,17 @@ import com.example.data.DuplicateGroup
 import com.example.data.DuplicateMatchType
 import com.example.data.PhotoSource
 
+private sealed interface PendingDuplicateClean {
+    data object AllBestQuality : PendingDuplicateClean
+    data class SingleGroup(
+        val groupId: String,
+        val keepIds: Set<String>,
+        val deleteCount: Int,
+        val phoneCount: Int,
+        val googleCount: Int
+    ) : PendingDuplicateClean
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DuplicatesOverlay(
@@ -77,8 +93,8 @@ fun DuplicatesOverlay(
     isCleaning: Boolean,
     totalLibraryPhotosCount: Int,
     onRescanDuplicates: () -> Unit,
-    onCleanGroup: (groupId: String, keepIds: Set<String>) -> Unit,
-    onCleanAllBestQuality: () -> Unit,
+    onCleanGroup: (groupId: String, keepIds: Set<String>, permanently: Boolean) -> Unit,
+    onCleanAllBestQuality: (permanently: Boolean) -> Unit,
     onOpenPhoto: (photoId: String) -> Unit,
     onClose: () -> Unit
 ) {
@@ -92,6 +108,20 @@ fun DuplicatesOverlay(
 
     val extraCount = duplicateGroups.sumOf { (it.items.size - 1).coerceAtLeast(0) }
     val reclaimableBytes = duplicateGroups.sumOf { it.reclaimableBytes }
+    val lowerQualityItems = remember(duplicateGroups) {
+        duplicateGroups.flatMap { group ->
+            group.items.filterNot { it.photo.id == group.recommendedKeepId }
+        }
+    }
+    val lowerPhoneCount = remember(lowerQualityItems) {
+        lowerQualityItems.count { it.photo.source != PhotoSource.GOOGLE_PHOTOS }
+    }
+    val lowerGoogleCount = remember(lowerQualityItems) {
+        lowerQualityItems.count { it.photo.source == PhotoSource.GOOGLE_PHOTOS }
+    }
+
+    var pendingClean by remember { mutableStateOf<PendingDuplicateClean?>(null) }
+    var deletePermanently by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = Modifier
@@ -145,7 +175,8 @@ fun DuplicatesOverlay(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 720.dp),
+                    .widthIn(max = 720.dp)
+                    .navigationBarsPadding(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -155,11 +186,7 @@ fun DuplicatesOverlay(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .padding(20.dp)
-                                .navigationBarsPadding()
-                        ) {
+                        Column(modifier = Modifier.padding(20.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -207,9 +234,13 @@ fun DuplicatesOverlay(
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = when {
-                                            isScanning -> "Checking SHA-256 hashes & visual similarity across $totalLibraryPhotosCount items…"
-                                            duplicateGroups.isEmpty() && hasScanned -> "Checked $totalLibraryPhotosCount items using exact hash & perceptual quality analysis."
-                                            else -> "Reclaim up to ${Formatters.formatFileSize(reclaimableBytes)} by moving lower-quality & duplicate copies to Recycle Bin."
+                                            isScanning -> "Comparing Phone Storage & Google Photos ($totalLibraryPhotosCount items) to preserve the highest quality copy…"
+                                            duplicateGroups.isEmpty() && hasScanned -> "Checked $totalLibraryPhotosCount items across Phone Storage & Google Photos using exact hash and perceptual quality analysis."
+                                            else -> buildString {
+                                                append("Highest quality copy across Phone Storage & Google Photos is always kept. ")
+                                                append("Lower-quality copies: $lowerPhoneCount phone, $lowerGoogleCount Google Photos ")
+                                                append("(save ${Formatters.formatFileSize(reclaimableBytes)}).")
+                                            }
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -220,7 +251,10 @@ fun DuplicatesOverlay(
                             if (!isScanning && duplicateGroups.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Button(
-                                    onClick = onCleanAllBestQuality,
+                                    onClick = {
+                                        deletePermanently = false
+                                        pendingClean = PendingDuplicateClean.AllBestQuality
+                                    },
                                     enabled = !isCleaning,
                                     shape = RoundedCornerShape(50),
                                     modifier = Modifier
@@ -263,11 +297,104 @@ fun DuplicatesOverlay(
                     DuplicateGroupCard(
                         group = group,
                         onOpenPhoto = onOpenPhoto,
-                        onCleanGroup = onCleanGroup
+                        onRequestCleanGroup = { groupId, keepIds ->
+                            val removing = group.items.filterNot { it.photo.id in keepIds }
+                            deletePermanently = false
+                            pendingClean = PendingDuplicateClean.SingleGroup(
+                                groupId = groupId,
+                                keepIds = keepIds,
+                                deleteCount = removing.size,
+                                phoneCount = removing.count { it.photo.source != PhotoSource.GOOGLE_PHOTOS },
+                                googleCount = removing.count { it.photo.source == PhotoSource.GOOGLE_PHOTOS }
+                            )
+                        }
                     )
                 }
             }
         }
+    }
+
+    val activeClean = pendingClean
+    if (activeClean != null) {
+        val totalToDelete = when (activeClean) {
+            PendingDuplicateClean.AllBestQuality -> extraCount
+            is PendingDuplicateClean.SingleGroup -> activeClean.deleteCount
+        }
+        val phoneCount = when (activeClean) {
+            PendingDuplicateClean.AllBestQuality -> lowerPhoneCount
+            is PendingDuplicateClean.SingleGroup -> activeClean.phoneCount
+        }
+        val googleCount = when (activeClean) {
+            PendingDuplicateClean.AllBestQuality -> lowerGoogleCount
+            is PendingDuplicateClean.SingleGroup -> activeClean.googleCount
+        }
+        AlertDialog(
+            onDismissRequest = { pendingClean = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = {
+                Text("Delete $totalToDelete lower-quality duplicate${if (totalToDelete == 1) "" else "s"}?")
+            },
+            text = {
+                Column {
+                    Text(
+                        text = "The highest-resolution copy in each group will be preserved. Removing $phoneCount phone file(s) and $googleCount Google Photos item(s).",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { deletePermanently = !deletePermanently }
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Checkbox(
+                            checked = deletePermanently,
+                            onCheckedChange = { deletePermanently = it }
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_delete_permanently),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val perm = deletePermanently
+                        val target = activeClean
+                        pendingClean = null
+                        when (target) {
+                            PendingDuplicateClean.AllBestQuality -> onCleanAllBestQuality(perm)
+                            is PendingDuplicateClean.SingleGroup -> onCleanGroup(target.groupId, target.keepIds, perm)
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (deletePermanently) {
+                            stringResource(R.string.action_delete)
+                        } else {
+                            stringResource(R.string.action_move_to_bin)
+                        },
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClean = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 }
 
@@ -275,7 +402,7 @@ fun DuplicatesOverlay(
 private fun DuplicateGroupCard(
     group: DuplicateGroup,
     onOpenPhoto: (photoId: String) -> Unit,
-    onCleanGroup: (groupId: String, keepIds: Set<String>) -> Unit
+    onRequestCleanGroup: (groupId: String, keepIds: Set<String>) -> Unit
 ) {
     val keepMap = remember(group.groupId, group.items) {
         mutableStateMapOf<String, Boolean>().apply {
@@ -371,7 +498,7 @@ private fun DuplicateGroupCard(
             Spacer(modifier = Modifier.height(12.dp))
 
             FilledTonalButton(
-                onClick = { onCleanGroup(group.groupId, keepIds) },
+                onClick = { onRequestCleanGroup(group.groupId, keepIds) },
                 enabled = trashCount > 0 && keepIds.isNotEmpty(),
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.filledTonalButtonColors(
@@ -390,7 +517,7 @@ private fun DuplicateGroupCard(
                     text = if (keepIds.isEmpty()) {
                         "Keep at least 1 copy checked"
                     } else if (trashCount > 0) {
-                        "Move $trashCount copy${if (trashCount == 1) "" else "ies"} to Recycle Bin"
+                        "Delete $trashCount lower-quality copy${if (trashCount == 1) "" else "ies"}"
                     } else {
                         "Select copies to remove"
                     }
@@ -409,6 +536,7 @@ private fun DuplicateCandidateRow(
 ) {
     val photo = candidate.photo
     val context = LocalContext.current
+    val isGooglePhotos = photo.source == PhotoSource.GOOGLE_PHOTOS
 
     Row(
         modifier = Modifier
@@ -444,29 +572,49 @@ private fun DuplicateCandidateRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (candidate.isRecommendedKeep) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = "Best Quality",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (candidate.isRecommendedKeep) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
                     }
+                ) {
+                    Text(
+                        text = if (candidate.isRecommendedKeep) "Highest Quality • Keep" else "Lower Quality",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (candidate.isRecommendedKeep) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
                 }
-                Text(
-                    text = if (photo.source == PhotoSource.GOOGLE_PHOTOS) "Google Photos" else photo.folderPath,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (isGooglePhotos) {
+                        MaterialTheme.colorScheme.tertiaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    }
+                ) {
+                    Text(
+                        text = if (isGooglePhotos) "Google Photos" else "Phone Storage",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isGooglePhotos) {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = photo.displayName,
                 style = MaterialTheme.typography.titleSmall,
@@ -475,7 +623,11 @@ private fun DuplicateCandidateRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = candidate.qualityLabel,
+                text = if (isGooglePhotos) {
+                    candidate.qualityLabel
+                } else {
+                    "${candidate.qualityLabel} • ${photo.folderPath}"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -498,7 +650,7 @@ private fun DuplicateCandidateRow(
                 onCheckedChange = { onToggleKeep() }
             )
             Text(
-                text = if (isKept) "Keep" else "Trash",
+                text = if (isKept) "Keep" else "Delete",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (isKept) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
             )

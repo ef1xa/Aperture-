@@ -28,10 +28,15 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -86,8 +91,13 @@ fun GooglePhotosSyncSheet(
     onExportPendingToGooglePhotos: () -> Unit,
     onImportFromGooglePhotos: () -> Unit,
     onOpenGooglePhotosApp: () -> Unit,
-    onOpenCloudMediaSettings: (() -> Unit)?
+    onOpenCloudMediaSettings: (() -> Unit)?,
+    onReviewDuplicates: () -> Unit = {},
+    onDeleteLowerQualityDuplicates: (permanently: Boolean) -> Unit = {}
 ) {
+    var showCleanupConfirmDialog by remember { mutableStateOf(false) }
+    var deletePermanently by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -276,6 +286,108 @@ fun GooglePhotosSyncSheet(
             Text(stringResource(R.string.action_import_google_photos_long))
         }
 
+        if (summary.lowerQualityDuplicateCount > 0 || summary.lowerQualityLocalCount > 0) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("gp_sync_duplicate_cleanup_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.HighQuality,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            val totalOffer = maxOf(
+                                summary.lowerQualityDuplicateCount,
+                                summary.lowerQualityLocalCount
+                            )
+                            Text(
+                                text = "$totalOffer lower-quality duplicate(s) detected",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            val detailText = buildString {
+                                append("Keeps highest quality photo across Phone Storage & Google Photos")
+                                if (summary.lowerQualityPhoneCount > 0 || summary.lowerQualityGooglePhotosCount > 0) {
+                                    append(" (${summary.lowerQualityPhoneCount} phone, ${summary.lowerQualityGooglePhotosCount} Google Photos)")
+                                }
+                                if (summary.reclaimableDuplicateBytes > 0L) {
+                                    append(" • Save ${Formatters.formatFileSize(summary.reclaimableDuplicateBytes)}")
+                                }
+                            }
+                            Text(
+                                text = detailText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.88f)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (summary.lowerQualityDuplicateCount > 0) {
+                            Button(
+                                onClick = {
+                                    deletePermanently = false
+                                    showCleanupConfirmDialog = true
+                                },
+                                shape = RoundedCornerShape(50),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                ),
+                                modifier = Modifier
+                                    .weight(1.3f)
+                                    .testTag("gp_sync_delete_lower_dupes_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CleaningServices,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Delete (${summary.lowerQualityDuplicateCount})",
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onReviewDuplicates,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("gp_sync_review_dupes_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FilterNone,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Review", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
         if (isGooglePhotosInstalled || onOpenCloudMediaSettings != null) {
             Spacer(modifier = Modifier.height(10.dp))
             Row(
@@ -316,6 +428,77 @@ fun GooglePhotosSyncSheet(
         }
 
         Spacer(modifier = Modifier.height(18.dp))
+    }
+
+    if (showCleanupConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showCleanupConfirmDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = {
+                Text("Delete ${summary.lowerQualityDuplicateCount} lower-quality duplicate(s)?")
+            },
+            text = {
+                Column {
+                    Text(
+                        text = "Aperture will keep the highest-quality copy across Phone Storage and Google Photos in all ${summary.duplicateGroupCount} group(s) and remove lower-quality copies (${Formatters.formatFileSize(summary.reclaimableDuplicateBytes)}).",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { deletePermanently = !deletePermanently }
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Checkbox(
+                            checked = deletePermanently,
+                            onCheckedChange = { deletePermanently = it }
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_delete_permanently),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val perm = deletePermanently
+                        showCleanupConfirmDialog = false
+                        onDeleteLowerQualityDuplicates(perm)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("gp_sync_confirm_delete_dupes_button")
+                ) {
+                    Text(
+                        if (deletePermanently) {
+                            stringResource(R.string.recycle_bin_delete_forever)
+                        } else {
+                            stringResource(R.string.action_move_to_bin)
+                        }
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCleanupConfirmDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 }
 
@@ -404,26 +587,34 @@ fun GooglePhotosExportSheet(
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var skipExactDuplicates by remember(analysis) { mutableStateOf(defaultSkipDuplicates) }
-    var keepHigherQualityOnGooglePhotos by remember(analysis) { mutableStateOf(defaultKeepHigherQuality) }
+    // All files start selected by default so batch export is ready immediately;
+    // users can still toggle exclusion switches or individual checkboxes.
+    var excludeLowerQualityLocal by remember(analysis) { mutableStateOf(false) }
+    var excludeExactDuplicates by remember(analysis) { mutableStateOf(false) }
     var trashLowerQualityLocalCopies by remember(analysis) { mutableStateOf(false) }
 
     val selectionOverrides = remember(analysis) {
-        mutableStateMapOf<String, Boolean>()
+        mutableStateMapOf<String, Boolean>().apply {
+            analysis.candidates.forEach { put(it.photo.id, true) }
+        }
     }
 
-    fun defaultSelectionFor(item: GooglePhotosExportCandidate): Boolean {
-        return when (item.status) {
-            ExportMatchStatus.NEW_TO_GOOGLE_PHOTOS -> true
-            ExportMatchStatus.HIGHER_QUALITY_UPGRADE -> true
-            ExportMatchStatus.LOWER_QUALITY_LOCAL -> !keepHigherQualityOnGooglePhotos
-            ExportMatchStatus.EXACT_ALREADY_ON_GOOGLE_PHOTOS -> !skipExactDuplicates
+    fun applyFilterSelection(skipLowerLocal: Boolean, skipExact: Boolean) {
+        analysis.candidates.forEach { item ->
+            val include = when (item.status) {
+                ExportMatchStatus.NEW_TO_GOOGLE_PHOTOS -> true
+                ExportMatchStatus.HIGHER_QUALITY_UPGRADE -> true
+                ExportMatchStatus.LOWER_QUALITY_LOCAL -> !skipLowerLocal
+                ExportMatchStatus.EXACT_ALREADY_ON_GOOGLE_PHOTOS -> !skipExact
+            }
+            selectionOverrides[item.photo.id] = include
         }
     }
 
     val selectedCandidates = analysis.candidates.filter { item ->
-        selectionOverrides[item.photo.id] ?: defaultSelectionFor(item)
+        selectionOverrides[item.photo.id] == true
     }
+    val allSelected = analysis.candidates.isNotEmpty() && selectedCandidates.size == analysis.candidates.size
     val lowerQualityLocalItems = analysis.candidates
         .filter { it.status == ExportMatchStatus.LOWER_QUALITY_LOCAL }
         .map { it.photo }
@@ -497,28 +688,36 @@ fun GooglePhotosExportSheet(
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                 SyncPolicySwitchRow(
-                    title = stringResource(R.string.gp_keep_hq_title),
-                    subtitle = "Upload higher-quality local upgrades; skip lower-res local copies when Google Photos already has higher quality",
-                    checked = keepHigherQualityOnGooglePhotos,
-                    onCheckedChange = {
-                        keepHigherQualityOnGooglePhotos = it
-                        selectionOverrides.clear()
+                    title = "Skip lower-quality local duplicates",
+                    subtitle = if (defaultKeepHigherQuality) {
+                        "Uncheck lower-res local copies when Google Photos already holds higher quality"
+                    } else {
+                        "Keep higher quality on Google Photos & exclude lower-res local copies"
+                    },
+                    checked = excludeLowerQualityLocal,
+                    onCheckedChange = { checked ->
+                        excludeLowerQualityLocal = checked
+                        applyFilterSelection(checked, excludeExactDuplicates)
                     }
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SyncPolicySwitchRow(
-                    title = stringResource(R.string.gp_skip_dupes_title),
-                    subtitle = "Avoid re-exporting exact duplicates already on Google Photos",
-                    checked = skipExactDuplicates,
-                    onCheckedChange = {
-                        skipExactDuplicates = it
-                        selectionOverrides.clear()
+                    title = "Skip exact duplicates (${analysis.exactDuplicateCount})",
+                    subtitle = if (defaultSkipDuplicates) {
+                        "Uncheck files already matched identically on Google Photos"
+                    } else {
+                        "Exclude exact duplicates already backed up to Google Photos"
+                    },
+                    checked = excludeExactDuplicates,
+                    onCheckedChange = { checked ->
+                        excludeExactDuplicates = checked
+                        applyFilterSelection(excludeLowerQualityLocal, checked)
                     }
                 )
                 if (lowerQualityLocalItems.isNotEmpty()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     SyncPolicySwitchRow(
-                        title = "Trash ${lowerQualityLocalItems.size} lower-quality local copy(ies)",
+                        title = "Delete ${lowerQualityLocalItems.size} lower-quality local copy(ies)",
                         subtitle = "Keep the higher quality photo on Google Photos & move lower-res local duplicates to Recycle Bin",
                         checked = trashLowerQualityLocalCopies,
                         onCheckedChange = { trashLowerQualityLocalCopies = it }
@@ -527,16 +726,52 @@ fun GooglePhotosExportSheet(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Select All / Deselect All header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                    val target = !allSelected
+                    analysis.candidates.forEach { selectionOverrides[it.photo.id] = target }
+                    if (target) {
+                        excludeLowerQualityLocal = false
+                        excludeExactDuplicates = false
+                    }
+                }
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+                .testTag("gp_export_select_all_row"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Select all files (${selectedCandidates.size}/${analysis.candidates.size})",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary
+            )
+            Checkbox(
+                checked = allSelected,
+                onCheckedChange = { target ->
+                    analysis.candidates.forEach { selectionOverrides[it.photo.id] = target }
+                    if (target) {
+                        excludeLowerQualityLocal = false
+                        excludeExactDuplicates = false
+                    }
+                },
+                modifier = Modifier.testTag("gp_export_select_all_checkbox")
+            )
+        }
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 260.dp),
+                .heightIn(max = 240.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(analysis.candidates, key = { it.photo.id }) { item ->
-                val checked = selectionOverrides[item.photo.id] ?: defaultSelectionFor(item)
+                val checked = selectionOverrides[item.photo.id] == true
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -640,7 +875,7 @@ fun GooglePhotosExportSheet(
                     } else if (trashLowerQualityLocalCopies && lowerQualityLocalItems.isNotEmpty()) {
                         "Clean Local (${lowerQualityLocalItems.size})"
                     } else {
-                        "Nothing to Export"
+                        "Nothing Selected"
                     }
                 )
             }
@@ -672,15 +907,31 @@ private fun ExportCountPill(
 @Composable
 fun GooglePhotosImportDuplicateSheet(
     analysis: ImportDuplicateAnalysis,
-    onConfirmImport: (policy: ImportDuplicatePolicy, moveLowerQualityLocalToBin: Boolean) -> Unit,
+    onConfirmImport: (
+        policy: ImportDuplicatePolicy,
+        moveLowerQualityLocalToBin: Boolean,
+        selectedIncomingUris: Set<String>,
+        permanentlyDeleteLowerQuality: Boolean
+    ) -> Unit,
     onDismiss: () -> Unit
 ) {
     var selectedPolicy by remember(analysis) { mutableStateOf(ImportDuplicatePolicy.KEEP_HIGHER_QUALITY) }
     var moveLowerQualityLocalToBin by remember(analysis) { mutableStateOf(true) }
+    var permanentlyDeleteLowerQuality by remember(analysis) { mutableStateOf(false) }
+
+    // All incoming files are selected by default
+    val selectionMap = remember(analysis) {
+        mutableStateMapOf<String, Boolean>().apply {
+            analysis.candidates.forEach { put(it.persistedOrStagedUriString, true) }
+        }
+    }
+    val selectedUris = selectionMap.filterValues { it }.keys
+    val allSelected = analysis.candidates.isNotEmpty() && selectedUris.size == analysis.candidates.size
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 8.dp)
             .testTag("google_photos_import_duplicate_sheet")
@@ -718,8 +969,8 @@ fun GooglePhotosImportDuplicateSheet(
         Spacer(modifier = Modifier.height(14.dp))
 
         ImportPolicyOptionCard(
-            title = "Keep higher quality (Recommended)",
-            subtitle = "Import new items + ${analysis.higherQualityIncomingCount} higher-resolution upgrade(s); skip lower-res duplicates.",
+            title = "Keep highest quality (Recommended)",
+            subtitle = "Import new items + ${analysis.higherQualityIncomingCount} higher-res upgrade(s); skip lower-res duplicates.",
             selected = selectedPolicy == ImportDuplicatePolicy.KEEP_HIGHER_QUALITY,
             onClick = { selectedPolicy = ImportDuplicatePolicy.KEEP_HIGHER_QUALITY }
         )
@@ -732,8 +983,8 @@ fun GooglePhotosImportDuplicateSheet(
         )
         Spacer(modifier = Modifier.height(8.dp))
         ImportPolicyOptionCard(
-            title = "Import all (${analysis.candidates.size})",
-            subtitle = "Keep both existing in-app photos and imported copies.",
+            title = "Import all selected (${selectedUris.size})",
+            subtitle = "Keep both existing phone storage photos and imported copies.",
             selected = selectedPolicy == ImportDuplicatePolicy.IMPORT_ALL,
             onClick = { selectedPolicy = ImportDuplicatePolicy.IMPORT_ALL }
         )
@@ -755,26 +1006,77 @@ fun GooglePhotosImportDuplicateSheet(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Move replaced lower-quality in-app copy(ies) to Recycle Bin",
+                    text = "Offer to delete replaced lower-quality phone copy(ies)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
+            if (moveLowerQualityLocalToBin) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { permanentlyDeleteLowerQuality = !permanentlyDeleteLowerQuality }
+                        .padding(start = 16.dp, top = 2.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = permanentlyDeleteLowerQuality,
+                        onCheckedChange = { permanentlyDeleteLowerQuality = it }
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_delete_permanently),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Select All files bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                    val target = !allSelected
+                    analysis.candidates.forEach { selectionMap[it.persistedOrStagedUriString] = target }
+                }
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+                .testTag("gp_import_select_all_row"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Select all files (${selectedUris.size}/${analysis.candidates.size})",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary
+            )
+            Checkbox(
+                checked = allSelected,
+                onCheckedChange = { target ->
+                    analysis.candidates.forEach { selectionMap[it.persistedOrStagedUriString] = target }
+                },
+                modifier = Modifier.testTag("gp_import_select_all_checkbox")
+            )
+        }
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 200.dp),
+                .heightIn(max = 220.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            items(analysis.candidates.filter { it.isDuplicate }, key = { it.persistedOrStagedUriString }) { item ->
+            items(analysis.candidates, key = { it.persistedOrStagedUriString }) { item ->
+                val checked = selectionMap[item.persistedOrStagedUriString] == true
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectionMap[item.persistedOrStagedUriString] = !checked }
                 ) {
                     Row(
                         modifier = Modifier.padding(10.dp),
@@ -805,6 +1107,8 @@ fun GooglePhotosImportDuplicateSheet(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (item.incomingIsHigherQuality) {
                                     MaterialTheme.colorScheme.primary
+                                } else if (item.isDuplicate && !item.incomingIsEqualQuality) {
+                                    MaterialTheme.colorScheme.error
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
@@ -812,6 +1116,10 @@ fun GooglePhotosImportDuplicateSheet(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { selectionMap[item.persistedOrStagedUriString] = it }
+                        )
                     }
                 }
             }
@@ -830,7 +1138,15 @@ fun GooglePhotosImportDuplicateSheet(
                 Text(stringResource(R.string.action_cancel))
             }
             Button(
-                onClick = { onConfirmImport(selectedPolicy, moveLowerQualityLocalToBin) },
+                onClick = {
+                    onConfirmImport(
+                        selectedPolicy,
+                        moveLowerQualityLocalToBin,
+                        selectedUris.toSet(),
+                        permanentlyDeleteLowerQuality
+                    )
+                },
+                enabled = selectedUris.isNotEmpty(),
                 shape = RoundedCornerShape(50),
                 modifier = Modifier
                     .weight(1.5f)
@@ -842,7 +1158,7 @@ fun GooglePhotosImportDuplicateSheet(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Continue Import")
+                Text("Import (${selectedUris.size})")
             }
         }
         Spacer(modifier = Modifier.height(12.dp))

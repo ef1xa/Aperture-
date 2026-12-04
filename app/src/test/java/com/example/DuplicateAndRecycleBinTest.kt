@@ -166,4 +166,70 @@ class DuplicateAndRecycleBinTest {
         val videoVariant = exactClone.copy(mediaType = MediaType.VIDEO)
         assertNull(DuplicateQualityLogic.isDuplicateMatch(original, videoVariant))
     }
+
+    @Test
+    fun `cross-library quality check keeps highest quality whether on phone storage or google photos`() {
+        val baseHash = 0b01010101_11110000_00110011_10011001L
+
+        // Case 1: Google Photos copy is higher resolution than compressed Phone Storage copy
+        val lowResPhone = MediaFingerprint(
+            id = "phone_low",
+            displayName = "IMG_SHARED.jpg",
+            sha256 = "phone_low_sha",
+            dHash = baseHash,
+            width = 1600,
+            height = 1200,
+            sizeBytes = 420_000L,
+            dateTakenMillis = 1_760_000_000_000L,
+            mediaType = MediaType.PHOTO,
+            source = PhotoSource.CAMERA_FOLDER_SAF,
+            hasRichExif = false
+        )
+        val highResCloud = lowResPhone.copy(
+            id = "gp_high",
+            sha256 = "gp_high_sha",
+            dHash = baseHash xor 0b1L,
+            width = 4096,
+            height = 3072,
+            sizeBytes = 6_200_000L,
+            source = PhotoSource.GOOGLE_PHOTOS,
+            hasRichExif = true
+        )
+
+        assertEquals(DuplicateMatchType.QUALITY_VARIANT, DuplicateQualityLogic.isDuplicateMatch(lowResPhone, highResCloud))
+        assertTrue(
+            DuplicateQualityLogic.computeQualityScore(
+                highResCloud.width,
+                highResCloud.height,
+                highResCloud.sizeBytes,
+                highResCloud.source,
+                highResCloud.hasRichExif
+            ) > DuplicateQualityLogic.computeQualityScore(
+                lowResPhone.width,
+                lowResPhone.height,
+                lowResPhone.sizeBytes,
+                lowResPhone.source,
+                lowResPhone.hasRichExif
+            )
+        )
+
+        // Case 2: Phone Storage copy is higher resolution than compressed Google Photos copy
+        val highResPhone = highResCloud.copy(id = "phone_high", source = PhotoSource.CAMERA_FOLDER_SAF)
+        val lowResCloud = lowResPhone.copy(id = "gp_low", source = PhotoSource.GOOGLE_PHOTOS)
+        assertTrue(
+            DuplicateQualityLogic.computeQualityScore(
+                highResPhone.width,
+                highResPhone.height,
+                highResPhone.sizeBytes,
+                highResPhone.source,
+                highResPhone.hasRichExif
+            ) > DuplicateQualityLogic.computeQualityScore(
+                lowResCloud.width,
+                lowResCloud.height,
+                lowResCloud.sizeBytes,
+                lowResCloud.source,
+                lowResCloud.hasRichExif
+            )
+        )
+    }
 }

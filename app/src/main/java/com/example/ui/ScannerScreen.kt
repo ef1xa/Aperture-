@@ -294,42 +294,6 @@ fun ScannerScreen(
                 }
             }
 
-            // Recursive folder scanning switch in Google Photos settings card style
-            item(key = "recursive_scan_setting") {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.scanner_include_subfolders),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = stringResource(R.string.scanner_include_subfolders_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Switch(
-                            checked = uiState.includeSubfolders,
-                            onCheckedChange = onToggleSubfolders,
-                            modifier = Modifier.testTag("recursive_subfolders_switch")
-                        )
-                    }
-                }
-            }
 
             // Dedicated Google Photos Cloud Import & Integration Card
             item(key = "google_photos_card") {
@@ -571,7 +535,7 @@ fun ScannerScreen(
                 }
             }
 
-            // Connected Scan Roots
+            // Connected Scan Roots & Folder Options
             item(key = "roots_section_header") {
                 Text(
                     text = stringResource(R.string.scanner_connected_sources),
@@ -579,6 +543,42 @@ fun ScannerScreen(
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(top = 4.dp, start = 4.dp)
                 )
+            }
+
+            item(key = "recursive_scan_setting") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.scanner_include_subfolders),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.scanner_include_subfolders_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = uiState.includeSubfolders,
+                            onCheckedChange = onToggleSubfolders,
+                            modifier = Modifier.testTag("recursive_subfolders_switch")
+                        )
+                    }
+                }
             }
 
             if (uiState.connectedRoots.isEmpty()) {

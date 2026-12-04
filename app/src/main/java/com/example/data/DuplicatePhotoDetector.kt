@@ -194,6 +194,11 @@ data class GooglePhotosSyncSummary(
     val pendingUploadCount: Int = 0,
     val upgradesAvailableCount: Int = 0,
     val lowerQualityLocalCount: Int = 0,
+    val duplicateGroupCount: Int = 0,
+    val lowerQualityDuplicateCount: Int = 0,
+    val lowerQualityPhoneCount: Int = 0,
+    val lowerQualityGooglePhotosCount: Int = 0,
+    val reclaimableDuplicateBytes: Long = 0L,
     val lastSyncMillis: Long = 0L,
     val isSyncing: Boolean = false
 )
@@ -646,7 +651,8 @@ class DuplicatePhotoDetector(private val context: Context) {
     suspend fun computeSyncSummary(
         allLibraryPhotos: List<PhotoItem>,
         exportedRecords: List<ExportedGooglePhotoRecord>,
-        lastSyncMillis: Long
+        lastSyncMillis: Long,
+        duplicateGroups: List<DuplicateGroup> = emptyList()
     ): GooglePhotosSyncSummary = withContext(Dispatchers.IO) {
         val localCandidates = allLibraryPhotos.filter { it.source != PhotoSource.GOOGLE_PHOTOS }
         val exportAnalysis = analyzeGooglePhotosExport(
@@ -654,12 +660,32 @@ class DuplicatePhotoDetector(private val context: Context) {
             allLibraryPhotos = allLibraryPhotos,
             exportedRecords = exportedRecords
         )
+        var lowerPhone = 0
+        var lowerGoogle = 0
+        var reclaimable = 0L
+        for (group in duplicateGroups) {
+            reclaimable += group.reclaimableBytes
+            for (candidate in group.items) {
+                if (candidate.photo.id != group.recommendedKeepId) {
+                    if (candidate.photo.source == PhotoSource.GOOGLE_PHOTOS) {
+                        lowerGoogle++
+                    } else {
+                        lowerPhone++
+                    }
+                }
+            }
+        }
         GooglePhotosSyncSummary(
             syncedLibraryCount = allLibraryPhotos.count { it.source == PhotoSource.GOOGLE_PHOTOS },
             backedUpLocalCount = exportAnalysis.exactDuplicateCount,
             pendingUploadCount = exportAnalysis.newCount,
             upgradesAvailableCount = exportAnalysis.upgradeCount,
             lowerQualityLocalCount = exportAnalysis.lowerQualityLocalCount,
+            duplicateGroupCount = duplicateGroups.size,
+            lowerQualityDuplicateCount = lowerPhone + lowerGoogle,
+            lowerQualityPhoneCount = lowerPhone,
+            lowerQualityGooglePhotosCount = lowerGoogle,
+            reclaimableDuplicateBytes = reclaimable,
             lastSyncMillis = lastSyncMillis,
             isSyncing = false
         )

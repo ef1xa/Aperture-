@@ -634,6 +634,18 @@ class GalleryViewModel(
                 )
             }
 
+            var lowerPhone = 0
+            var lowerGoogle = 0
+            var reclaimable = 0L
+            for (group in updatedDupGroups) {
+                reclaimable += group.reclaimableBytes
+                for (candidate in group.items) {
+                    if (candidate.photo.id != group.recommendedKeepId) {
+                        if (candidate.photo.source == PhotoSource.GOOGLE_PHOTOS) lowerGoogle++ else lowerPhone++
+                    }
+                }
+            }
+
             state.copy(
                 allPhotos = remaining,
                 selectedPhotoIds = remainingSelected,
@@ -641,7 +653,14 @@ class GalleryViewModel(
                 activeViewerPhotoId = updatedViewerId,
                 inspectedExif = if (state.inspectedExif?.photoId in removedIds) null else state.inspectedExif,
                 trashedItems = updatedTrash,
-                duplicateGroups = updatedDupGroups
+                duplicateGroups = updatedDupGroups,
+                googlePhotosSyncSummary = state.googlePhotosSyncSummary.copy(
+                    duplicateGroupCount = updatedDupGroups.size,
+                    lowerQualityDuplicateCount = lowerPhone + lowerGoogle,
+                    lowerQualityPhoneCount = lowerPhone,
+                    lowerQualityGooglePhotosCount = lowerGoogle,
+                    reclaimableDuplicateBytes = reclaimable
+                )
             )
         }
     }
@@ -763,44 +782,61 @@ class GalleryViewModel(
         duplicateScanJob = viewModelScope.launch {
             internalState.update { it.copy(isScanningDuplicates = true) }
             val groups = duplicateDetector.scanLibraryDuplicates(photos)
+            var lowerPhone = 0
+            var lowerGoogle = 0
+            var reclaimable = 0L
+            for (group in groups) {
+                reclaimable += group.reclaimableBytes
+                for (candidate in group.items) {
+                    if (candidate.photo.id != group.recommendedKeepId) {
+                        if (candidate.photo.source == PhotoSource.GOOGLE_PHOTOS) lowerGoogle++ else lowerPhone++
+                    }
+                }
+            }
             internalState.update {
                 it.copy(
                     duplicateGroups = groups,
                     isScanningDuplicates = false,
-                    hasScannedDuplicates = true
+                    hasScannedDuplicates = true,
+                    googlePhotosSyncSummary = it.googlePhotosSyncSummary.copy(
+                        duplicateGroupCount = groups.size,
+                        lowerQualityDuplicateCount = lowerPhone + lowerGoogle,
+                        lowerQualityPhoneCount = lowerPhone,
+                        lowerQualityGooglePhotosCount = lowerGoogle,
+                        reclaimableDuplicateBytes = reclaimable
+                    )
                 )
             }
         }
     }
 
-    fun cleanDuplicateGroup(groupId: String, keepPhotoIds: Set<String>) {
+    fun cleanDuplicateGroup(
+        groupId: String,
+        keepPhotoIds: Set<String>,
+        permanently: Boolean = false
+    ) {
         val group = internalState.value.duplicateGroups.firstOrNull { it.groupId == groupId } ?: return
-        val toTrash = group.items
+        val toDelete = group.items
             .map { it.photo }
             .filterNot { it.id in keepPhotoIds }
-        if (toTrash.isEmpty()) return
+        if (toDelete.isEmpty()) return
 
-        internalState.update { state ->
-            state.copy(
-                duplicateGroups = state.duplicateGroups.filterNot { it.groupId == groupId }
-            )
-        }
-        deletePhotos(toTrash, permanently = false)
+        deletePhotos(toDelete, permanently = permanently)
     }
 
-    fun cleanAllLowerQualityDuplicates() {
+    fun cleanAllLowerQualityDuplicates(permanently: Boolean = false) {
         val groups = internalState.value.duplicateGroups
         if (groups.isEmpty()) return
-        val toTrash = groups.flatMap { group ->
+        val toDelete = groups.flatMap { group ->
             group.items
                 .filterNot { it.photo.id == group.recommendedKeepId }
                 .map { it.photo }
         }.distinctBy { it.id }
 
-        if (toTrash.isEmpty()) return
+        if (toDelete.isEmpty()) return
         internalState.update { it.copy(isCleaningDuplicates = true) }
-        deletePhotos(toTrash, permanently = false)
-        internalState.update { it.copy(isCleaningDuplicates = false, duplicateGroups = emptyList()) }
+        deletePhotos(toDelete, permanently = permanently)
+        internalState.update { it.copy(isCleaningDuplicates = false) }
     }
 
     // --- Google Photos Export, Import Duplicate Check & Two-Way Sync ---
@@ -810,7 +846,8 @@ class GalleryViewModel(
         syncJob = viewModelScope.launch {
             internalState.update {
                 it.copy(
-                    googlePhotosSyncSummary = it.googlePhotosSyncSummary.copy(isSyncing = true)
+                    googlePhotosSyncSummary = it.googlePhotosSyncSummary.copy(isSyncing = true),
+                    isScanningDuplicates = true
                 )
             }
             refreshGooglePhotosAvailability()
@@ -818,21 +855,32 @@ class GalleryViewModel(
             val prefs = latestPreferences
             val now = System.currentTimeMillis()
             preferencesRepository.setLastGooglePhotosSyncMillis(now)
+            val groups = duplicateDetector.scanLibraryDuplicates(photos)
             val summary = duplicateDetector.computeSyncSummary(
                 allLibraryPhotos = photos,
                 exportedRecords = prefs.exportedGooglePhotosRecords,
-                lastSyncMillis = now
+                lastSyncMillis = now,
+                duplicateGroups = groups
             )
+            val banner = buildString {
+                append("Sync checked: ${summary.pendingUploadCount} new, ${summary.upgradesAvailableCount} upgrades")
+                if (summary.lowerQualityDuplicateCount > 0) {
+                    append(" • ${summary.lowerQualityDuplicateCount} lower-quality duplicate(s) found")
+                }
+            }
             internalState.update {
                 it.copy(
+                    duplicateGroups = groups,
+                    hasScannedDuplicates = true,
+                    isScanningDuplicates = false,
                     googlePhotosSyncSummary = summary,
-                    statusBannerMessage = "Google Photos sync checked: ${summary.pendingUploadCount} new, ${summary.upgradesAvailableCount} upgrades"
+                    statusBannerMessage = banner
                 )
             }
             AppLogger.i(
                 AppLogCategory.GOOGLE_PHOTOS,
                 "GalleryVM",
-                "Google Photos sync complete: synced=${summary.syncedLibraryCount}, backedUp=${summary.backedUpLocalCount}, pending=${summary.pendingUploadCount}, upgrades=${summary.upgradesAvailableCount}"
+                "Google Photos sync complete: synced=${summary.syncedLibraryCount}, backedUp=${summary.backedUpLocalCount}, pending=${summary.pendingUploadCount}, upgrades=${summary.upgradesAvailableCount}, lowerQualityDupes=${summary.lowerQualityDuplicateCount}"
             )
         }
     }
@@ -848,7 +896,8 @@ class GalleryViewModel(
             val summary = duplicateDetector.computeSyncSummary(
                 allLibraryPhotos = photos,
                 exportedRecords = prefs.exportedGooglePhotosRecords,
-                lastSyncMillis = timestamp
+                lastSyncMillis = timestamp,
+                duplicateGroups = internalState.value.duplicateGroups
             )
             internalState.update { it.copy(googlePhotosSyncSummary = summary) }
         }
@@ -965,7 +1014,9 @@ class GalleryViewModel(
 
     fun confirmImportWithPolicy(
         policy: ImportDuplicatePolicy,
-        moveSupersededLocalToTrash: Boolean
+        moveSupersededLocalToTrash: Boolean,
+        selectedIncomingUris: Set<String>? = null,
+        permanentlyDeleteLowerQuality: Boolean = false
     ) {
         val analysis = internalState.value.pendingImportAnalysis ?: return
         val app = getApplication<Application>()
@@ -975,10 +1026,12 @@ class GalleryViewModel(
 
             val accepted = mutableListOf<String>()
             val rejected = mutableListOf<String>()
-            val localToTrash = mutableListOf<PhotoItem>()
+            val localToDelete = mutableListOf<PhotoItem>()
 
             for (item in analysis.candidates) {
-                val keep = when (policy) {
+                val isSelected = selectedIncomingUris == null ||
+                    item.persistedOrStagedUriString in selectedIncomingUris
+                val keep = isSelected && when (policy) {
                     ImportDuplicatePolicy.IMPORT_ALL -> true
                     ImportDuplicatePolicy.SKIP_DUPLICATES -> !item.isDuplicate
                     ImportDuplicatePolicy.KEEP_HIGHER_QUALITY ->
@@ -991,7 +1044,7 @@ class GalleryViewModel(
                         item.incomingIsHigherQuality &&
                         item.matchedExistingPhoto != null
                     ) {
-                        localToTrash.add(item.matchedExistingPhoto)
+                        localToDelete.add(item.matchedExistingPhoto)
                     }
                 } else {
                     if (item.persistedOrStagedUriString != item.originalUri.toString()) {
@@ -1006,8 +1059,11 @@ class GalleryViewModel(
                 }
             }
 
-            if (localToTrash.isNotEmpty()) {
-                deletePhotos(localToTrash.distinctBy { it.id }, permanently = false)
+            if (localToDelete.isNotEmpty()) {
+                deletePhotos(
+                    localToDelete.distinctBy { it.id },
+                    permanently = permanentlyDeleteLowerQuality
+                )
             }
 
             if (accepted.isNotEmpty()) {
@@ -1029,13 +1085,21 @@ class GalleryViewModel(
                 val skippedCount = analysis.candidates.size - accepted.size
                 val msg = buildString {
                     append("Imported ${accepted.size} item${if (accepted.size == 1) "" else "s"}")
-                    if (skippedCount > 0) append(" • skipped $skippedCount duplicate(s)")
-                    if (localToTrash.isNotEmpty()) append(" • moved ${localToTrash.size} lower-quality local copy(ies) to Bin")
+                    if (skippedCount > 0) append(" • skipped $skippedCount duplicate/unselected")
+                    if (localToDelete.isNotEmpty()) {
+                        append(
+                            if (permanentlyDeleteLowerQuality) {
+                                " • deleted ${localToDelete.size} lower-quality copy(ies)"
+                            } else {
+                                " • moved ${localToDelete.size} lower-quality copy(ies) to Bin"
+                            }
+                        )
+                    }
                 }
                 internalState.update { it.copy(statusBannerMessage = msg) }
             } else {
                 internalState.update {
-                    it.copy(statusBannerMessage = "All ${analysis.candidates.size} selected item(s) were duplicates already in Aperture")
+                    it.copy(statusBannerMessage = "No items imported (${analysis.candidates.size} skipped/unselected)")
                 }
             }
         }

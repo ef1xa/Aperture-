@@ -5,6 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,26 +39,35 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.HdrOn
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -92,6 +107,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.GooglePhotosSyncSummary
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogEntry
 import com.example.logging.AppLogLevel
@@ -108,12 +124,24 @@ fun SettingsAndLoggerOverlay(
     loggerConfig: LoggerConfig,
     isGooglePhotosInstalled: Boolean = false,
     googlePhotosCount: Int = 0,
+    trashedCount: Int = 0,
+    duplicateExtraCount: Int = 0,
+    googlePhotosSyncSummary: GooglePhotosSyncSummary = GooglePhotosSyncSummary(),
+    keepHigherQualityOnGooglePhotos: Boolean = true,
+    skipDuplicatesOnGooglePhotos: Boolean = true,
+    autoSyncGooglePhotosCheck: Boolean = true,
     onToggleDarkTheme: () -> Unit,
     onToggleHdrViewing: () -> Unit,
     onToggleIncludeSubfolders: (Boolean) -> Unit,
+    onToggleKeepHigherQuality: (Boolean) -> Unit = {},
+    onToggleSkipDuplicates: (Boolean) -> Unit = {},
+    onToggleAutoSyncCheck: (Boolean) -> Unit = {},
     onUpdateLoggerConfig: (LoggerConfig) -> Unit,
     onClearLogs: () -> Unit,
     onEmitTestLog: () -> Unit,
+    onOpenGooglePhotosSync: () -> Unit = {},
+    onOpenDuplicateCheck: () -> Unit = {},
+    onOpenRecycleBin: () -> Unit = {},
     onImportGooglePhotos: () -> Unit = {},
     onOpenCloudMediaSettings: (() -> Unit)? = null,
     onClose: () -> Unit
@@ -260,11 +288,20 @@ fun SettingsAndLoggerOverlay(
                     loggerConfig = loggerConfig,
                     isGooglePhotosInstalled = isGooglePhotosInstalled,
                     googlePhotosCount = googlePhotosCount,
+                    trashedCount = trashedCount,
+                    duplicateExtraCount = duplicateExtraCount,
+                    googlePhotosSyncSummary = googlePhotosSyncSummary,
+                    keepHigherQualityOnGooglePhotos = keepHigherQualityOnGooglePhotos,
+                    skipDuplicatesOnGooglePhotos = skipDuplicatesOnGooglePhotos,
+                    autoSyncGooglePhotosCheck = autoSyncGooglePhotosCheck,
                     totalEntries = logEntries.size,
                     logFileSizeBytes = logFileSizeBytes,
                     onToggleDarkTheme = onToggleDarkTheme,
                     onToggleHdrViewing = onToggleHdrViewing,
                     onToggleIncludeSubfolders = onToggleIncludeSubfolders,
+                    onToggleKeepHigherQuality = onToggleKeepHigherQuality,
+                    onToggleSkipDuplicates = onToggleSkipDuplicates,
+                    onToggleAutoSyncCheck = onToggleAutoSyncCheck,
                     onUpdateLoggerConfig = onUpdateLoggerConfig,
                     onOpenLiveLogs = { selectedTab = 1 },
                     onEmitTestLog = {
@@ -280,6 +317,9 @@ fun SettingsAndLoggerOverlay(
                             snackbarHostState.showSnackbar("Cleared all app logs")
                         }
                     },
+                    onOpenGooglePhotosSync = onOpenGooglePhotosSync,
+                    onOpenDuplicateCheck = onOpenDuplicateCheck,
+                    onOpenRecycleBin = onOpenRecycleBin,
                     onImportGooglePhotos = onImportGooglePhotos,
                     onOpenCloudMediaSettings = onOpenCloudMediaSettings
                 )
@@ -310,20 +350,33 @@ private fun LoggerSettingsTab(
     loggerConfig: LoggerConfig,
     isGooglePhotosInstalled: Boolean,
     googlePhotosCount: Int,
+    trashedCount: Int,
+    duplicateExtraCount: Int,
+    googlePhotosSyncSummary: GooglePhotosSyncSummary,
+    keepHigherQualityOnGooglePhotos: Boolean,
+    skipDuplicatesOnGooglePhotos: Boolean,
+    autoSyncGooglePhotosCheck: Boolean,
     totalEntries: Int,
     logFileSizeBytes: Long,
     onToggleDarkTheme: () -> Unit,
     onToggleHdrViewing: () -> Unit,
     onToggleIncludeSubfolders: (Boolean) -> Unit,
+    onToggleKeepHigherQuality: (Boolean) -> Unit,
+    onToggleSkipDuplicates: (Boolean) -> Unit,
+    onToggleAutoSyncCheck: (Boolean) -> Unit,
     onUpdateLoggerConfig: (LoggerConfig) -> Unit,
     onOpenLiveLogs: () -> Unit,
     onEmitTestLog: () -> Unit,
     onExportLogs: () -> Unit,
     onClearLogs: () -> Unit,
+    onOpenGooglePhotosSync: () -> Unit,
+    onOpenDuplicateCheck: () -> Unit,
+    onOpenRecycleBin: () -> Unit,
     onImportGooglePhotos: () -> Unit,
     onOpenCloudMediaSettings: (() -> Unit)?
 ) {
     val bufferOptions = remember { listOf(200, 500, 1000, 2000) }
+    var showAdvancedLogger by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -334,10 +387,10 @@ private fun LoggerSettingsTab(
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Appearance & Viewing Settings
+        // 1. Appearance & Viewing
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_display),
-            icon = Icons.Filled.HdrOn
+            icon = Icons.Filled.Palette
         ) {
             SettingsSwitchRow(
                 icon = Icons.Filled.DarkMode,
@@ -359,10 +412,13 @@ private fun LoggerSettingsTab(
                 testTag = "settings_ultra_hdr_switch",
                 onCheckedChange = { onToggleHdrViewing() }
             )
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
+        }
+
+        // 2. Library & Storage
+        SettingsSectionCard(
+            title = stringResource(R.string.settings_section_library),
+            icon = Icons.Filled.PhotoLibrary
+        ) {
             SettingsSwitchRow(
                 icon = Icons.Filled.FolderCopy,
                 title = stringResource(R.string.scanner_include_subfolders),
@@ -371,88 +427,210 @@ private fun LoggerSettingsTab(
                 testTag = "settings_subfolders_switch",
                 onCheckedChange = onToggleIncludeSubfolders
             )
-        }
 
-        // 1b. Google Photos Cloud Integration
-        SettingsSectionCard(
-            title = stringResource(R.string.google_photos_title),
-            icon = if (isGooglePhotosInstalled) Icons.Filled.CloudDone else Icons.Filled.CloudQueue
-        ) {
-            Text(
-                text = stringResource(
-                    if (isGooglePhotosInstalled) {
-                        R.string.google_photos_installed_desc
-                    } else {
-                        R.string.google_photos_fallback_desc
-                    }
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(vertical = 4.dp)
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            SettingsNavigationRow(
+                icon = Icons.Filled.FilterNone,
+                title = stringResource(R.string.settings_duplicate_check_title),
+                subtitle = stringResource(R.string.settings_duplicate_check_desc),
+                badgeText = if (duplicateExtraCount > 0) "$duplicateExtraCount extra" else null,
+                badgeHighlighted = duplicateExtraCount > 0,
+                testTag = "settings_duplicate_check_row",
+                onClick = onOpenDuplicateCheck
+            )
 
-            Text(
-                text = "Synced Google Photos items in Aperture: $googlePhotosCount",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+
+            SettingsNavigationRow(
+                icon = Icons.Filled.DeleteOutline,
+                title = stringResource(R.string.settings_recycle_bin_title),
+                subtitle = stringResource(R.string.settings_recycle_bin_desc),
+                badgeText = if (trashedCount > 0) "$trashedCount item${if (trashedCount == 1) "" else "s"}" else "Empty",
+                badgeHighlighted = false,
+                testTag = "settings_recycle_bin_row",
+                onClick = onOpenRecycleBin
+            )
+        }
+
+        // 3. Google Photos & Sync Policies
+        SettingsSectionCard(
+            title = stringResource(R.string.settings_section_google_photos),
+            icon = if (isGooglePhotosInstalled) Icons.Filled.CloudDone else Icons.Filled.CloudQueue
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isGooglePhotosInstalled) {
+                                "Google Photos connected"
+                            } else {
+                                "System Cloud Picker mode"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${googlePhotosSyncSummary.backedUpLocalCount + googlePhotosCount} synced  •  " +
+                                "${googlePhotosSyncSummary.pendingUploadCount} pending  •  " +
+                                "${googlePhotosSyncSummary.upgradesAvailableCount} upgrades",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (googlePhotosSyncSummary.pendingUploadCount + googlePhotosSyncSummary.upgradesAvailableCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "${googlePhotosSyncSummary.pendingUploadCount + googlePhotosSyncSummary.upgradesAvailableCount}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            SettingsSwitchRow(
+                icon = Icons.Filled.HighQuality,
+                title = stringResource(R.string.gp_keep_hq_title),
+                subtitle = stringResource(R.string.gp_keep_hq_desc),
+                checked = keepHigherQualityOnGooglePhotos,
+                testTag = "settings_gp_keep_hq_switch",
+                onCheckedChange = onToggleKeepHigherQuality
+            )
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+
+            SettingsSwitchRow(
+                icon = Icons.Filled.FilterNone,
+                title = stringResource(R.string.gp_skip_dupes_title),
+                subtitle = stringResource(R.string.gp_skip_dupes_desc),
+                checked = skipDuplicatesOnGooglePhotos,
+                testTag = "settings_gp_skip_dupes_switch",
+                onCheckedChange = onToggleSkipDuplicates
+            )
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+
+            SettingsSwitchRow(
+                icon = Icons.Filled.Sync,
+                title = stringResource(R.string.gp_auto_sync_check_title),
+                subtitle = stringResource(R.string.gp_auto_sync_check_desc),
+                checked = autoSyncGooglePhotosCheck,
+                testTag = "settings_gp_auto_sync_switch",
+                onCheckedChange = onToggleAutoSyncCheck
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
             Button(
-                onClick = onImportGooglePhotos,
+                onClick = onOpenGooglePhotosSync,
                 shape = RoundedCornerShape(50),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("settings_import_google_photos_button")
+                    .testTag("settings_open_google_photos_sync_button")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.CloudQueue,
+                    imageVector = Icons.Filled.CloudSync,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    stringResource(
-                        if (isGooglePhotosInstalled) {
-                            R.string.action_import_google_photos_long
-                        } else {
-                            R.string.action_cloud_picker
-                        }
-                    )
-                )
+                Text(stringResource(R.string.action_sync_google_photos))
             }
 
-            if (onOpenCloudMediaSettings != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onOpenCloudMediaSettings,
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onImportGooglePhotos,
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_cloud_media_settings_button")
+                        .weight(1f)
+                        .testTag("settings_import_google_photos_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Tune,
+                        imageVector = Icons.Filled.CloudQueue,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.action_cloud_picker_settings))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Import",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (onOpenCloudMediaSettings != null) {
+                    OutlinedButton(
+                        onClick = onOpenCloudMediaSettings,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_cloud_media_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Cloud Settings",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
 
-        // 2. Full App Logger Configuration
+        // 4. Developer Diagnostics (compact with collapsible Advanced Options)
         SettingsSectionCard(
-            title = stringResource(R.string.settings_section_logger),
+            title = stringResource(R.string.settings_section_diagnostics),
             icon = Icons.Filled.Terminal
         ) {
             SettingsSwitchRow(
                 icon = Icons.Filled.BugReport,
                 title = stringResource(R.string.settings_logger_enabled),
-                subtitle = stringResource(R.string.settings_logger_enabled_desc),
+                subtitle = if (loggerConfig.enabled) {
+                    val fileNote = if (logFileSizeBytes > 0L) " • ${Formatters.formatFileSize(logFileSizeBytes)}" else ""
+                    "${loggerConfig.minLevel.label} level • $totalEntries entries$fileNote"
+                } else {
+                    stringResource(R.string.settings_logger_enabled_desc)
+                },
                 checked = loggerConfig.enabled,
                 testTag = "settings_logger_enabled_switch",
                 onCheckedChange = { enabled ->
@@ -460,189 +638,27 @@ private fun LoggerSettingsTab(
                 }
             )
 
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 8.dp)
-            )
-
-            // Minimum Log Level
-            Text(
-                text = stringResource(R.string.settings_logger_min_level),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AppLogLevel.entries.forEach { level ->
-                    FilterChip(
-                        selected = loggerConfig.minLevel == level,
-                        enabled = loggerConfig.enabled,
-                        onClick = {
-                            onUpdateLoggerConfig(loggerConfig.copy(minLevel = level))
-                        },
-                        label = { Text(level.label) },
-                        modifier = Modifier.testTag("settings_log_level_${level.name.lowercase()}")
-                    )
-                }
-            }
-
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 10.dp)
-            )
-
-            val fileSizeLabel = if (logFileSizeBytes > 0L) {
-                "${stringResource(R.string.settings_logger_persist_file_desc)} (${Formatters.formatFileSize(logFileSizeBytes)})"
-            } else {
-                stringResource(R.string.settings_logger_persist_file_desc)
-            }
-
-            SettingsSwitchRow(
-                icon = Icons.Filled.Description,
-                title = stringResource(R.string.settings_logger_persist_file),
-                subtitle = fileSizeLabel,
-                checked = loggerConfig.persistToFile,
-                enabled = loggerConfig.enabled,
-                testTag = "settings_logger_file_switch",
-                onCheckedChange = { persist ->
-                    onUpdateLoggerConfig(loggerConfig.copy(persistToFile = persist))
-                }
-            )
-
-            SettingsSwitchRow(
-                icon = Icons.Filled.Terminal,
-                title = stringResource(R.string.settings_logger_logcat),
-                subtitle = stringResource(R.string.settings_logger_logcat_desc),
-                checked = loggerConfig.mirrorToLogcat,
-                enabled = loggerConfig.enabled,
-                testTag = "settings_logger_logcat_switch",
-                onCheckedChange = { mirror ->
-                    onUpdateLoggerConfig(loggerConfig.copy(mirrorToLogcat = mirror))
-                }
-            )
-
-            SettingsSwitchRow(
-                icon = Icons.Filled.BugReport,
-                title = stringResource(R.string.settings_logger_crashes),
-                subtitle = stringResource(R.string.settings_logger_crashes_desc),
-                checked = loggerConfig.captureUncaughtExceptions,
-                enabled = loggerConfig.enabled,
-                testTag = "settings_logger_crashes_switch",
-                onCheckedChange = { capture ->
-                    onUpdateLoggerConfig(loggerConfig.copy(captureUncaughtExceptions = capture))
-                }
-            )
-
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 10.dp)
-            )
-
-            // Buffer Retention Size
-            Text(
-                text = "${stringResource(R.string.settings_logger_buffer)} ($totalEntries stored)",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                bufferOptions.forEach { limit ->
-                    FilterChip(
-                        selected = loggerConfig.maxBufferEntries == limit,
-                        enabled = loggerConfig.enabled,
-                        onClick = {
-                            onUpdateLoggerConfig(loggerConfig.copy(maxBufferEntries = limit))
-                        },
-                        label = { Text("$limit") },
-                        modifier = Modifier.testTag("settings_log_buffer_$limit")
-                    )
-                }
-            }
-
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 10.dp)
-            )
-
-            // Per-Category Logging Toggles
-            Text(
-                text = stringResource(R.string.settings_logger_categories),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AppLogCategory.entries.forEach { category ->
-                    val isSelected = category in loggerConfig.enabledCategories
-                    FilterChip(
-                        selected = isSelected,
-                        enabled = loggerConfig.enabled,
-                        onClick = {
-                            val updated = if (isSelected) {
-                                loggerConfig.enabledCategories - category
-                            } else {
-                                loggerConfig.enabledCategories + category
-                            }
-                            onUpdateLoggerConfig(loggerConfig.copy(enabledCategories = updated))
-                        },
-                        label = { Text(category.label) },
-                        modifier = Modifier.testTag("settings_log_cat_${category.name.lowercase()}")
-                    )
-                }
-            }
-        }
-
-        // 3. Diagnostics & Export Actions
-        SettingsSectionCard(
-            title = stringResource(R.string.settings_logger_actions),
-            icon = Icons.Filled.Share
-        ) {
-            Button(
-                onClick = onOpenLiveLogs,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_open_live_logs_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Terminal,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("${stringResource(R.string.action_view_logs)} ($totalEntries)")
-            }
-
             Spacer(modifier = Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
-                    onClick = onEmitTestLog,
+                Button(
+                    onClick = onOpenLiveLogs,
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("settings_emit_test_log_button")
+                        .testTag("settings_open_live_logs_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.BugReport,
+                        imageVector = Icons.Filled.Terminal,
                         contentDescription = null,
                         modifier = Modifier.size(17.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.action_emit_test_log),
+                        text = "${stringResource(R.string.action_view_logs)} ($totalEntries)",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -662,33 +678,248 @@ private fun LoggerSettingsTab(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.action_export_logs),
+                        text = "Export Logs",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+            )
 
-            OutlinedButton(
-                onClick = onClearLogs,
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("settings_clear_logs_button")
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { showAdvancedLogger = !showAdvancedLogger }
+                    .padding(vertical = 8.dp)
+                    .testTag("settings_advanced_logger_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Filled.DeleteSweep,
+                    imageVector = Icons.Filled.Tune,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.action_clear_logs))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_advanced_logger_toggle),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_advanced_logger_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = if (showAdvancedLogger) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showAdvancedLogger,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(modifier = Modifier.padding(top = 6.dp)) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    )
+
+                    Text(
+                        text = stringResource(R.string.settings_logger_min_level),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AppLogLevel.entries.forEach { level ->
+                            FilterChip(
+                                selected = loggerConfig.minLevel == level,
+                                enabled = loggerConfig.enabled,
+                                onClick = {
+                                    onUpdateLoggerConfig(loggerConfig.copy(minLevel = level))
+                                },
+                                label = { Text(level.label) },
+                                modifier = Modifier.testTag("settings_log_level_${level.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+
+                    val fileSizeLabel = if (logFileSizeBytes > 0L) {
+                        "${stringResource(R.string.settings_logger_persist_file_desc)} (${Formatters.formatFileSize(logFileSizeBytes)})"
+                    } else {
+                        stringResource(R.string.settings_logger_persist_file_desc)
+                    }
+
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Description,
+                        title = stringResource(R.string.settings_logger_persist_file),
+                        subtitle = fileSizeLabel,
+                        checked = loggerConfig.persistToFile,
+                        enabled = loggerConfig.enabled,
+                        testTag = "settings_logger_file_switch",
+                        onCheckedChange = { persist ->
+                            onUpdateLoggerConfig(loggerConfig.copy(persistToFile = persist))
+                        }
+                    )
+
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Terminal,
+                        title = stringResource(R.string.settings_logger_logcat),
+                        subtitle = stringResource(R.string.settings_logger_logcat_desc),
+                        checked = loggerConfig.mirrorToLogcat,
+                        enabled = loggerConfig.enabled,
+                        testTag = "settings_logger_logcat_switch",
+                        onCheckedChange = { mirror ->
+                            onUpdateLoggerConfig(loggerConfig.copy(mirrorToLogcat = mirror))
+                        }
+                    )
+
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.BugReport,
+                        title = stringResource(R.string.settings_logger_crashes),
+                        subtitle = stringResource(R.string.settings_logger_crashes_desc),
+                        checked = loggerConfig.captureUncaughtExceptions,
+                        enabled = loggerConfig.enabled,
+                        testTag = "settings_logger_crashes_switch",
+                        onCheckedChange = { capture ->
+                            onUpdateLoggerConfig(loggerConfig.copy(captureUncaughtExceptions = capture))
+                        }
+                    )
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+
+                    Text(
+                        text = "${stringResource(R.string.settings_logger_buffer)} ($totalEntries stored)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        bufferOptions.forEach { limit ->
+                            FilterChip(
+                                selected = loggerConfig.maxBufferEntries == limit,
+                                enabled = loggerConfig.enabled,
+                                onClick = {
+                                    onUpdateLoggerConfig(loggerConfig.copy(maxBufferEntries = limit))
+                                },
+                                label = { Text("$limit") },
+                                modifier = Modifier.testTag("settings_log_buffer_$limit")
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+
+                    Text(
+                        text = stringResource(R.string.settings_logger_categories),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AppLogCategory.entries.forEach { category ->
+                            val isSelected = category in loggerConfig.enabledCategories
+                            FilterChip(
+                                selected = isSelected,
+                                enabled = loggerConfig.enabled,
+                                onClick = {
+                                    val updated = if (isSelected) {
+                                        loggerConfig.enabledCategories - category
+                                    } else {
+                                        loggerConfig.enabledCategories + category
+                                    }
+                                    onUpdateLoggerConfig(loggerConfig.copy(enabledCategories = updated))
+                                },
+                                label = { Text(category.label) },
+                                modifier = Modifier.testTag("settings_log_cat_${category.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onEmitTestLog,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_emit_test_log_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BugReport,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_emit_test_log),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onClearLogs,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_clear_logs_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteSweep,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_clear_logs),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -1162,6 +1393,74 @@ private fun SettingsSwitchRow(
             enabled = enabled,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+
+@Composable
+private fun SettingsNavigationRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    badgeText: String?,
+    badgeHighlighted: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (!badgeText.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (badgeHighlighted) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                }
+            ) {
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = if (badgeHighlighted) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
