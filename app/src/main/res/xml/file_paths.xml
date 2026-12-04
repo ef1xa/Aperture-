@@ -15,4 +15,7 @@
     <files-path
         name="recycle_bin"
         path="recycle_bin/" />
+    <files-path
+        name="private_vault"
+        path="private_vault/" />
 </paths>

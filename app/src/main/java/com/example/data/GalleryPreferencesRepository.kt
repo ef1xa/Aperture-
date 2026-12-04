@@ -36,8 +36,13 @@ data class GalleryPreferences(
     val autoSyncGooglePhotosCheck: Boolean = true,
     val lastGooglePhotosSyncMillis: Long = 0L,
     val exportedGooglePhotosRecords: List<ExportedGooglePhotoRecord> = emptyList(),
-    val smartQualityFilter: Boolean = true
-)
+    val smartQualityFilter: Boolean = true,
+    val vaultPinHash: String = "",
+    val vaultPinSalt: String = ""
+) {
+    val hasCustomVaultPin: Boolean
+        get() = vaultPinHash.isNotBlank() && vaultPinSalt.isNotBlank()
+}
 
 class GalleryPreferencesRepository(private val context: Context) {
 
@@ -64,6 +69,8 @@ class GalleryPreferencesRepository(private val context: Context) {
         val LAST_GOOGLE_PHOTOS_SYNC_MILLIS = longPreferencesKey("last_google_photos_sync_millis")
         val EXPORTED_GOOGLE_PHOTOS_RECORDS = stringPreferencesKey("exported_google_photos_records")
         val SMART_QUALITY_FILTER = booleanPreferencesKey("smart_quality_filter")
+        val VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
+        val VAULT_PIN_SALT = stringPreferencesKey("vault_pin_salt")
     }
 
     val preferencesFlow: Flow<GalleryPreferences> = context.galleryDataStore.data.map { prefs ->
@@ -117,7 +124,9 @@ class GalleryPreferencesRepository(private val context: Context) {
             autoSyncGooglePhotosCheck = prefs[Keys.AUTO_SYNC_GOOGLE_PHOTOS_CHECK] ?: true,
             lastGooglePhotosSyncMillis = prefs[Keys.LAST_GOOGLE_PHOTOS_SYNC_MILLIS] ?: 0L,
             exportedGooglePhotosRecords = exportedRecords,
-            smartQualityFilter = prefs[Keys.SMART_QUALITY_FILTER] ?: true
+            smartQualityFilter = prefs[Keys.SMART_QUALITY_FILTER] ?: true,
+            vaultPinHash = prefs[Keys.VAULT_PIN_HASH] ?: "",
+            vaultPinSalt = prefs[Keys.VAULT_PIN_SALT] ?: ""
         )
     }
 
@@ -238,5 +247,21 @@ class GalleryPreferencesRepository(private val context: Context) {
 
     suspend fun setSmartQualityFilter(enabled: Boolean) {
         context.galleryDataStore.edit { it[Keys.SMART_QUALITY_FILTER] = enabled }
+    }
+
+    suspend fun setVaultPin(pin: String) {
+        val salt = VaultPinCrypto.generateSaltHex()
+        val hash = VaultPinCrypto.hashPin(pin, salt)
+        context.galleryDataStore.edit {
+            it[Keys.VAULT_PIN_SALT] = salt
+            it[Keys.VAULT_PIN_HASH] = hash
+        }
+    }
+
+    suspend fun clearVaultPin() {
+        context.galleryDataStore.edit {
+            it.remove(Keys.VAULT_PIN_SALT)
+            it.remove(Keys.VAULT_PIN_HASH)
+        }
     }
 }

@@ -57,13 +57,25 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.HdrOn
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
@@ -71,6 +83,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -130,6 +144,8 @@ import com.example.data.MainDestination
 import com.example.data.MediaFilter
 import com.example.data.MediaStorageAccess
 import com.example.data.PhotoItem
+import com.example.data.SmartSearchFacetSummary
+import com.example.data.SmartSearchPreset
 import com.example.data.SortOrder
 import com.example.viewmodel.GalleryUiState
 import com.example.viewmodel.GalleryViewModel
@@ -144,8 +160,13 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     var showSettingsOverlay by remember { mutableStateOf(false) }
     var showRecycleBinOverlay by remember { mutableStateOf(false) }
     var showDuplicatesOverlay by remember { mutableStateOf(false) }
+    var showPrivateFolderOverlay by remember { mutableStateOf(false) }
     var showGooglePhotosSyncSheet by remember { mutableStateOf(false) }
+    var showSearchDropdown by remember { mutableStateOf(false) }
+    var activeViewerPhotoId by remember { mutableStateOf<String?>(null) }
+    var editingPhoto by remember { mutableStateOf<PhotoItem?>(null) }
     var photosPendingDeleteConfirm by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
+    var photosPendingVaultConfirm by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var deletePermanentlyInstead by remember { mutableStateOf(false) }
     var isGalleryChromeVisible by remember { mutableStateOf(true) }
     var topChromeHeightPx by remember { mutableIntStateOf(0) }
@@ -154,6 +175,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     val forceChromeVisible = uiState.destination != MainDestination.GALLERY ||
         uiState.isSelectionMode ||
         uiState.isSearchActive ||
+        uiState.hasActiveSmartSearch ||
         uiState.visiblePhotos.isEmpty()
     val showChromeBars = forceChromeVisible || isGalleryChromeVisible
 
@@ -162,7 +184,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         uiState.selectedFolderPath,
         uiState.mediaFilter,
         uiState.isSelectionMode,
-        uiState.isSearchActive
+        uiState.isSearchActive,
+        uiState.hasActiveSmartSearch
     ) {
         isGalleryChromeVisible = true
     }
@@ -311,14 +334,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         }
     }
 
-    val openMediaInPhoneApp: (PhotoItem) -> Unit = { photo ->
-        val opened = Formatters.openInSystemMediaViewer(context, photo)
-        if (!opened) {
-            viewModel.showBannerMessage(
-                if (photo.isVideo) "No video player app found on this device"
-                else "No photo viewer app found on this device"
-            )
-        }
+    val openInInternalViewer: (PhotoItem) -> Unit = { photo ->
+        activeViewerPhotoId = photo.id
     }
 
     LaunchedEffect(uiState.statusBannerMessage) {
@@ -330,15 +347,22 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     }
 
     BackHandler(
-        enabled = uiState.isSelectionMode ||
-            uiState.isSearchActive ||
-            uiState.mediaFilter != MediaFilter.ALL ||
-            uiState.selectedFolderPath != null ||
-            uiState.destination != MainDestination.GALLERY
+        enabled = editingPhoto == null &&
+            activeViewerPhotoId == null &&
+            !showPrivateFolderOverlay &&
+            !showSettingsOverlay &&
+            !showRecycleBinOverlay &&
+            !showDuplicatesOverlay &&
+            (uiState.isSelectionMode ||
+                uiState.isSearchActive ||
+                uiState.hasActiveSmartSearch ||
+                uiState.mediaFilter != MediaFilter.ALL ||
+                uiState.selectedFolderPath != null ||
+                uiState.destination != MainDestination.GALLERY)
     ) {
         when {
             uiState.isSelectionMode -> viewModel.clearSelection()
-            uiState.isSearchActive -> viewModel.setSearchActive(false)
+            uiState.isSearchActive || uiState.hasActiveSmartSearch -> viewModel.clearSmartSearch()
             uiState.mediaFilter != MediaFilter.ALL -> viewModel.setMediaFilter(MediaFilter.ALL)
             uiState.selectedFolderPath != null -> viewModel.selectFolder(null)
             uiState.destination != MainDestination.GALLERY -> viewModel.selectDestination(MainDestination.GALLERY)
@@ -406,7 +430,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = useNavigationRail &&
                                     showChromeBars &&
-                                    uiState.destination == MainDestination.GALLERY &&
                                     !uiState.isSelectionMode,
                                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
@@ -439,13 +462,14 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         uiState = uiState,
                                         topContentPadding = topChromePadding,
                                         onSelectMediaFilter = { viewModel.setMediaFilter(it) },
+                                        onClearSmartSearch = { viewModel.clearSmartSearch() },
                                         onSelectFolder = { viewModel.selectFolder(it) },
                                         onGridColumnsChange = { viewModel.setGridColumns(it) },
                                         onPhotoClick = { photo ->
                                             if (uiState.isSelectionMode) {
                                                 viewModel.togglePhotoSelection(photo.id)
                                             } else {
-                                                openMediaInPhoneApp(photo)
+                                                openInInternalViewer(photo)
                                             }
                                         },
                                         onPhotoLongClick = { photo ->
@@ -464,24 +488,12 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 MainDestination.FOLDERS -> {
                                     FoldersScreen(
                                         folders = uiState.scannedFolders,
-                                        hasDefaultCameraConnected = uiState.hasDefaultCameraConnected,
-                                        isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
-                                        trashedCount = uiState.trashedCount,
-                                        duplicateExtraCount = uiState.duplicateExtraCount,
-                                        pendingSyncCount = uiState.googlePhotosSyncSummary.pendingUploadCount +
-                                            uiState.googlePhotosSyncSummary.upgradesAvailableCount,
                                         onFolderClick = { folder ->
                                             viewModel.selectFolder(folder.path, switchToGallery = true)
                                         },
                                         onConnectCameraFolder = launchScanPhoneStorage,
-                                        onCapturePhoto = launchStockCamera,
-                                        onImportPhotos = launchPhotoPicker,
-                                        onImportGooglePhotos = launchGooglePhotosImport,
-                                        onExportToGooglePhotos = { viewModel.requestBackupPendingToGooglePhotos() },
-                                        onOpenGooglePhotosSync = { showGooglePhotosSyncSheet = true },
-                                        onOpenRecycleBin = { showRecycleBinOverlay = true },
-                                        onOpenDuplicateCheck = { showDuplicatesOverlay = true },
-                                        onRescan = { viewModel.triggerRescan() },
+                                        vaultCount = uiState.vaultCount,
+                                        onOpenPrivateVault = { showPrivateFolderOverlay = true },
                                         modifier = Modifier.padding(top = topChromePadding)
                                     )
                                 }
@@ -513,6 +525,11 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         totalCount = uiState.visiblePhotos.size,
                                         onClearSelection = { viewModel.clearSelection() },
                                         onToggleSelectAll = { viewModel.toggleSelectAllVisible() },
+                                        onLockSelected = {
+                                            if (uiState.selectedPhotos.isNotEmpty()) {
+                                                photosPendingVaultConfirm = uiState.selectedPhotos
+                                            }
+                                        },
                                         onExportGooglePhotos = {
                                             if (uiState.selectedPhotos.isNotEmpty()) {
                                                 viewModel.requestGooglePhotosExport(uiState.selectedPhotos)
@@ -531,6 +548,30 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 } else {
                                     ApertureTopBar(
                                         uiState = uiState,
+                                        showSearchDropdown = showSearchDropdown,
+                                        onOpenSearchDropdown = { showSearchDropdown = true },
+                                        onDismissSearchDropdown = { showSearchDropdown = false },
+                                        onStartKeywordSearch = {
+                                            showSearchDropdown = false
+                                            viewModel.selectDestination(MainDestination.GALLERY)
+                                            viewModel.setSearchActive(true)
+                                        },
+                                        onSelectSmartPreset = { preset ->
+                                            showSearchDropdown = false
+                                            viewModel.setSmartSearchPreset(preset)
+                                        },
+                                        onSelectSmartCamera = { camera ->
+                                            showSearchDropdown = false
+                                            viewModel.setSmartSearchCamera(camera)
+                                        },
+                                        onSelectSmartLocation = { location ->
+                                            showSearchDropdown = false
+                                            viewModel.setSmartSearchLocation(location)
+                                        },
+                                        onClearSmartSearch = {
+                                            showSearchDropdown = false
+                                            viewModel.clearSmartSearch()
+                                        },
                                         onClearFolder = { viewModel.selectFolder(null) },
                                         onEnterSelection = { viewModel.enterSelectionMode() },
                                         onToggleSearch = { viewModel.setSearchActive(!uiState.isSearchActive) },
@@ -542,11 +583,28 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 }
 
                                 AnimatedVisibility(
+                                    visible = uiState.hasActiveSmartSearch &&
+                                        uiState.destination == MainDestination.GALLERY &&
+                                        !uiState.isSelectionMode
+                                ) {
+                                    ActiveSmartSearchBar(
+                                        uiState = uiState,
+                                        onOpenFilters = { showSearchDropdown = true },
+                                        onClearPreset = { viewModel.setSmartSearchPreset(SmartSearchPreset.ALL) },
+                                        onClearCamera = { viewModel.setSmartSearchCamera(null) },
+                                        onClearLocation = { viewModel.setSmartSearchLocation(null) },
+                                        onClearQuery = { viewModel.updateSearchQuery("") },
+                                        onClearAll = { viewModel.clearSmartSearch() }
+                                    )
+                                }
+
+                                AnimatedVisibility(
                                     visible = uiState.scanProgress.isScanning ||
                                         uiState.isAnalyzingExport ||
                                         uiState.isAnalyzingImport ||
                                         uiState.googlePhotosSyncSummary.isSyncing ||
-                                        uiState.isTrashActionRunning
+                                        uiState.isTrashActionRunning ||
+                                        uiState.isVaultActionRunning
                                 ) {
                                     LinearProgressIndicator(
                                         modifier = Modifier
@@ -573,6 +631,11 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 dockDestinations = dockDestinations,
                                 onSelectDestination = { viewModel.selectDestination(it) },
                                 onLaunchCamera = launchStockCamera,
+                                onLockSelected = {
+                                    if (uiState.selectedPhotos.isNotEmpty()) {
+                                        photosPendingVaultConfirm = uiState.selectedPhotos
+                                    }
+                                },
                                 onExportGooglePhotos = {
                                     if (uiState.selectedPhotos.isNotEmpty()) {
                                         viewModel.requestGooglePhotosExport(uiState.selectedPhotos)
@@ -622,10 +685,31 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 onOpenPhoto = { photoId ->
                     val target = uiState.allPhotos.firstOrNull { it.id == photoId }
                     if (target != null) {
-                        openMediaInPhoneApp(target)
+                        openInInternalViewer(target)
                     }
                 },
                 onClose = { showDuplicatesOverlay = false }
+            )
+        }
+
+        if (showPrivateFolderOverlay) {
+            PrivateFolderOverlay(
+                vaultItems = uiState.vaultItems,
+                isUnlocked = uiState.isVaultUnlocked,
+                hasCustomPin = uiState.hasCustomVaultPin,
+                isActionRunning = uiState.isVaultActionRunning,
+                onUnlockSuccess = { viewModel.unlockPrivateVaultSession() },
+                onVerifyPin = { pin -> viewModel.verifyAndUnlockVaultPin(pin) },
+                onSetPin = { pin -> viewModel.saveVaultPin(pin) },
+                onRemovePin = { viewModel.removeCustomVaultPin() },
+                onImportPickerUris = { uris -> viewModel.importPickerUrisToVault(uris) },
+                onRestoreToGallery = { items -> viewModel.restoreFromVault(items) },
+                onDeleteForever = { items -> viewModel.deleteForeverFromVault(items) },
+                onLoadDetails = { photo -> viewModel.loadPhotoDetails(photo) },
+                onLockAndClose = {
+                    viewModel.lockPrivateVault()
+                    showPrivateFolderOverlay = false
+                }
             )
         }
 
@@ -648,6 +732,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
                 googlePhotosCount = uiState.googlePhotosCount,
                 trashedCount = uiState.trashedCount,
+                vaultCount = uiState.vaultCount,
                 duplicateExtraCount = uiState.duplicateExtraCount,
                 googlePhotosSyncSummary = uiState.googlePhotosSyncSummary,
                 keepHigherQualityOnGooglePhotos = uiState.keepHigherQualityOnGooglePhotos,
@@ -666,11 +751,19 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 onOpenAppPermissions = openAppPermissionsSettings,
                 onConnectCameraFolder = launchConnectCameraFolder,
                 onAddCustomFolder = launchAddCustomFolder,
+                onImportPhotos = {
+                    showSettingsOverlay = false
+                    launchPhotoPicker()
+                },
                 onRescan = { viewModel.triggerRescan() },
                 onDisconnectRoot = { viewModel.disconnectTreeFolder(it) },
                 onOpenGooglePhotosSync = {
                     showSettingsOverlay = false
                     showGooglePhotosSyncSheet = true
+                },
+                onOpenPrivateVault = {
+                    showSettingsOverlay = false
+                    showPrivateFolderOverlay = true
                 },
                 onOpenDuplicateCheck = {
                     showSettingsOverlay = false
@@ -680,9 +773,64 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     showSettingsOverlay = false
                     showRecycleBinOverlay = true
                 },
-                onImportGooglePhotos = launchGooglePhotosImport,
+                onImportGooglePhotos = {
+                    showSettingsOverlay = false
+                    launchGooglePhotosImport()
+                },
+                onExportToGooglePhotos = {
+                    showSettingsOverlay = false
+                    viewModel.requestBackupPendingToGooglePhotos()
+                },
                 onOpenCloudMediaSettings = launchCloudMediaSettings,
                 onClose = { showSettingsOverlay = false }
+            )
+        }
+
+        val viewerPhotoId = activeViewerPhotoId
+        if (viewerPhotoId != null) {
+            val viewerPhotos = remember(uiState.visiblePhotos, uiState.allPhotos, viewerPhotoId) {
+                if (uiState.visiblePhotos.any { it.id == viewerPhotoId }) {
+                    uiState.visiblePhotos
+                } else {
+                    uiState.allPhotos
+                }
+            }
+            PhotoViewerOverlay(
+                photos = viewerPhotos,
+                initialPhotoId = viewerPhotoId,
+                onEditPhoto = { photo ->
+                    editingPhoto = photo
+                },
+                onMoveToVault = { photo ->
+                    photosPendingVaultConfirm = listOf(photo)
+                },
+                onSharePhoto = { photo ->
+                    Formatters.sharePhoto(context, photo)
+                },
+                onDeletePhoto = { photo ->
+                    deletePermanentlyInstead = false
+                    photosPendingDeleteConfirm = listOf(photo)
+                },
+                onLoadDetails = { photo ->
+                    viewModel.loadPhotoDetails(photo)
+                },
+                onClose = { activeViewerPhotoId = null }
+            )
+        }
+
+        val currentEditingPhoto = editingPhoto
+        if (currentEditingPhoto != null) {
+            PhotoEditorOverlay(
+                photo = currentEditingPhoto,
+                onSave = { recipe, onFinished ->
+                    viewModel.saveEditedPhoto(currentEditingPhoto, recipe) { savedUri ->
+                        if (savedUri != null) {
+                            activeViewerPhotoId = savedUri.toString()
+                        }
+                        onFinished(savedUri)
+                    }
+                },
+                onDismiss = { editingPhoto = null }
             )
         }
     }
@@ -864,6 +1012,51 @@ fun ApertureApp(viewModel: GalleryViewModel) {
             }
         )
     }
+
+    if (photosPendingVaultConfirm.isNotEmpty()) {
+        val toLock = photosPendingVaultConfirm
+        AlertDialog(
+            onDismissRequest = { photosPendingVaultConfirm = emptyList() },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(text = stringResource(R.string.vault_move_dialog_title, toLock.size))
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.vault_move_dialog_body),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        photosPendingVaultConfirm = emptyList()
+                        if (toLock.any { it.id == activeViewerPhotoId }) {
+                            activeViewerPhotoId = null
+                        }
+                        viewModel.moveToPrivateVault(toLock)
+                    },
+                    modifier = Modifier.testTag("confirm_move_to_vault_button")
+                ) {
+                    Text(stringResource(R.string.action_move_to_vault))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { photosPendingVaultConfirm = emptyList() },
+                    modifier = Modifier.testTag("cancel_move_to_vault_button")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -872,6 +1065,7 @@ private fun FloatingBottomDockContainer(
     dockDestinations: List<MainDestination>,
     onSelectDestination: (MainDestination) -> Unit,
     onLaunchCamera: () -> Unit,
+    onLockSelected: () -> Unit,
     onExportGooglePhotos: () -> Unit,
     onShareSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
@@ -920,6 +1114,29 @@ private fun FloatingBottomDockContainer(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 )
+                            }
+
+                            Surface(
+                                onClick = onLockSelected,
+                                enabled = hasSelected,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = if (hasSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("dock_lock_selected_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = stringResource(R.string.action_move_to_vault),
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
 
                             Surface(
@@ -1087,24 +1304,22 @@ private fun FloatingBottomDockContainer(
                                 }
                             }
 
-                            if (uiState.destination == MainDestination.GALLERY) {
-                                Surface(
-                                    onClick = onLaunchCamera,
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    shadowElevation = 2.dp,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("fab_capture_camera")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CameraAlt,
-                                            contentDescription = stringResource(R.string.action_launch_camera),
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
+                            Surface(
+                                onClick = onLaunchCamera,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("fab_capture_camera")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CameraAlt,
+                                        contentDescription = stringResource(R.string.action_launch_camera),
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
                             }
                         }
@@ -1122,6 +1337,7 @@ private fun SelectionTopBar(
     totalCount: Int,
     onClearSelection: () -> Unit,
     onToggleSelectAll: () -> Unit,
+    onLockSelected: () -> Unit,
     onExportGooglePhotos: () -> Unit,
     onShareSelected: () -> Unit,
     onDeleteSelected: () -> Unit
@@ -1163,6 +1379,16 @@ private fun SelectionTopBar(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     }
+                )
+            }
+            IconButton(
+                onClick = onLockSelected,
+                enabled = selectedCount > 0,
+                modifier = Modifier.testTag("selection_lock_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = stringResource(R.string.action_move_to_vault)
                 )
             }
             IconButton(
@@ -1208,6 +1434,14 @@ private fun SelectionTopBar(
 @Composable
 private fun ApertureTopBar(
     uiState: GalleryUiState,
+    showSearchDropdown: Boolean,
+    onOpenSearchDropdown: () -> Unit,
+    onDismissSearchDropdown: () -> Unit,
+    onStartKeywordSearch: () -> Unit,
+    onSelectSmartPreset: (SmartSearchPreset) -> Unit,
+    onSelectSmartCamera: (String?) -> Unit,
+    onSelectSmartLocation: (String?) -> Unit,
+    onClearSmartSearch: () -> Unit,
     onClearFolder: () -> Unit,
     onEnterSelection: () -> Unit,
     onToggleSearch: () -> Unit,
@@ -1239,7 +1473,15 @@ private fun ApertureTopBar(
                 SearchPillField(
                     query = uiState.searchQuery,
                     onQueryChange = onSearchChange,
-                    onClose = onToggleSearch
+                    onOpenSmartMenu = onOpenSearchDropdown,
+                    onClose = onToggleSearch,
+                    showSmartMenu = showSearchDropdown,
+                    onDismissSmartMenu = onDismissSearchDropdown,
+                    uiState = uiState,
+                    onSelectSmartPreset = onSelectSmartPreset,
+                    onSelectSmartCamera = onSelectSmartCamera,
+                    onSelectSmartLocation = onSelectSmartLocation,
+                    onClearSmartSearch = onClearSmartSearch
                 )
             } else if (uiState.destination == MainDestination.GALLERY && uiState.selectedFolderPath != null) {
                 Column {
@@ -1290,14 +1532,35 @@ private fun ApertureTopBar(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = onToggleSearch,
-                        modifier = Modifier.testTag("top_bar_search_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = stringResource(R.string.cd_search),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    Box {
+                        IconButton(
+                            onClick = onOpenSearchDropdown,
+                            modifier = Modifier.testTag("top_bar_search_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = stringResource(R.string.cd_search),
+                                tint = if (uiState.hasActiveSmartSearch) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        SmartSearchDropdownMenu(
+                            expanded = showSearchDropdown,
+                            onDismiss = onDismissSearchDropdown,
+                            includeKeywordAction = true,
+                            facets = uiState.smartSearchFacets,
+                            activePreset = uiState.smartSearchPreset,
+                            activeCamera = uiState.smartSearchCamera,
+                            activeLocation = uiState.smartSearchLocation,
+                            hasActiveFilters = uiState.hasActiveSmartSearch,
+                            onStartKeywordSearch = onStartKeywordSearch,
+                            onSelectPreset = onSelectSmartPreset,
+                            onSelectCamera = onSelectSmartCamera,
+                            onSelectLocation = onSelectSmartLocation,
+                            onClearAll = onClearSmartSearch
                         )
                     }
                     IconButton(
@@ -1340,10 +1603,393 @@ private fun ApertureTopBar(
 }
 
 @Composable
+private fun SmartSearchDropdownMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    includeKeywordAction: Boolean,
+    facets: SmartSearchFacetSummary,
+    activePreset: SmartSearchPreset,
+    activeCamera: String?,
+    activeLocation: String?,
+    hasActiveFilters: Boolean,
+    onStartKeywordSearch: () -> Unit,
+    onSelectPreset: (SmartSearchPreset) -> Unit,
+    onSelectCamera: (String?) -> Unit,
+    onSelectLocation: (String?) -> Unit,
+    onClearAll: () -> Unit
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier
+            .widthIn(min = 256.dp, max = 320.dp)
+            .testTag("smart_search_dropdown")
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+            Text(
+                text = stringResource(R.string.smart_search_menu_title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = if (facets.isIndexing) {
+                    "Indexing on-device photos & EXIF…"
+                } else {
+                    "On-device filters & metadata search"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        if (includeKeywordAction) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.smart_search_keyword_action)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
+                onClick = onStartKeywordSearch,
+                modifier = Modifier.testTag("smart_search_keyword_item")
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        }
+
+        SmartSearchPreset.entries.forEach { preset ->
+            val count = facets.countsByPreset[preset] ?: 0
+            val selected = preset == activePreset
+            if (preset == SmartSearchPreset.ALL || count > 0 || selected) {
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "$count",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = smartPresetIcon(preset),
+                            contentDescription = null,
+                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    trailingIcon = if (selected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Selected",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else null,
+                    onClick = {
+                        val next = if (selected && preset != SmartSearchPreset.ALL) {
+                            SmartSearchPreset.ALL
+                        } else {
+                            preset
+                        }
+                        onSelectPreset(next)
+                    },
+                    modifier = Modifier.testTag("smart_search_preset_${preset.name.lowercase()}")
+                )
+            }
+        }
+
+        if (facets.topCameras.isNotEmpty()) {
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            Text(
+                text = "Devices & Cameras",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+            )
+            facets.topCameras.forEach { (camera, count) ->
+                val selected = activeCamera.equals(camera, ignoreCase = true)
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = camera,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "$count",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.PhotoCamera,
+                            contentDescription = null,
+                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    trailingIcon = if (selected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Selected",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else null,
+                    onClick = { onSelectCamera(if (selected) null else camera) }
+                )
+            }
+        }
+
+        if (facets.topLocations.isNotEmpty()) {
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            Text(
+                text = "Places",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+            )
+            facets.topLocations.forEach { (place, count) ->
+                val selected = activeLocation.equals(place, ignoreCase = true)
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = place,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "$count",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.LocationOn,
+                            contentDescription = null,
+                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    trailingIcon = if (selected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Selected",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else null,
+                    onClick = { onSelectLocation(if (selected) null else place) }
+                )
+            }
+        }
+
+        if (hasActiveFilters) {
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = stringResource(R.string.smart_search_clear_all),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                },
+                onClick = onClearAll,
+                modifier = Modifier.testTag("smart_search_clear_all_item")
+            )
+        }
+    }
+}
+
+private fun smartPresetIcon(preset: SmartSearchPreset) = when (preset) {
+    SmartSearchPreset.ALL -> Icons.Filled.Apps
+    SmartSearchPreset.PHOTOS_ONLY -> Icons.Filled.Photo
+    SmartSearchPreset.VIDEOS_ONLY -> Icons.Filled.Videocam
+    SmartSearchPreset.ULTRA_HDR -> Icons.Filled.HdrOn
+    SmartSearchPreset.WITH_LOCATION -> Icons.Filled.LocationOn
+    SmartSearchPreset.SCREENSHOTS -> Icons.Filled.Screenshot
+    SmartSearchPreset.SELFIES -> Icons.Filled.Face
+    SmartSearchPreset.HIGH_RES -> Icons.Filled.HighQuality
+    SmartSearchPreset.LARGE_FILES -> Icons.Filled.Storage
+    SmartSearchPreset.RECENT_30_DAYS -> Icons.Filled.History
+}
+
+@Composable
+private fun ActiveSmartSearchBar(
+    uiState: GalleryUiState,
+    onOpenFilters: () -> Unit,
+    onClearPreset: () -> Unit,
+    onClearCamera: () -> Unit,
+    onClearLocation: () -> Unit,
+    onClearQuery: () -> Unit,
+    onClearAll: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("active_smart_search_bar")
+    ) {
+        Text(
+            text = "${uiState.visiblePhotos.size} match${if (uiState.visiblePhotos.size == 1) "" else "es"}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (uiState.smartSearchPreset != SmartSearchPreset.ALL) {
+            SmartFilterPillChip(
+                label = uiState.smartSearchPreset.label,
+                onDismiss = onClearPreset
+            )
+        }
+        if (!uiState.smartSearchCamera.isNullOrBlank()) {
+            SmartFilterPillChip(
+                label = uiState.smartSearchCamera,
+                onDismiss = onClearCamera
+            )
+        }
+        if (!uiState.smartSearchLocation.isNullOrBlank()) {
+            SmartFilterPillChip(
+                label = uiState.smartSearchLocation,
+                onDismiss = onClearLocation
+            )
+        }
+        if (uiState.searchQuery.isNotBlank() && !uiState.isSearchActive) {
+            SmartFilterPillChip(
+                label = "\"${uiState.searchQuery}\"",
+                onDismiss = onClearQuery
+            )
+        }
+        Surface(
+            onClick = onOpenFilters,
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Tune,
+                    contentDescription = "Smart search filters",
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Filters",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Surface(
+            onClick = onClearAll,
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest
+        ) {
+            Text(
+                text = "Clear",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmartFilterPillChip(
+    label: String,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 11.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = "Remove $label",
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun SearchPillField(
     query: String,
     onQueryChange: (String) -> Unit,
-    onClose: () -> Unit
+    onOpenSmartMenu: () -> Unit,
+    onClose: () -> Unit,
+    showSmartMenu: Boolean,
+    onDismissSmartMenu: () -> Unit,
+    uiState: GalleryUiState,
+    onSelectSmartPreset: (SmartSearchPreset) -> Unit,
+    onSelectSmartCamera: (String?) -> Unit,
+    onSelectSmartLocation: (String?) -> Unit,
+    onClearSmartSearch: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(50),
@@ -1387,6 +2033,43 @@ private fun SearchPillField(
                         .testTag("gallery_search_input")
                 )
             }
+            Box {
+                IconButton(
+                    onClick = onOpenSmartMenu,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("search_pill_smart_filter_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = stringResource(R.string.smart_search_menu_title),
+                        tint = if (uiState.smartSearchPreset != SmartSearchPreset.ALL ||
+                            !uiState.smartSearchCamera.isNullOrBlank() ||
+                            !uiState.smartSearchLocation.isNullOrBlank()
+                        ) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                SmartSearchDropdownMenu(
+                    expanded = showSmartMenu,
+                    onDismiss = onDismissSmartMenu,
+                    includeKeywordAction = false,
+                    facets = uiState.smartSearchFacets,
+                    activePreset = uiState.smartSearchPreset,
+                    activeCamera = uiState.smartSearchCamera,
+                    activeLocation = uiState.smartSearchLocation,
+                    hasActiveFilters = uiState.hasActiveSmartSearch,
+                    onStartKeywordSearch = {},
+                    onSelectPreset = onSelectSmartPreset,
+                    onSelectCamera = onSelectSmartCamera,
+                    onSelectLocation = onSelectSmartLocation,
+                    onClearAll = onClearSmartSearch
+                )
+            }
             IconButton(
                 onClick = onClose,
                 modifier = Modifier.size(32.dp)
@@ -1407,6 +2090,7 @@ private fun GalleryTabContent(
     uiState: GalleryUiState,
     topContentPadding: Dp,
     onSelectMediaFilter: (MediaFilter) -> Unit,
+    onClearSmartSearch: () -> Unit,
     onSelectFolder: (String?) -> Unit,
     onGridColumnsChange: (Int) -> Unit,
     onPhotoClick: (PhotoItem) -> Unit,
@@ -1422,7 +2106,7 @@ private fun GalleryTabContent(
     Box(modifier = modifier.fillMaxSize()) {
         if (uiState.visiblePhotos.isEmpty()) {
             ApertureEmptyState(
-                hasSearchOrFilter = uiState.searchQuery.isNotBlank() ||
+                hasSearchOrFilter = uiState.hasActiveSmartSearch ||
                     uiState.selectedFolderPath != null ||
                     uiState.mediaFilter != MediaFilter.ALL,
                 topContentPadding = topContentPadding,
@@ -1430,6 +2114,7 @@ private fun GalleryTabContent(
                 onClearFilter = {
                     onSelectFolder(null)
                     onSelectMediaFilter(MediaFilter.ALL)
+                    onClearSmartSearch()
                 },
                 onConnectCameraFolder = onConnectCameraFolder,
                 onCapturePhoto = onCapturePhoto,

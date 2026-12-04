@@ -163,10 +163,10 @@
     <string name="settings_tab_general">Settings</string>
     <string name="settings_tab_logs">App Logs</string>
     <string name="settings_section_display">Appearance</string>
-    <string name="settings_section_storage_scanning">Storage &amp; Scanning</string>
-    <string name="settings_section_library_tools">Library Tools</string>
+    <string name="settings_section_storage_scanning">Storage &amp; Media</string>
+    <string name="settings_section_library_tools">Cleanup &amp; Recovery</string>
     <string name="settings_section_google_photos">Google Photos &amp; Sync</string>
-    <string name="settings_section_diagnostics">Developer Diagnostics</string>
+    <string name="settings_section_diagnostics">Diagnostics</string>
     <string name="settings_dark_theme">Dark theme</string>
     <string name="settings_dark_theme_desc">Use dark surfaces across gallery and collections</string>
     <string name="settings_duplicate_check_title">Duplicate Photos Check</string>
@@ -229,4 +229,23 @@
     <string name="cd_rescan">Rescan camera folder</string>
     <string name="cd_search">Toggle search</string>
     <string name="cd_folder_icon">Photo folder</string>
+
+    <!-- Locked / Private Folder -->
+    <string name="private_vault_title">Locked Folder</string>
+    <string name="private_vault_desc">Protect sensitive photos &amp; videos behind device lock or PIN</string>
+    <string name="action_move_to_vault">Move to Locked Folder</string>
+    <string name="action_lock_short">Lock</string>
+    <string name="action_unlock_to_gallery">Move out of Locked Folder</string>
+    <string name="vault_unlock_biometric">Unlock with Biometrics / Device Lock</string>
+    <string name="vault_unlock_pin">Unlock with App PIN</string>
+    <string name="vault_set_pin_title">Set Locked Folder PIN</string>
+    <string name="vault_empty_title">Locked Folder is empty</string>
+    <string name="vault_empty_body">Move photos or videos here to hide them from your main gallery and other apps. Only unlocked items can be viewed.</string>
+    <string name="vault_move_dialog_title">Move %1$d item(s) to Locked Folder?</string>
+    <string name="vault_move_dialog_body">Selected media will be moved into Aperture’s private encrypted-access vault and removed from your public gallery folders.</string>
+
+    <!-- Smart Search -->
+    <string name="smart_search_menu_title">Smart Search</string>
+    <string name="smart_search_keyword_action">Search by keyword…</string>
+    <string name="smart_search_clear_all">Clear search &amp; filters</string>
 </resources>

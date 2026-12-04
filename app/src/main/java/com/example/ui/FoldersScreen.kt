@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,17 +26,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ViewList
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.CloudQueue
-import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
@@ -52,7 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -69,22 +63,11 @@ import com.example.data.ScannedFolder
 @Composable
 fun FoldersScreen(
     folders: List<ScannedFolder>,
-    hasDefaultCameraConnected: Boolean,
-    isGooglePhotosInstalled: Boolean = false,
-    trashedCount: Int = 0,
-    duplicateExtraCount: Int = 0,
-    pendingSyncCount: Int = 0,
     onFolderClick: (ScannedFolder) -> Unit,
     onConnectCameraFolder: () -> Unit,
-    onCapturePhoto: () -> Unit,
-    onImportPhotos: () -> Unit,
-    onImportGooglePhotos: () -> Unit = onImportPhotos,
-    onExportToGooglePhotos: () -> Unit = {},
-    onOpenGooglePhotosSync: () -> Unit = {},
-    onOpenRecycleBin: () -> Unit = {},
-    onOpenDuplicateCheck: () -> Unit = {},
-    onRescan: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    vaultCount: Int = 0,
+    onOpenPrivateVault: () -> Unit = {}
 ) {
     var folderAsList by rememberSaveable { mutableStateOf(false) }
 
@@ -96,29 +79,12 @@ fun FoldersScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item(key = "collections_quick_grid_list") {
-                CollectionsQuickActionGrid(
-                    hasDefaultCameraConnected = hasDefaultCameraConnected,
-                    isGooglePhotosInstalled = isGooglePhotosInstalled,
-                    trashedCount = trashedCount,
-                    duplicateExtraCount = duplicateExtraCount,
-                    pendingSyncCount = pendingSyncCount,
-                    onConnectCameraFolder = onConnectCameraFolder,
-                    onRescan = onRescan,
-                    onCapturePhoto = onCapturePhoto,
-                    onImportPhotos = onImportPhotos,
-                    onImportGooglePhotos = onImportGooglePhotos,
-                    onExportToGooglePhotos = onExportToGooglePhotos,
-                    onOpenGooglePhotosSync = onOpenGooglePhotosSync,
-                    onOpenRecycleBin = onOpenRecycleBin,
-                    onOpenDuplicateCheck = onOpenDuplicateCheck
-                )
-            }
-
             item(key = "on_device_header_list") {
                 OnDeviceHeaderRow(
                     folderCount = folders.size,
                     folderAsList = true,
+                    vaultCount = vaultCount,
+                    onOpenPrivateVault = onOpenPrivateVault,
                     onToggleLayout = { folderAsList = false }
                 )
             }
@@ -151,34 +117,14 @@ fun FoldersScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item(
-                    key = "collections_quick_grid",
-                    span = { GridItemSpan(maxLineSpan) }
-                ) {
-                    CollectionsQuickActionGrid(
-                        hasDefaultCameraConnected = hasDefaultCameraConnected,
-                        isGooglePhotosInstalled = isGooglePhotosInstalled,
-                        trashedCount = trashedCount,
-                        duplicateExtraCount = duplicateExtraCount,
-                        pendingSyncCount = pendingSyncCount,
-                        onConnectCameraFolder = onConnectCameraFolder,
-                        onRescan = onRescan,
-                        onCapturePhoto = onCapturePhoto,
-                        onImportPhotos = onImportPhotos,
-                        onImportGooglePhotos = onImportGooglePhotos,
-                        onExportToGooglePhotos = onExportToGooglePhotos,
-                        onOpenGooglePhotosSync = onOpenGooglePhotosSync,
-                        onOpenRecycleBin = onOpenRecycleBin,
-                        onOpenDuplicateCheck = onOpenDuplicateCheck
-                    )
-                }
-
-                item(
                     key = "on_device_header_grid",
                     span = { GridItemSpan(maxLineSpan) }
                 ) {
                     OnDeviceHeaderRow(
                         folderCount = folders.size,
                         folderAsList = false,
+                        vaultCount = vaultCount,
+                        onOpenPrivateVault = onOpenPrivateVault,
                         onToggleLayout = { folderAsList = true }
                     )
                 }
@@ -201,168 +147,11 @@ fun FoldersScreen(
 }
 
 @Composable
-private fun CollectionsQuickActionGrid(
-    hasDefaultCameraConnected: Boolean,
-    isGooglePhotosInstalled: Boolean,
-    trashedCount: Int,
-    duplicateExtraCount: Int,
-    pendingSyncCount: Int,
-    onConnectCameraFolder: () -> Unit,
-    onRescan: () -> Unit,
-    onCapturePhoto: () -> Unit,
-    onImportPhotos: () -> Unit,
-    onImportGooglePhotos: () -> Unit,
-    onExportToGooglePhotos: () -> Unit,
-    onOpenGooglePhotosSync: () -> Unit,
-    onOpenRecycleBin: () -> Unit,
-    onOpenDuplicateCheck: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            GooglePhotosQuickTile(
-                icon = Icons.Filled.FolderOpen,
-                label = if (hasDefaultCameraConnected) "Phone Storage" else "Allow Storage",
-                testTag = "collections_connect_camera_tile",
-                onClick = onConnectCameraFolder,
-                modifier = Modifier.weight(1f)
-            )
-            GooglePhotosQuickTile(
-                icon = Icons.Filled.Radar,
-                label = "Scan Folders",
-                testTag = "folders_rescan_button",
-                onClick = onRescan,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            GooglePhotosQuickTile(
-                icon = Icons.Filled.CameraAlt,
-                label = "Camera",
-                testTag = "collections_capture_tile",
-                onClick = onCapturePhoto,
-                modifier = Modifier.weight(1f)
-            )
-            GooglePhotosQuickTile(
-                icon = Icons.Filled.AddPhotoAlternate,
-                label = "Import",
-                testTag = "collections_import_tile",
-                onClick = onImportPhotos,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            GooglePhotosQuickTile(
-                icon = Icons.Filled.FilterNone,
-                label = if (duplicateExtraCount > 0) "Duplicates ($duplicateExtraCount)" else "Duplicates",
-                testTag = "collections_duplicates_tile",
-                onClick = onOpenDuplicateCheck,
-                modifier = Modifier.weight(1f)
-            )
-            GooglePhotosQuickTile(
-                icon = Icons.Filled.DeleteOutline,
-                label = if (trashedCount > 0) "Recycle Bin ($trashedCount)" else "Recycle Bin",
-                testTag = "collections_recycle_bin_tile",
-                onClick = onOpenRecycleBin,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            GooglePhotosQuickTile(
-                icon = Icons.Filled.CloudQueue,
-                label = stringResource(
-                    if (isGooglePhotosInstalled) {
-                        R.string.action_import_google_photos
-                    } else {
-                        R.string.action_cloud_picker
-                    }
-                ),
-                testTag = "collections_google_photos_tile",
-                onClick = onImportGooglePhotos,
-                modifier = Modifier.weight(1f)
-            )
-            GooglePhotosQuickTile(
-                icon = Icons.Filled.CloudUpload,
-                label = "To Photos",
-                testTag = "collections_export_google_photos_tile",
-                onClick = onExportToGooglePhotos,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        GooglePhotosQuickTile(
-            icon = Icons.Filled.CloudSync,
-            label = if (pendingSyncCount > 0) {
-                "Sync Google Photos ($pendingSyncCount pending)"
-            } else {
-                stringResource(R.string.action_sync_google_photos)
-            },
-            testTag = "collections_sync_google_photos_tile",
-            onClick = onOpenGooglePhotosSync,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-private fun GooglePhotosQuickTile(
-    icon: ImageVector,
-    label: String,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier
-            .height(54.dp)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(21.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
 private fun OnDeviceHeaderRow(
     folderCount: Int,
     folderAsList: Boolean,
+    vaultCount: Int,
+    onOpenPrivateVault: () -> Unit,
     onToggleLayout: () -> Unit
 ) {
     Row(
@@ -372,7 +161,7 @@ private fun OnDeviceHeaderRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "On this device",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -381,19 +170,53 @@ private fun OnDeviceHeaderRow(
             Text(
                 text = "DCIM/Camera & $folderCount indexed folder${if (folderCount == 1) "" else "s"}",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        IconButton(
-            onClick = onToggleLayout,
-            modifier = Modifier.testTag("toggle_folders_layout_button")
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                imageVector = if (folderAsList) Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList,
-                contentDescription = stringResource(R.string.cd_view_mode),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Surface(
+                onClick = onOpenPrivateVault,
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("folders_locked_folder_button")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = stringResource(R.string.private_vault_title),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (vaultCount > 0) "Locked ($vaultCount)" else "Locked",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onToggleLayout,
+                modifier = Modifier.testTag("toggle_folders_layout_button")
+            ) {
+                Icon(
+                    imageVector = if (folderAsList) Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList,
+                    contentDescription = stringResource(R.string.cd_view_mode),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -516,7 +339,7 @@ private fun FolderGridCard(
             if (folder.coverIsVideo) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.62f),
+                    color = Color.Black.copy(alpha = 0.62f),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(10.dp)
@@ -524,7 +347,7 @@ private fun FolderGridCard(
                     Icon(
                         imageVector = Icons.Filled.Videocam,
                         contentDescription = "Contains videos",
-                        tint = androidx.compose.ui.graphics.Color.White,
+                        tint = Color.White,
                         modifier = Modifier
                             .padding(horizontal = 7.dp, vertical = 4.dp)
                             .size(16.dp)

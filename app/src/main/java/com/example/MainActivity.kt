@@ -3,13 +3,13 @@ package com.example
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.ImageLoader
@@ -20,7 +20,7 @@ import com.example.ui.ApertureApp
 import com.example.ui.theme.ApertureTheme
 import com.example.viewmodel.GalleryViewModel
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val galleryViewModel: GalleryViewModel by viewModels {
         GalleryViewModel.Factory(application)
@@ -76,5 +76,10 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         galleryViewModel.onAppResumed()
         AppLogger.d(AppLogCategory.APP, "MainActivity", "Activity resumed")
+    }
+
+    override fun onStop() {
+        super.onStop()
+        galleryViewModel.lockPrivateVault()
     }
 }

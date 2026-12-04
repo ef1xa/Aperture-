@@ -40,12 +40,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
@@ -58,6 +60,7 @@ import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -145,6 +148,7 @@ fun SettingsAndLoggerOverlay(
     isGooglePhotosInstalled: Boolean = false,
     googlePhotosCount: Int = 0,
     trashedCount: Int = 0,
+    vaultCount: Int = 0,
     duplicateExtraCount: Int = 0,
     googlePhotosSyncSummary: GooglePhotosSyncSummary = GooglePhotosSyncSummary(),
     keepHigherQualityOnGooglePhotos: Boolean = true,
@@ -163,12 +167,15 @@ fun SettingsAndLoggerOverlay(
     onOpenAppPermissions: () -> Unit = {},
     onConnectCameraFolder: () -> Unit = {},
     onAddCustomFolder: () -> Unit = {},
+    onImportPhotos: () -> Unit = {},
     onRescan: () -> Unit = {},
     onDisconnectRoot: (String) -> Unit = {},
     onOpenGooglePhotosSync: () -> Unit = {},
+    onOpenPrivateVault: () -> Unit = {},
     onOpenDuplicateCheck: () -> Unit = {},
     onOpenRecycleBin: () -> Unit = {},
     onImportGooglePhotos: () -> Unit = {},
+    onExportToGooglePhotos: () -> Unit = {},
     onOpenCloudMediaSettings: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
@@ -241,18 +248,6 @@ fun SettingsAndLoggerOverlay(
                             text = stringResource(R.string.settings_title),
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)
                         )
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = { shareExportedLogs(logEntries) },
-                            modifier = Modifier.testTag("settings_export_top_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Share,
-                                contentDescription = stringResource(R.string.action_export_logs),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
                 )
 
@@ -325,6 +320,7 @@ fun SettingsAndLoggerOverlay(
                     isGooglePhotosInstalled = isGooglePhotosInstalled,
                     googlePhotosCount = googlePhotosCount,
                     trashedCount = trashedCount,
+                    vaultCount = vaultCount,
                     duplicateExtraCount = duplicateExtraCount,
                     googlePhotosSyncSummary = googlePhotosSyncSummary,
                     keepHigherQualityOnGooglePhotos = keepHigherQualityOnGooglePhotos,
@@ -346,7 +342,6 @@ fun SettingsAndLoggerOverlay(
                             snackbarHostState.showSnackbar("Recorded diagnostic test entry")
                         }
                     },
-                    onExportLogs = { shareExportedLogs(logEntries) },
                     onClearLogs = {
                         onClearLogs()
                         scope.launch {
@@ -357,12 +352,15 @@ fun SettingsAndLoggerOverlay(
                     onOpenAppPermissions = onOpenAppPermissions,
                     onConnectCameraFolder = onConnectCameraFolder,
                     onAddCustomFolder = onAddCustomFolder,
+                    onImportPhotos = onImportPhotos,
                     onRescan = onRescan,
                     onDisconnectRoot = onDisconnectRoot,
                     onOpenGooglePhotosSync = onOpenGooglePhotosSync,
+                    onOpenPrivateVault = onOpenPrivateVault,
                     onOpenDuplicateCheck = onOpenDuplicateCheck,
                     onOpenRecycleBin = onOpenRecycleBin,
                     onImportGooglePhotos = onImportGooglePhotos,
+                    onExportToGooglePhotos = onExportToGooglePhotos,
                     onOpenCloudMediaSettings = onOpenCloudMediaSettings
                 )
             } else {
@@ -403,6 +401,7 @@ private fun LoggerSettingsTab(
     isGooglePhotosInstalled: Boolean,
     googlePhotosCount: Int,
     trashedCount: Int,
+    vaultCount: Int,
     duplicateExtraCount: Int,
     googlePhotosSyncSummary: GooglePhotosSyncSummary,
     keepHigherQualityOnGooglePhotos: Boolean,
@@ -419,18 +418,20 @@ private fun LoggerSettingsTab(
     onUpdateLoggerConfig: (LoggerConfig) -> Unit,
     onOpenLiveLogs: () -> Unit,
     onEmitTestLog: () -> Unit,
-    onExportLogs: () -> Unit,
     onClearLogs: () -> Unit,
     onScanPhoneStorage: () -> Unit,
     onOpenAppPermissions: () -> Unit,
     onConnectCameraFolder: () -> Unit,
     onAddCustomFolder: () -> Unit,
+    onImportPhotos: () -> Unit,
     onRescan: () -> Unit,
     onDisconnectRoot: (String) -> Unit,
     onOpenGooglePhotosSync: () -> Unit,
+    onOpenPrivateVault: () -> Unit,
     onOpenDuplicateCheck: () -> Unit,
     onOpenRecycleBin: () -> Unit,
     onImportGooglePhotos: () -> Unit,
+    onExportToGooglePhotos: () -> Unit,
     onOpenCloudMediaSettings: (() -> Unit)?
 ) {
     val bufferOptions = remember { listOf(200, 500, 1000, 2000) }
@@ -445,7 +446,22 @@ private fun LoggerSettingsTab(
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Storage & Scanning (all permissions, scan triggers, connected folders, and scan filters)
+        // 1. Appearance (everyday preference right at the top)
+        SettingsSectionCard(
+            title = stringResource(R.string.settings_section_display),
+            icon = Icons.Filled.Palette
+        ) {
+            SettingsSwitchRow(
+                icon = Icons.Filled.DarkMode,
+                title = stringResource(R.string.settings_dark_theme),
+                subtitle = stringResource(R.string.settings_dark_theme_desc),
+                checked = darkTheme,
+                testTag = "settings_dark_theme_switch",
+                onCheckedChange = { onToggleDarkTheme() }
+            )
+        }
+
+        // 2. Storage & Media (permissions, scanning, importing, connected folders)
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_storage_scanning),
             icon = Icons.Filled.Radar
@@ -638,12 +654,13 @@ private fun LoggerSettingsTab(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilledTonalButton(
                     onClick = onRescan,
                     enabled = !scanProgress.isScanning,
                     shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("settings_scan_now_button")
@@ -651,15 +668,16 @@ private fun LoggerSettingsTab(
                     Icon(
                         imageVector = Icons.Filled.Radar,
                         contentDescription = null,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Scan Now", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Scan", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
                 OutlinedButton(
                     onClick = onAddCustomFolder,
                     shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("settings_add_folder_button")
@@ -667,10 +685,27 @@ private fun LoggerSettingsTab(
                     Icon(
                         imageVector = Icons.Filled.CreateNewFolder,
                         contentDescription = null,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text("Add Folder", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                OutlinedButton(
+                    onClick = onImportPhotos,
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_import_photos_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AddPhotoAlternate,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Import", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
@@ -768,35 +803,7 @@ private fun LoggerSettingsTab(
             )
         }
 
-        // 2. Library Tools
-        SettingsSectionCard(
-            title = stringResource(R.string.settings_section_library_tools),
-            icon = Icons.Filled.PhotoLibrary
-        ) {
-            SettingsNavigationRow(
-                icon = Icons.Filled.FilterNone,
-                title = stringResource(R.string.settings_duplicate_check_title),
-                subtitle = stringResource(R.string.settings_duplicate_check_desc),
-                badgeText = if (duplicateExtraCount > 0) "$duplicateExtraCount extra" else null,
-                badgeHighlighted = duplicateExtraCount > 0,
-                testTag = "settings_duplicate_check_row",
-                onClick = onOpenDuplicateCheck
-            )
-
-            SettingsRowDivider()
-
-            SettingsNavigationRow(
-                icon = Icons.Filled.DeleteOutline,
-                title = stringResource(R.string.settings_recycle_bin_title),
-                subtitle = stringResource(R.string.settings_recycle_bin_desc),
-                badgeText = if (trashedCount > 0) "$trashedCount item${if (trashedCount == 1) "" else "s"}" else "Empty",
-                badgeHighlighted = false,
-                testTag = "settings_recycle_bin_row",
-                onClick = onOpenRecycleBin
-            )
-        }
-
-        // 3. Google Photos & Sync Policies
+        // 3. Google Photos & Sync
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_google_photos),
             icon = if (isGooglePhotosInstalled) Icons.Filled.CloudDone else Icons.Filled.CloudQueue
@@ -831,13 +838,14 @@ private fun LoggerSettingsTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (googlePhotosSyncSummary.pendingUploadCount + googlePhotosSyncSummary.upgradesAvailableCount > 0) {
+                    val totalPending = googlePhotosSyncSummary.pendingUploadCount + googlePhotosSyncSummary.upgradesAvailableCount
+                    if (totalPending > 0) {
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = MaterialTheme.colorScheme.primaryContainer
                         ) {
                             Text(
-                                text = "${googlePhotosSyncSummary.pendingUploadCount + googlePhotosSyncSummary.upgradesAvailableCount}",
+                                text = "$totalPending",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -847,7 +855,90 @@ private fun LoggerSettingsTab(
                 }
             }
 
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Button(
+                onClick = onOpenGooglePhotosSync,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_open_google_photos_sync_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CloudSync,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.action_sync_google_photos))
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onImportGooglePhotos,
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_import_google_photos_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudQueue,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Import", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                FilledTonalButton(
+                    onClick = onExportToGooglePhotos,
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_export_google_photos_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudUpload,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.action_export_google_photos_short),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (onOpenCloudMediaSettings != null) {
+                    OutlinedButton(
+                        onClick = onOpenCloudMediaSettings,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_cloud_media_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Access", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            SettingsRowDivider()
 
             SettingsSwitchRow(
                 icon = Icons.Filled.HighQuality,
@@ -879,91 +970,49 @@ private fun LoggerSettingsTab(
                 testTag = "settings_gp_auto_sync_switch",
                 onCheckedChange = onToggleAutoSyncCheck
             )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Button(
-                onClick = onOpenGooglePhotosSync,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_open_google_photos_sync_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.CloudSync,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.action_sync_google_photos))
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = onImportGooglePhotos,
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("settings_import_google_photos_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.CloudQueue,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Import",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                if (onOpenCloudMediaSettings != null) {
-                    OutlinedButton(
-                        onClick = onOpenCloudMediaSettings,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_cloud_media_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Tune,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Cloud Settings",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
         }
 
-        // 3. Appearance
+        // 4. Cleanup & Recovery
         SettingsSectionCard(
-            title = stringResource(R.string.settings_section_display),
-            icon = Icons.Filled.Palette
+            title = stringResource(R.string.settings_section_library_tools),
+            icon = Icons.Filled.PhotoLibrary
         ) {
-            SettingsSwitchRow(
-                icon = Icons.Filled.DarkMode,
-                title = stringResource(R.string.settings_dark_theme),
-                subtitle = stringResource(R.string.settings_dark_theme_desc),
-                checked = darkTheme,
-                testTag = "settings_dark_theme_switch",
-                onCheckedChange = { onToggleDarkTheme() }
+            SettingsNavigationRow(
+                icon = Icons.Filled.Lock,
+                title = stringResource(R.string.private_vault_title),
+                subtitle = stringResource(R.string.private_vault_desc),
+                badgeText = if (vaultCount > 0) "$vaultCount item${if (vaultCount == 1) "" else "s"}" else "Protected",
+                badgeHighlighted = vaultCount > 0,
+                testTag = "settings_locked_folder_row",
+                onClick = onOpenPrivateVault
+            )
+
+            SettingsRowDivider()
+
+            SettingsNavigationRow(
+                icon = Icons.Filled.FilterNone,
+                title = stringResource(R.string.settings_duplicate_check_title),
+                subtitle = stringResource(R.string.settings_duplicate_check_desc),
+                badgeText = if (duplicateExtraCount > 0) "$duplicateExtraCount extra" else null,
+                badgeHighlighted = duplicateExtraCount > 0,
+                testTag = "settings_duplicate_check_row",
+                onClick = onOpenDuplicateCheck
+            )
+
+            SettingsRowDivider()
+
+            SettingsNavigationRow(
+                icon = Icons.Filled.DeleteOutline,
+                title = stringResource(R.string.settings_recycle_bin_title),
+                subtitle = stringResource(R.string.settings_recycle_bin_desc),
+                badgeText = if (trashedCount > 0) "$trashedCount item${if (trashedCount == 1) "" else "s"}" else "Empty",
+                badgeHighlighted = false,
+                testTag = "settings_recycle_bin_row",
+                onClick = onOpenRecycleBin
             )
         }
 
-        // 4. Developer Diagnostics (compact with collapsible Advanced Options)
+        // 5. Diagnostics (compact & non-intrusive; log export/copy live inside App Logs tab)
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_diagnostics),
             icon = Icons.Filled.Terminal
@@ -984,57 +1033,19 @@ private fun LoggerSettingsTab(
                 }
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            SettingsRowDivider()
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onOpenLiveLogs,
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("settings_open_live_logs_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Terminal,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "${stringResource(R.string.action_view_logs)} ($totalEntries)",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = onExportLogs,
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("settings_export_logs_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Export Logs",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+            SettingsNavigationRow(
+                icon = Icons.Filled.Terminal,
+                title = stringResource(R.string.action_view_logs),
+                subtitle = "Filter, search, copy, or export diagnostic logs",
+                badgeText = "$totalEntries",
+                badgeHighlighted = false,
+                testTag = "settings_open_live_logs_button",
+                onClick = onOpenLiveLogs
             )
+
+            SettingsRowDivider()
 
             Row(
                 modifier = Modifier

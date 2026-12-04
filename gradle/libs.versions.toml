@@ -41,6 +41,7 @@ googleServices = "4.5.0"
 credentials = "1.5.0"
 googleid = "1.1.1"
 media3 = "1.5.1"
+biometric = "1.1.0"
 
 
 [libraries]
@@ -98,6 +99,7 @@ googleid = { group = "com.google.android.libraries.identity.googleid", name = "g
 coil-video = { group = "io.coil-kt", name = "coil-video", version.ref = "coilCompose" }
 androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
 androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
+androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 
 
 [plugins]

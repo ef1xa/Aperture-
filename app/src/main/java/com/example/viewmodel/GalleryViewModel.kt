@@ -25,18 +25,28 @@ import com.example.data.GooglePhotosExportCandidate
 import com.example.data.GooglePhotosSyncSummary
 import com.example.data.ImportDuplicateAnalysis
 import com.example.data.ImportDuplicatePolicy
+import com.example.data.IndexedMediaTraits
 import com.example.data.MainDestination
 import com.example.data.MediaFilter
 import com.example.data.MediaStorageAccess
 import com.example.data.PendingTrashConsent
+import com.example.data.PendingVaultConsent
 import com.example.data.PhotoExifDetails
 import com.example.data.PhotoItem
 import com.example.data.PhotoSource
+import com.example.data.PrivateVaultItem
+import com.example.data.PrivateVaultManager
 import com.example.data.RecycleBinManager
 import com.example.data.ScanProgress
 import com.example.data.ScannedFolder
+import com.example.data.SmartSearchEngine
+import com.example.data.SmartSearchFacetSummary
+import com.example.data.SmartSearchPreset
 import com.example.data.SortOrder
 import com.example.data.TrashedMediaItem
+import com.example.data.VaultPinCrypto
+import com.example.editor.OfflinePhotoEditorEngine
+import com.example.editor.PhotoEditRecipe
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
 import com.example.logging.LoggerConfig
@@ -91,8 +101,24 @@ data class GalleryUiState(
     val pendingImportAnalysis: ImportDuplicateAnalysis? = null,
     val isAnalyzingImport: Boolean = false,
     val googlePhotosSyncSummary: GooglePhotosSyncSummary = GooglePhotosSyncSummary(),
-    val mediaStorageAccess: MediaStorageAccess = MediaStorageAccess.NONE
+    val mediaStorageAccess: MediaStorageAccess = MediaStorageAccess.NONE,
+    val smartSearchPreset: SmartSearchPreset = SmartSearchPreset.ALL,
+    val smartSearchCamera: String? = null,
+    val smartSearchLocation: String? = null,
+    val smartSearchFacets: SmartSearchFacetSummary = SmartSearchFacetSummary(),
+    val vaultItems: List<PrivateVaultItem> = emptyList(),
+    val isVaultUnlocked: Boolean = false,
+    val isVaultActionRunning: Boolean = false,
+    val hasCustomVaultPin: Boolean = false
 ) {
+    val hasActiveSmartSearch: Boolean
+        get() = searchQuery.isNotBlank() ||
+            smartSearchPreset != SmartSearchPreset.ALL ||
+            !smartSearchCamera.isNullOrBlank() ||
+            !smartSearchLocation.isNullOrBlank()
+
+    val vaultCount: Int
+        get() = vaultItems.size
     val hasPhoneStorageConnected: Boolean
         get() = mediaStorageAccess == MediaStorageAccess.FULL ||
             connectedRoots.any {
@@ -151,6 +177,7 @@ private data class InternalState(
     val selectedPhotoIds: Set<String> = emptySet(),
     val pendingMediaStoreDeleteUris: List<Uri> = emptyList(),
     val pendingMediaStoreTrashConsents: List<PendingTrashConsent> = emptyList(),
+    val pendingMediaStoreVaultConsents: List<PendingVaultConsent> = emptyList(),
     val scanProgress: ScanProgress = ScanProgress(),
     val statusBannerMessage: String? = null,
     val isGooglePhotosInstalled: Boolean = false,
@@ -165,7 +192,15 @@ private data class InternalState(
     val pendingImportAnalysis: ImportDuplicateAnalysis? = null,
     val isAnalyzingImport: Boolean = false,
     val googlePhotosSyncSummary: GooglePhotosSyncSummary = GooglePhotosSyncSummary(),
-    val mediaStorageAccess: MediaStorageAccess = MediaStorageAccess.NONE
+    val mediaStorageAccess: MediaStorageAccess = MediaStorageAccess.NONE,
+    val smartSearchPreset: SmartSearchPreset = SmartSearchPreset.ALL,
+    val smartSearchCamera: String? = null,
+    val smartSearchLocation: String? = null,
+    val indexedTraits: Map<String, IndexedMediaTraits> = emptyMap(),
+    val isIndexingSmartSearch: Boolean = false,
+    val vaultItems: List<PrivateVaultItem> = emptyList(),
+    val isVaultUnlocked: Boolean = false,
+    val isVaultActionRunning: Boolean = false
 )
 
 class GalleryViewModel(
@@ -173,13 +208,16 @@ class GalleryViewModel(
     private val preferencesRepository: GalleryPreferencesRepository,
     private val scanner: CameraFolderScanner,
     private val recycleBinManager: RecycleBinManager = RecycleBinManager(application),
-    private val duplicateDetector: DuplicatePhotoDetector = DuplicatePhotoDetector(application)
+    private val duplicateDetector: DuplicatePhotoDetector = DuplicatePhotoDetector(application),
+    private val privateVaultManager: PrivateVaultManager = PrivateVaultManager(application),
+    private val smartSearchEngine: SmartSearchEngine = SmartSearchEngine(application)
 ) : AndroidViewModel(application) {
 
     private val internalState = MutableStateFlow(InternalState())
     private var latestPreferences = GalleryPreferences()
     private var scanJob: Job? = null
     private var timestampJob: Job? = null
+    private var smartIndexJob: Job? = null
     private var duplicateScanJob: Job? = null
     private var syncJob: Job? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -201,7 +239,16 @@ class GalleryViewModel(
             selectedFolder = state.selectedFolderPath,
             mediaFilter = state.mediaFilter,
             searchQuery = state.searchQuery,
+            smartPreset = state.smartSearchPreset,
+            smartCamera = state.smartSearchCamera,
+            smartLocation = state.smartSearchLocation,
+            traitsBySig = state.indexedTraits,
             sortOrder = prefs.sortOrder
+        )
+        val facets = smartSearchEngine.buildFacetSummary(
+            photos = state.allPhotos,
+            traitsBySig = state.indexedTraits,
+            isIndexing = state.isIndexingSmartSearch
         )
         val visibleIds = filtered.mapTo(HashSet()) { it.id }
         val activeSelectedIds = state.selectedPhotoIds.filterTo(HashSet()) { it in visibleIds }
@@ -249,7 +296,15 @@ class GalleryViewModel(
                     prefs.lastGooglePhotosSyncMillis
                 )
             ),
-            mediaStorageAccess = state.mediaStorageAccess
+            mediaStorageAccess = state.mediaStorageAccess,
+            smartSearchPreset = state.smartSearchPreset,
+            smartSearchCamera = state.smartSearchCamera,
+            smartSearchLocation = state.smartSearchLocation,
+            smartSearchFacets = facets,
+            vaultItems = state.vaultItems,
+            isVaultUnlocked = state.isVaultUnlocked,
+            isVaultActionRunning = state.isVaultActionRunning,
+            hasCustomVaultPin = prefs.hasCustomVaultPin
         )
     }.stateIn(
         scope = viewModelScope,
@@ -261,6 +316,10 @@ class GalleryViewModel(
         refreshStoragePermissionState()
         refreshGooglePhotosAvailability()
         refreshRecycleBin()
+        refreshPrivateVault()
+        internalState.update {
+            it.copy(indexedTraits = smartSearchEngine.getCachedTraitsSnapshot())
+        }
 
         runCatching {
             application.contentResolver.registerContentObserver(
@@ -360,6 +419,13 @@ class GalleryViewModel(
         viewModelScope.launch {
             val items = recycleBinManager.loadTrashedItems(purgeExpired = true)
             internalState.update { it.copy(trashedItems = items) }
+        }
+    }
+
+    fun refreshPrivateVault() {
+        viewModelScope.launch {
+            val items = privateVaultManager.loadVaultItems()
+            internalState.update { it.copy(vaultItems = items) }
         }
     }
 
@@ -504,6 +570,45 @@ class GalleryViewModel(
 
     fun updateSearchQuery(query: String) {
         internalState.update { it.copy(searchQuery = query) }
+    }
+
+    fun setSmartSearchPreset(preset: SmartSearchPreset) {
+        internalState.update {
+            it.copy(
+                smartSearchPreset = preset,
+                destination = MainDestination.GALLERY
+            )
+        }
+    }
+
+    fun setSmartSearchCamera(camera: String?) {
+        internalState.update {
+            it.copy(
+                smartSearchCamera = camera,
+                destination = MainDestination.GALLERY
+            )
+        }
+    }
+
+    fun setSmartSearchLocation(location: String?) {
+        internalState.update {
+            it.copy(
+                smartSearchLocation = location,
+                destination = MainDestination.GALLERY
+            )
+        }
+    }
+
+    fun clearSmartSearch() {
+        internalState.update {
+            it.copy(
+                isSearchActive = false,
+                searchQuery = "",
+                smartSearchPreset = SmartSearchPreset.ALL,
+                smartSearchCamera = null,
+                smartSearchLocation = null
+            )
+        }
     }
 
     fun enterSelectionMode(initialPhotoId: String? = null) {
@@ -691,6 +796,39 @@ class GalleryViewModel(
     }
 
     fun onMediaStoreDeleteConsentResult(approved: Boolean) {
+        val pendingVault = internalState.value.pendingMediaStoreVaultConsents
+        if (pendingVault.isNotEmpty()) {
+            viewModelScope.launch {
+                if (approved) {
+                    val updatedVault = privateVaultManager.commitPendingConsentItems(pendingVault)
+                    val movedIds = pendingVault.mapTo(HashSet()) { it.originalPhoto.id }
+                    internalState.update { state ->
+                        val remaining = state.allPhotos.filterNot { it.id in movedIds }
+                        val remainingSelected = state.selectedPhotoIds - movedIds
+                        state.copy(
+                            allPhotos = remaining,
+                            selectedPhotoIds = remainingSelected,
+                            isSelectionMode = remainingSelected.isNotEmpty(),
+                            vaultItems = updatedVault,
+                            pendingMediaStoreDeleteUris = emptyList(),
+                            pendingMediaStoreVaultConsents = emptyList(),
+                            statusBannerMessage = "Moved ${movedIds.size} item${if (movedIds.size == 1) "" else "s"} to Locked Folder"
+                        )
+                    }
+                    triggerRescan()
+                } else {
+                    privateVaultManager.discardPendingConsentItems(pendingVault)
+                    internalState.update {
+                        it.copy(
+                            pendingMediaStoreDeleteUris = emptyList(),
+                            pendingMediaStoreVaultConsents = emptyList()
+                        )
+                    }
+                }
+            }
+            return
+        }
+
         val pendingTrash = internalState.value.pendingMediaStoreTrashConsents
         val pendingUrisCount = internalState.value.pendingMediaStoreDeleteUris.size
 
@@ -735,6 +873,158 @@ class GalleryViewModel(
                 if (approved) {
                     triggerRescan()
                 }
+            }
+        }
+    }
+
+    // --- Locked / Private Folder Operations ---
+
+    fun unlockPrivateVaultSession() {
+        internalState.update { it.copy(isVaultUnlocked = true) }
+    }
+
+    fun lockPrivateVault() {
+        internalState.update { state ->
+            if (!state.isVaultUnlocked) state else state.copy(isVaultUnlocked = false)
+        }
+    }
+
+    fun verifyAndUnlockVaultPin(pin: String): Boolean {
+        val prefs = latestPreferences
+        val valid = VaultPinCrypto.verifyPin(pin, prefs.vaultPinSalt, prefs.vaultPinHash)
+        if (valid) {
+            internalState.update { it.copy(isVaultUnlocked = true) }
+        }
+        return valid
+    }
+
+    fun saveVaultPin(pin: String) {
+        viewModelScope.launch {
+            preferencesRepository.setVaultPin(pin)
+            internalState.update {
+                it.copy(
+                    isVaultUnlocked = true,
+                    statusBannerMessage = "Locked Folder PIN updated"
+                )
+            }
+        }
+    }
+
+    fun removeCustomVaultPin() {
+        viewModelScope.launch {
+            preferencesRepository.clearVaultPin()
+            internalState.update {
+                it.copy(statusBannerMessage = "Removed custom Locked Folder PIN")
+            }
+        }
+    }
+
+    fun moveToPrivateVault(photos: List<PhotoItem>) {
+        if (photos.isEmpty()) return
+        viewModelScope.launch {
+            internalState.update { it.copy(isVaultActionRunning = true) }
+            val outcome = privateVaultManager.moveToVault(photos)
+
+            if (outcome.removedImportedUris.isNotEmpty()) {
+                preferencesRepository.removeImportedPhotoUris(outcome.removedImportedUris)
+            }
+            if (outcome.removedGooglePhotosUris.isNotEmpty()) {
+                preferencesRepository.removeGooglePhotosUris(outcome.removedGooglePhotosUris)
+            }
+
+            if (outcome.movedOriginalIds.isNotEmpty()) {
+                val updatedVault = privateVaultManager.loadVaultItems()
+                removeDeletedFromInMemoryState(outcome.movedOriginalIds, internalState.value.trashedItems)
+                internalState.update { it.copy(vaultItems = updatedVault) }
+                triggerRescan()
+            }
+
+            internalState.update { it.copy(isVaultActionRunning = false) }
+
+            if (outcome.pendingConsentItems.isNotEmpty()) {
+                internalState.update {
+                    it.copy(
+                        pendingMediaStoreVaultConsents = outcome.pendingConsentItems,
+                        pendingMediaStoreDeleteUris = outcome.requiresMediaStoreConsentUris
+                    )
+                }
+            } else {
+                val movedCount = outcome.movedOriginalIds.size
+                val message = when {
+                    movedCount > 0 && outcome.failedCount > 0 ->
+                        "Moved $movedCount item${if (movedCount == 1) "" else "s"} to Locked Folder; ${outcome.failedCount} failed"
+                    movedCount > 0 ->
+                        "Moved $movedCount item${if (movedCount == 1) "" else "s"} to Locked Folder"
+                    outcome.failedCount > 0 ->
+                        "Unable to move item(s) to Locked Folder"
+                    else -> null
+                }
+                if (message != null) {
+                    internalState.update { it.copy(statusBannerMessage = message) }
+                }
+            }
+        }
+    }
+
+    fun importPickerUrisToVault(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            internalState.update { it.copy(isVaultActionRunning = true) }
+            val added = privateVaultManager.importPickerUrisDirectly(uris)
+            val updated = privateVaultManager.loadVaultItems()
+            internalState.update {
+                it.copy(
+                    vaultItems = updated,
+                    isVaultActionRunning = false,
+                    statusBannerMessage = if (added.isNotEmpty()) {
+                        "Added ${added.size} item${if (added.size == 1) "" else "s"} to Locked Folder"
+                    } else {
+                        "Could not import selected media to Locked Folder"
+                    }
+                )
+            }
+        }
+    }
+
+    fun restoreFromVault(items: List<PrivateVaultItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            internalState.update { it.copy(isVaultActionRunning = true) }
+            val outcome = privateVaultManager.unlockAndRestoreItems(items)
+            if (outcome.restoredImportedUris.isNotEmpty()) {
+                preferencesRepository.addImportedPhotoUris(outcome.restoredImportedUris)
+            }
+            if (outcome.restoredGooglePhotosUris.isNotEmpty()) {
+                preferencesRepository.addGooglePhotosUris(outcome.restoredGooglePhotosUris)
+            }
+            internalState.update {
+                it.copy(
+                    vaultItems = outcome.remainingVaultItems,
+                    isVaultActionRunning = false,
+                    statusBannerMessage = when {
+                        outcome.restoredCount > 0 ->
+                            "Moved ${outcome.restoredCount} item${if (outcome.restoredCount == 1) "" else "s"} back to gallery"
+                        else -> "Could not restore selected item(s)"
+                    }
+                )
+            }
+            if (outcome.restoredCount > 0) {
+                triggerRescan()
+            }
+        }
+    }
+
+    fun deleteForeverFromVault(items: List<PrivateVaultItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            internalState.update { it.copy(isVaultActionRunning = true) }
+            val remaining = privateVaultManager.deleteForever(items)
+            internalState.update {
+                it.copy(
+                    vaultItems = remaining,
+                    isVaultActionRunning = false,
+                    statusBannerMessage = "Permanently deleted ${items.size} private item${if (items.size == 1) "" else "s"}"
+                )
             }
         }
     }
@@ -1426,6 +1716,74 @@ class GalleryViewModel(
         }
     }
 
+    suspend fun loadPhotoDetails(photo: PhotoItem): PhotoExifDetails {
+        return scanner.readExifDetails(photo)
+    }
+
+    fun saveEditedPhoto(
+        sourcePhoto: PhotoItem,
+        recipe: PhotoEditRecipe,
+        onFinished: (Uri?) -> Unit
+    ) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val savedUri = runCatching {
+                val baseBitmap = OfflinePhotoEditorEngine.decodeBaseBitmap(
+                    context = app,
+                    uri = sourcePhoto.uri,
+                    maxEdgePx = OfflinePhotoEditorEngine.EXPORT_MAX_EDGE_PX
+                ) ?: return@runCatching null
+                val rendered = try {
+                    OfflinePhotoEditorEngine.renderBitmap(
+                        baseBitmap = baseBitmap,
+                        recipe = recipe,
+                        applyCropRect = true,
+                        includeStrokes = true
+                    )
+                } finally {
+                    baseBitmap.recycle()
+                }
+                try {
+                    scanner.saveEditedPhoto(
+                        bitmap = rendered,
+                        sourceDisplayName = sourcePhoto.displayName
+                    )
+                } finally {
+                    if (rendered !== baseBitmap) {
+                        rendered.recycle()
+                    }
+                }
+            }.onFailure { err ->
+                AppLogger.e(
+                    AppLogCategory.PHOTO_EDITOR,
+                    "GalleryVM",
+                    "Failed to export edited photo ${sourcePhoto.displayName}",
+                    err
+                )
+            }.getOrNull()
+
+            if (savedUri != null) {
+                AppLogger.i(
+                    AppLogCategory.PHOTO_EDITOR,
+                    "GalleryVM",
+                    "Saved edited photo copy: $savedUri"
+                )
+                if (internalState.value.mediaStorageAccess == MediaStorageAccess.NONE) {
+                    preferencesRepository.addImportedPhotoUris(listOf(savedUri.toString()))
+                }
+                internalState.update {
+                    it.copy(statusBannerMessage = "Saved edited copy to Camera folder")
+                }
+                triggerRescan()
+            } else {
+                internalState.update {
+                    it.copy(statusBannerMessage = "Could not save edited photo")
+                }
+            }
+            onFinished(savedUri)
+        }
+    }
+
     fun triggerRescan(overridePrefs: GalleryPreferences? = null) {
         val prefs = overridePrefs ?: latestPreferences
         scanJob?.cancel()
@@ -1494,9 +1852,22 @@ class GalleryViewModel(
             }
 
             hydrateOriginalTimestamps(result.photos)
+            indexSmartSearchTraits(result.photos)
             if (prefs.autoSyncGooglePhotosCheck) {
                 refreshGooglePhotosSyncSummary(result.photos, prefs, recordSyncTime = false)
             }
+        }
+    }
+
+    private fun indexSmartSearchTraits(photos: List<PhotoItem>) {
+        if (photos.isEmpty()) return
+        smartIndexJob?.cancel()
+        smartIndexJob = viewModelScope.launch {
+            internalState.update { it.copy(isIndexingSmartSearch = true) }
+            smartSearchEngine.indexNewItems(photos) { updatedMap ->
+                internalState.update { it.copy(indexedTraits = updatedMap) }
+            }
+            internalState.update { it.copy(isIndexingSmartSearch = false) }
         }
     }
 
@@ -1533,9 +1904,12 @@ class GalleryViewModel(
         selectedFolder: String?,
         mediaFilter: MediaFilter,
         searchQuery: String,
+        smartPreset: SmartSearchPreset,
+        smartCamera: String?,
+        smartLocation: String?,
+        traitsBySig: Map<String, IndexedMediaTraits>,
         sortOrder: SortOrder
     ): List<PhotoItem> {
-        val query = searchQuery.trim().lowercase()
         val filtered = photos.filter { photo ->
             val matchesFolder = selectedFolder == null || photo.folderPath == selectedFolder
             val matchesType = when (mediaFilter) {
@@ -1543,11 +1917,16 @@ class GalleryViewModel(
                 MediaFilter.PHOTOS -> !photo.isVideo
                 MediaFilter.VIDEOS -> photo.isVideo
             }
-            val matchesQuery = query.isEmpty() ||
-                photo.displayName.lowercase().contains(query) ||
-                photo.folderPath.lowercase().contains(query) ||
-                (photo.isVideo && "video".contains(query))
-            matchesFolder && matchesType && matchesQuery
+            val traits = traitsBySig[smartSearchEngine.signatureFor(photo)]
+            val matchesSearch = smartSearchEngine.matches(
+                photo = photo,
+                traits = traits,
+                preset = smartPreset,
+                selectedCamera = smartCamera,
+                selectedLocation = smartLocation,
+                query = searchQuery
+            )
+            matchesFolder && matchesType && matchesSearch
         }
 
         return when (sortOrder) {
@@ -1569,7 +1948,17 @@ class GalleryViewModel(
             val scanner = CameraFolderScanner(application)
             val recycleBin = RecycleBinManager(application)
             val duplicateDetector = DuplicatePhotoDetector(application)
-            return GalleryViewModel(application, prefsRepo, scanner, recycleBin, duplicateDetector) as T
+            val privateVault = PrivateVaultManager(application)
+            val smartSearch = SmartSearchEngine(application)
+            return GalleryViewModel(
+                application = application,
+                preferencesRepository = prefsRepo,
+                scanner = scanner,
+                recycleBinManager = recycleBin,
+                duplicateDetector = duplicateDetector,
+                privateVaultManager = privateVault,
+                smartSearchEngine = smartSearch
+            ) as T
         }
     }
 }
