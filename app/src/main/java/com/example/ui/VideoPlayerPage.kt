@@ -71,6 +71,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
@@ -78,6 +79,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.PhotoItem
+import com.example.logging.AppLogCategory
+import com.example.logging.AppLogger
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
@@ -147,6 +150,16 @@ fun VideoPlayerPage(
 
             override fun onRenderedFirstFrame() {
                 hasRenderedFirstFrame = true
+                AppLogger.d(AppLogCategory.VIDEO, "VideoPlayer", "Rendered first frame for ${video.displayName}")
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                AppLogger.e(
+                    AppLogCategory.VIDEO,
+                    "VideoPlayer",
+                    "Playback error for ${video.displayName} (code=${error.errorCodeName})",
+                    error
+                )
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {

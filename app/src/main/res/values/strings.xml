@@ -128,6 +128,38 @@
     <string name="details_ultra_hdr_sdr_mode">Ultra HDR (Viewing in SDR)</string>
     <string name="details_sdr_format">Standard Dynamic Range (SDR)</string>
 
+    <!-- Settings & App Logger -->
+    <string name="action_settings">Settings</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_tab_general">Settings</string>
+    <string name="settings_tab_logs">App Logs</string>
+    <string name="settings_section_display">Appearance &amp; Viewing</string>
+    <string name="settings_dark_theme">Dark theme</string>
+    <string name="settings_dark_theme_desc">Use dark surfaces across gallery and viewer</string>
+    <string name="settings_ultra_hdr">Ultra HDR viewing</string>
+    <string name="settings_ultra_hdr_desc">Enable Android 14+ HDR peak brightness for Ultra HDR photos</string>
+    <string name="settings_section_logger">App Logger</string>
+    <string name="settings_logger_enabled">Enable full app logging</string>
+    <string name="settings_logger_enabled_desc">Record app lifecycle, scanner, media, HDR, video, and AI editor events</string>
+    <string name="settings_logger_min_level">Minimum log level</string>
+    <string name="settings_logger_persist_file">Save logs to device file</string>
+    <string name="settings_logger_persist_file_desc">Persist rotating diagnostic logs across app restarts</string>
+    <string name="settings_logger_logcat">Mirror to Android Logcat</string>
+    <string name="settings_logger_logcat_desc">Forward captured entries to system logcat</string>
+    <string name="settings_logger_crashes">Capture uncaught crashes</string>
+    <string name="settings_logger_crashes_desc">Write fatal exception stack traces before exit</string>
+    <string name="settings_logger_buffer">Max retained entries</string>
+    <string name="settings_logger_categories">Logged categories</string>
+    <string name="settings_logger_actions">Diagnostics &amp; Export</string>
+    <string name="action_view_logs">Open Live Logs</string>
+    <string name="action_export_logs">Export Log File</string>
+    <string name="action_copy_logs">Copy Logs</string>
+    <string name="action_clear_logs">Clear Logs</string>
+    <string name="action_emit_test_log">Test Log Entry</string>
+    <string name="logs_search_placeholder">Search tag, message, or stack trace…</string>
+    <string name="logs_empty_title">No log entries match</string>
+    <string name="logs_empty_body">Adjust your filters or interact with Aperture to record live diagnostic events.</string>
+
     <!-- Content Descriptions -->
     <string name="cd_hero_banner">Editorial camera lens and contact sheet artwork</string>
     <string name="cd_view_mode">Change gallery view layout</string>

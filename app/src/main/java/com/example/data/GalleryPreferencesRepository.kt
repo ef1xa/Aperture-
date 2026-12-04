@@ -5,9 +5,13 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.logging.AppLogCategory
+import com.example.logging.AppLogLevel
+import com.example.logging.LoggerConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -21,6 +25,7 @@ data class GalleryPreferences(
     val includeSubfolders: Boolean = true,
     val darkTheme: Boolean = false,
     val hdrViewingEnabled: Boolean = true,
+    val loggerConfig: LoggerConfig = LoggerConfig(),
     val connectedTreeUris: Set<String> = emptySet(),
     val importedPhotoUris: Set<String> = emptySet()
 )
@@ -33,6 +38,13 @@ class GalleryPreferencesRepository(private val context: Context) {
         val INCLUDE_SUBFOLDERS = booleanPreferencesKey("include_subfolders")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val HDR_VIEWING_ENABLED = booleanPreferencesKey("hdr_viewing_enabled")
+        val LOGGER_ENABLED = booleanPreferencesKey("logger_enabled")
+        val LOGGER_MIN_LEVEL = stringPreferencesKey("logger_min_level")
+        val LOGGER_PERSIST_FILE = booleanPreferencesKey("logger_persist_file")
+        val LOGGER_MIRROR_LOGCAT = booleanPreferencesKey("logger_mirror_logcat")
+        val LOGGER_CAPTURE_CRASHES = booleanPreferencesKey("logger_capture_crashes")
+        val LOGGER_MAX_BUFFER = intPreferencesKey("logger_max_buffer")
+        val LOGGER_CATEGORIES = stringSetPreferencesKey("logger_categories")
         val CONNECTED_TREE_URIS = stringSetPreferencesKey("connected_tree_uris")
         val IMPORTED_PHOTO_URIS = stringSetPreferencesKey("imported_photo_uris")
     }
@@ -46,12 +58,31 @@ class GalleryPreferencesRepository(private val context: Context) {
             runCatching { SortOrder.valueOf(raw) }.getOrNull()
         } ?: SortOrder.NEWEST
 
+        val minLevel = prefs[Keys.LOGGER_MIN_LEVEL]?.let { raw ->
+            runCatching { AppLogLevel.valueOf(raw) }.getOrNull()
+        } ?: AppLogLevel.DEBUG
+
+        val enabledCategories = prefs[Keys.LOGGER_CATEGORIES]?.mapNotNull { raw ->
+            runCatching { AppLogCategory.valueOf(raw) }.getOrNull()
+        }?.toSet() ?: AppLogCategory.entries.toSet()
+
+        val loggerConfig = LoggerConfig(
+            enabled = prefs[Keys.LOGGER_ENABLED] ?: true,
+            minLevel = minLevel,
+            persistToFile = prefs[Keys.LOGGER_PERSIST_FILE] ?: true,
+            mirrorToLogcat = prefs[Keys.LOGGER_MIRROR_LOGCAT] ?: true,
+            captureUncaughtExceptions = prefs[Keys.LOGGER_CAPTURE_CRASHES] ?: true,
+            maxBufferEntries = (prefs[Keys.LOGGER_MAX_BUFFER] ?: 500).coerceIn(100, 5000),
+            enabledCategories = enabledCategories
+        )
+
         GalleryPreferences(
             viewMode = viewMode,
             sortOrder = sortOrder,
             includeSubfolders = prefs[Keys.INCLUDE_SUBFOLDERS] ?: true,
             darkTheme = prefs[Keys.DARK_THEME] ?: false,
             hdrViewingEnabled = prefs[Keys.HDR_VIEWING_ENABLED] ?: true,
+            loggerConfig = loggerConfig,
             connectedTreeUris = prefs[Keys.CONNECTED_TREE_URIS] ?: emptySet(),
             importedPhotoUris = prefs[Keys.IMPORTED_PHOTO_URIS] ?: emptySet()
         )
@@ -75,6 +106,18 @@ class GalleryPreferencesRepository(private val context: Context) {
 
     suspend fun setHdrViewingEnabled(enabled: Boolean) {
         context.galleryDataStore.edit { it[Keys.HDR_VIEWING_ENABLED] = enabled }
+    }
+
+    suspend fun setLoggerConfig(config: LoggerConfig) {
+        context.galleryDataStore.edit { prefs ->
+            prefs[Keys.LOGGER_ENABLED] = config.enabled
+            prefs[Keys.LOGGER_MIN_LEVEL] = config.minLevel.name
+            prefs[Keys.LOGGER_PERSIST_FILE] = config.persistToFile
+            prefs[Keys.LOGGER_MIRROR_LOGCAT] = config.mirrorToLogcat
+            prefs[Keys.LOGGER_CAPTURE_CRASHES] = config.captureUncaughtExceptions
+            prefs[Keys.LOGGER_MAX_BUFFER] = config.maxBufferEntries.coerceIn(100, 5000)
+            prefs[Keys.LOGGER_CATEGORIES] = config.enabledCategories.map { it.name }.toSet()
+        }
     }
 
     suspend fun addConnectedTreeUri(uriString: String) {

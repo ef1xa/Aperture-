@@ -14,6 +14,8 @@ import coil.Coil
 import coil.ImageLoader
 import coil.decode.VideoFrameDecoder
 import com.example.ai.configureAppCheck
+import com.example.logging.AppLogCategory
+import com.example.logging.AppLogger
 import com.example.ui.ApertureApp
 import com.example.ui.theme.ApertureTheme
 import com.example.viewmodel.GalleryViewModel
@@ -27,6 +29,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        AppLogger.initialize(applicationContext)
+        AppLogger.i(AppLogCategory.APP, "MainActivity", "onCreate completed; configuring image loader and edge-to-edge UI")
         Coil.setImageLoader {
             ImageLoader.Builder(applicationContext)
                 .components {
@@ -58,5 +62,10 @@ class MainActivity : ComponentActivity() {
                 ApertureApp(viewModel = galleryViewModel)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppLogger.d(AppLogCategory.APP, "MainActivity", "Activity resumed")
     }
 }

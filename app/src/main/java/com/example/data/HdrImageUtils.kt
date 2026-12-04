@@ -9,6 +9,8 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.view.Display
+import com.example.logging.AppLogCategory
+import com.example.logging.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.ln
@@ -92,6 +94,11 @@ object HdrImageUtils {
             }
             if (activity.window.colorMode != targetMode) {
                 activity.window.colorMode = targetMode
+                AppLogger.i(
+                    AppLogCategory.MEDIA,
+                    "HdrImageUtils",
+                    "Window colorMode changed to ${if (enableHdr) "COLOR_MODE_HDR" else "COLOR_MODE_DEFAULT"}"
+                )
             }
         }
     }
@@ -136,6 +143,13 @@ object HdrImageUtils {
                 }
             } else {
                 null
+            }
+            if (hasGainmap) {
+                AppLogger.i(
+                    AppLogCategory.MEDIA,
+                    "HdrImageUtils",
+                    "Decoded Ultra HDR gainmap (${bitmap.width}x${bitmap.height}, boost=${boostLabel ?: "n/a"})"
+                )
             }
             DecodedViewerPhoto(
                 bitmap = bitmap,

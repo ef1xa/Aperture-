@@ -25,6 +25,9 @@ import com.example.data.PhotoItem
 import com.example.data.ScanProgress
 import com.example.data.ScannedFolder
 import com.example.data.SortOrder
+import com.example.logging.AppLogCategory
+import com.example.logging.AppLogger
+import com.example.logging.LoggerConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +53,7 @@ data class GalleryUiState(
     val includeSubfolders: Boolean = true,
     val darkTheme: Boolean = false,
     val hdrViewingEnabled: Boolean = true,
+    val loggerConfig: LoggerConfig = LoggerConfig(),
     val allPhotos: List<PhotoItem> = emptyList(),
     val visiblePhotos: List<PhotoItem> = emptyList(),
     val scannedFolders: List<ScannedFolder> = emptyList(),
@@ -158,6 +162,7 @@ class GalleryViewModel(
             includeSubfolders = prefs.includeSubfolders,
             darkTheme = prefs.darkTheme,
             hdrViewingEnabled = prefs.hdrViewingEnabled,
+            loggerConfig = prefs.loggerConfig,
             allPhotos = state.allPhotos,
             visiblePhotos = filtered,
             scannedFolders = state.scannedFolders,
@@ -202,6 +207,14 @@ class GalleryViewModel(
 
         viewModelScope.launch {
             preferencesRepository.preferencesFlow
+                .distinctUntilChanged { old, new -> old.loggerConfig == new.loggerConfig }
+                .collect { prefs ->
+                    AppLogger.updateConfig(prefs.loggerConfig)
+                }
+        }
+
+        viewModelScope.launch {
+            preferencesRepository.preferencesFlow
                 .distinctUntilChanged { old, new ->
                     old.includeSubfolders == new.includeSubfolders &&
                         old.connectedTreeUris == new.connectedTreeUris &&
@@ -222,6 +235,7 @@ class GalleryViewModel(
     }
 
     fun selectDestination(destination: MainDestination) {
+        AppLogger.d(AppLogCategory.NAVIGATION, "GalleryVM", "Switched tab to ${destination.name}")
         internalState.update {
             it.copy(
                 destination = destination,
@@ -238,6 +252,7 @@ class GalleryViewModel(
     }
 
     fun setSortOrder(order: SortOrder) {
+        AppLogger.i(AppLogCategory.UI, "GalleryVM", "Sort order changed to ${order.name}")
         viewModelScope.launch {
             preferencesRepository.setSortOrder(order)
             if (order.usesOriginalTimestamp) {
@@ -247,24 +262,54 @@ class GalleryViewModel(
     }
 
     fun toggleIncludeSubfolders(include: Boolean) {
+        AppLogger.i(AppLogCategory.SCANNER, "GalleryVM", "Include subfolders set to $include")
         viewModelScope.launch {
             preferencesRepository.setIncludeSubfolders(include)
         }
     }
 
     fun toggleDarkTheme() {
+        val next = !uiState.value.darkTheme
+        AppLogger.d(AppLogCategory.UI, "GalleryVM", "Dark theme set to $next")
         viewModelScope.launch {
-            preferencesRepository.setDarkTheme(!uiState.value.darkTheme)
+            preferencesRepository.setDarkTheme(next)
         }
     }
 
     fun toggleHdrViewing() {
+        val next = !uiState.value.hdrViewingEnabled
+        AppLogger.i(AppLogCategory.MEDIA, "GalleryVM", "Ultra HDR viewing set to $next")
         viewModelScope.launch {
-            preferencesRepository.setHdrViewingEnabled(!uiState.value.hdrViewingEnabled)
+            preferencesRepository.setHdrViewingEnabled(next)
         }
     }
 
+    fun updateLoggerConfig(config: LoggerConfig) {
+        AppLogger.updateConfig(config)
+        viewModelScope.launch {
+            preferencesRepository.setLoggerConfig(config)
+        }
+    }
+
+    fun clearAppLogs() {
+        AppLogger.clearLogs()
+    }
+
+    fun emitDiagnosticTestLog() {
+        val state = uiState.value
+        AppLogger.i(
+            AppLogCategory.APP,
+            "Diagnostics",
+            "Test log recorded: media=${state.allPhotos.size} (${state.photoOnlyCount} photos, ${state.videoCount} videos), folders=${state.scannedFolders.size}, hdr=${state.hdrViewingEnabled}"
+        )
+    }
+
     fun selectFolder(folderPath: String?, switchToGallery: Boolean = false) {
+        AppLogger.d(
+            AppLogCategory.NAVIGATION,
+            "GalleryVM",
+            "Selected folder=${folderPath ?: "ALL"} (switchToGallery=$switchToGallery)"
+        )
         internalState.update { state ->
             state.copy(
                 selectedFolderPath = folderPath,
@@ -420,6 +465,7 @@ class GalleryViewModel(
     }
 
     fun openPhotoViewer(photoId: String) {
+        AppLogger.d(AppLogCategory.NAVIGATION, "GalleryVM", "Opened full-screen viewer for $photoId")
         internalState.update {
             it.copy(
                 activeViewerPhotoId = photoId,
@@ -430,6 +476,7 @@ class GalleryViewModel(
     }
 
     fun closePhotoViewer() {
+        AppLogger.d(AppLogCategory.NAVIGATION, "GalleryVM", "Closed full-screen viewer")
         exifJob?.cancel()
         aiEditJob?.cancel()
         internalState.update {
@@ -448,6 +495,7 @@ class GalleryViewModel(
 
     fun openAiPhotoEditor(photo: PhotoItem) {
         if (photo.isVideo) return
+        AppLogger.i(AppLogCategory.AI_EDITOR, "GalleryVM", "Opened AI Photo Editor for ${photo.displayName}")
         aiEditJob?.cancel()
         internalState.update {
             it.copy(
@@ -568,6 +616,7 @@ class GalleryViewModel(
             internalState.update { it.copy(aiIsSaving = true) }
             val savedUri = scanner.saveEditedPhoto(bitmapToSave, sourcePhoto.displayName)
             if (savedUri != null) {
+                AppLogger.i(AppLogCategory.AI_EDITOR, "GalleryVM", "Saved AI edited copy for ${sourcePhoto.displayName} -> $savedUri")
                 internalState.update {
                     it.copy(
                         aiIsSaving = false,
@@ -712,6 +761,11 @@ class GalleryViewModel(
         val prefs = overridePrefs ?: latestPreferences
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
+            AppLogger.i(
+                AppLogCategory.SCANNER,
+                "GalleryVM",
+                "Starting scan (roots=${prefs.connectedTreeUris.size}, imported=${prefs.importedPhotoUris.size}, subfolders=${prefs.includeSubfolders})"
+            )
             internalState.update { state ->
                 state.copy(
                     scanProgress = state.scanProgress.copy(
@@ -739,6 +793,12 @@ class GalleryViewModel(
                         )
                     }
                 }
+            )
+
+            AppLogger.i(
+                AppLogCategory.SCANNER,
+                "GalleryVM",
+                "Scan completed in ${result.durationMs}ms: found ${result.photos.size} items across ${result.folders.size} folders"
             )
 
             internalState.update { state ->

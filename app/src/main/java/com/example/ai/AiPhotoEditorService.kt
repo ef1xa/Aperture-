@@ -8,7 +8,10 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
+import com.example.logging.AppLogCategory
+import com.example.logging.AppLogger
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.ImagePart
@@ -119,6 +122,13 @@ class AiPhotoEditorService(private val context: Context) {
             append(trimmedPrompt)
         }
 
+        val startTimeMs = SystemClock.elapsedRealtime()
+        AppLogger.i(
+            AppLogCategory.AI_EDITOR,
+            TAG,
+            "Starting AI edit ($IMAGE_MODEL_NAME, input=${inputBitmap.width}x${inputBitmap.height}): ${trimmedPrompt.take(80)}"
+        )
+
         try {
             val response = withTimeout(EDIT_TIMEOUT_MS) {
                 model.generateContent(
@@ -135,17 +145,27 @@ class AiPhotoEditorService(private val context: Context) {
                 ?: throw IllegalStateException("The AI model did not return an edited image. Try rephrasing your prompt.")
 
             val summaryText = response.text?.trim()?.takeIf { it.isNotBlank() }
+            val elapsedMs = SystemClock.elapsedRealtime() - startTimeMs
+            AppLogger.i(
+                AppLogCategory.AI_EDITOR,
+                TAG,
+                "AI edit succeeded in ${elapsedMs}ms (output=${outputBitmap.width}x${outputBitmap.height})"
+            )
             AiEditResult(editedBitmap = outputBitmap, summary = summaryText)
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "AI photo editing timed out", e)
+            AppLogger.e(AppLogCategory.AI_EDITOR, TAG, "AI photo editing timed out after ${EDIT_TIMEOUT_MS}ms", e)
             throw IllegalStateException("AI photo editing timed out after 60 seconds. Please try again.", e)
         } catch (e: QuotaExceededException) {
             Log.e(TAG, "AI photo editing quota exceeded", e)
+            AppLogger.e(AppLogCategory.AI_EDITOR, TAG, "AI photo editing quota exceeded", e)
             throw IllegalStateException("AI editing rate limit reached. Please wait a moment and try again.", e)
         } catch (e: CancellationException) {
+            AppLogger.d(AppLogCategory.AI_EDITOR, TAG, "AI photo editing cancelled by caller")
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "AI photo editing failed", e)
+            AppLogger.e(AppLogCategory.AI_EDITOR, TAG, "AI photo editing failed: ${e.localizedMessage}", e)
             throw IllegalStateException(
                 e.localizedMessage?.takeIf { it.isNotBlank() }
                     ?: "AI photo edit failed. Check your connection and try again.",

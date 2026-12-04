@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -134,6 +135,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showSortSheet by remember { mutableStateOf(false) }
     var showCaptureSheet by remember { mutableStateOf(false) }
+    var showSettingsOverlay by remember { mutableStateOf(false) }
     var photosPendingDeleteConfirm by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var isGalleryChromeVisible by remember { mutableStateOf(true) }
     var topChromeHeightPx by remember { mutableIntStateOf(0) }
@@ -486,7 +488,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onSearchChange = { viewModel.updateSearchQuery(it) },
                                         onOpenSort = { showSortSheet = true },
                                         onRescan = { viewModel.triggerRescan() },
-                                        onToggleTheme = { viewModel.toggleDarkTheme() }
+                                        onOpenSettings = { showSettingsOverlay = true }
                                     )
                                 }
 
@@ -496,29 +498,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                             .fillMaxWidth()
                                             .height(2.5.dp)
                                     )
-                                }
-
-                                if (uiState.destination == MainDestination.GALLERY) {
-                                    if (uiState.videoCount > 0 || uiState.mediaFilter != MediaFilter.ALL) {
-                                        MediaFilterStrip(
-                                            currentFilter = uiState.mediaFilter,
-                                            totalCount = uiState.allPhotos.size,
-                                            photoCount = uiState.photoOnlyCount,
-                                            videoCount = uiState.videoCount,
-                                            onSelectFilter = { viewModel.setMediaFilter(it) },
-                                            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
-                                        )
-                                    }
-
-                                    if (uiState.scannedFolders.size > 1 || uiState.selectedFolderPath != null) {
-                                        SubfolderFilterStrip(
-                                            folders = uiState.scannedFolders,
-                                            selectedFolderPath = uiState.selectedFolderPath,
-                                            totalPhotosCount = uiState.allPhotos.size,
-                                            onSelectFolder = { viewModel.selectFolder(it) },
-                                            modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -590,6 +569,22 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 onUndo = { viewModel.undoAiPhotoEdit() },
                 onReset = { viewModel.resetAiPhotoEdit() },
                 onSaveCopy = { viewModel.saveAiEditedPhoto() }
+            )
+        }
+
+        if (showSettingsOverlay) {
+            SettingsAndLoggerOverlay(
+                darkTheme = uiState.darkTheme,
+                hdrViewingEnabled = uiState.hdrViewingEnabled,
+                includeSubfolders = uiState.includeSubfolders,
+                loggerConfig = uiState.loggerConfig,
+                onToggleDarkTheme = { viewModel.toggleDarkTheme() },
+                onToggleHdrViewing = { viewModel.toggleHdrViewing() },
+                onToggleIncludeSubfolders = { viewModel.toggleIncludeSubfolders(it) },
+                onUpdateLoggerConfig = { viewModel.updateLoggerConfig(it) },
+                onClearLogs = { viewModel.clearAppLogs() },
+                onEmitTestLog = { viewModel.emitDiagnosticTestLog() },
+                onClose = { showSettingsOverlay = false }
             )
         }
     }
@@ -968,7 +963,7 @@ private fun ApertureTopBar(
     onSearchChange: (String) -> Unit,
     onOpenSort: () -> Unit,
     onRescan: () -> Unit,
-    onToggleTheme: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
@@ -1078,35 +1073,16 @@ private fun ApertureTopBar(
                     }
                 }
 
-                // Clean Material 3 circular theme toggle button
-                Box(
-                    modifier = Modifier
-                        .padding(end = 8.dp)
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onToggleTheme)
-                        .testTag("top_bar_theme_button"),
-                    contentAlignment = Alignment.Center
+                // Settings & App Logger trigger button
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("top_bar_settings_button")
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = if (uiState.hasDefaultCameraConnected) {
-                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (uiState.darkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                                contentDescription = stringResource(R.string.action_toggle_theme),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = stringResource(R.string.action_settings),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

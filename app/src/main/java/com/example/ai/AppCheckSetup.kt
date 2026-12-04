@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
+import com.example.logging.AppLogCategory
+import com.example.logging.AppLogger
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
@@ -36,14 +38,17 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     .putString(DEBUG_SECRET_KEY, debugToken)
                     .commit()
                 Log.d(TAG, "App Check debug secret configured successfully.")
+                AppLogger.d(AppLogCategory.APP, TAG, "App Check debug secret configured from launch intent")
             } else {
                 Log.w(TAG, "No debug token found in Intent extra.")
+                AppLogger.w(AppLogCategory.APP, TAG, "No App Check debug token found in launch intent")
             }
 
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 DebugAppCheckProviderFactory.getInstance()
             )
             Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+            AppLogger.i(AppLogCategory.APP, TAG, "DebugAppCheckProviderFactory installed")
         } else {
             val resId = context.resources.getIdentifier(
                 RECAPTCHA_SITE_KEY_RES,
@@ -57,14 +62,18 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                         RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                     )
                     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+                    AppLogger.i(AppLogCategory.APP, TAG, "RecaptchaAppCheckProviderFactory installed")
                 } else {
                     Log.e(TAG, "recaptcha_site_key resource string is blank.")
+                    AppLogger.e(AppLogCategory.APP, TAG, "recaptcha_site_key resource string is blank")
                 }
             } else {
                 Log.e(TAG, "recaptcha_site_key string resource not found in package.")
+                AppLogger.e(AppLogCategory.APP, TAG, "recaptcha_site_key string resource not found")
             }
         }
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
+        AppLogger.e(AppLogCategory.APP, TAG, "Failed to initialize Firebase App Check", e)
     }
 }
