@@ -22,11 +22,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -61,6 +64,8 @@ fun ScannerScreen(
     onAddCustomFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
     onImportPhotos: () -> Unit,
+    onImportGooglePhotos: () -> Unit = onImportPhotos,
+    onOpenCloudMediaSettings: (() -> Unit)? = null,
     onToggleSubfolders: (Boolean) -> Unit,
     onDisconnectRoot: (String) -> Unit,
     onOpenFolder: (ScannedFolder) -> Unit,
@@ -315,6 +320,133 @@ fun ScannerScreen(
                             onCheckedChange = onToggleSubfolders,
                             modifier = Modifier.testTag("recursive_subfolders_switch")
                         )
+                    }
+                }
+            }
+
+            // Dedicated Google Photos Cloud Import & Integration Card
+            item(key = "google_photos_card") {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("scanner_google_photos_card")
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (uiState.isGooglePhotosInstalled) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (uiState.isGooglePhotosInstalled) {
+                                            Icons.Filled.CloudDone
+                                        } else {
+                                            Icons.Filled.CloudQueue
+                                        },
+                                        contentDescription = null,
+                                        tint = if (uiState.isGooglePhotosInstalled) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.google_photos_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (uiState.googlePhotosCount > 0) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "${uiState.googlePhotosCount} synced",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (uiState.isGooglePhotosInstalled) {
+                                            R.string.google_photos_installed_desc
+                                        } else {
+                                            R.string.google_photos_fallback_desc
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Button(
+                            onClick = onImportGooglePhotos,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("scanner_import_google_photos_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudQueue,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                stringResource(
+                                    if (uiState.isGooglePhotosInstalled) {
+                                        R.string.action_import_google_photos_long
+                                    } else {
+                                        R.string.action_cloud_picker
+                                    }
+                                )
+                            )
+                        }
+
+                        if (onOpenCloudMediaSettings != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = onOpenCloudMediaSettings,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("scanner_cloud_media_settings_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Tune,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.action_cloud_picker_settings))
+                            }
+                        }
                     }
                 }
             }

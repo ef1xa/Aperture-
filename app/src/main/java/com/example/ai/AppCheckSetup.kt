@@ -2,6 +2,7 @@ package com.example.ai
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.util.Log
 import com.example.BuildConfig
 import com.example.logging.AppLogCategory
@@ -17,7 +18,27 @@ private const val TAG = "AppCheckInit"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
+private const val HAS_INTENT_DEBUG_TOKEN_KEY = "com.example.ai.HAS_INTENT_DEBUG_TOKEN"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
+
+private fun isProbablyEmulator(): Boolean {
+    return (Build.BRAND.startsWith("generic") && Build.DEVICE.startsWith("generic")) ||
+        Build.FINGERPRINT.startsWith("generic") ||
+        Build.FINGERPRINT.startsWith("unknown") ||
+        Build.HARDWARE.contains("goldfish") ||
+        Build.HARDWARE.contains("ranchu") ||
+        Build.MODEL.contains("google_sdk") ||
+        Build.MODEL.contains("Emulator") ||
+        Build.MODEL.contains("Android SDK built for x86") ||
+        Build.MANUFACTURER.contains("Genymotion") ||
+        Build.PRODUCT.contains("sdk_gphone") ||
+        Build.PRODUCT.contains("google_sdk") ||
+        Build.PRODUCT.contains("sdk") ||
+        Build.PRODUCT.contains("sdk_x86") ||
+        Build.PRODUCT.contains("vbox86p") ||
+        Build.PRODUCT.contains("emulator") ||
+        Build.PRODUCT.contains("simulator")
+}
 
 fun ensureDefaultFirebaseApp(context: Context): FirebaseApp? {
     val appCtx = context.applicationContext ?: context
@@ -78,50 +99,58 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
         if (BuildConfig.DEBUG) {
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+            val persistenceKey = firebaseApp.persistenceKey
+            val prefs = context.getSharedPreferences(
+                "$DEBUG_STORE_PREFIX$persistenceKey",
+                Context.MODE_PRIVATE
+            )
 
-            if (!debugToken.isNullOrEmpty()) {
-                val persistenceKey = firebaseApp.persistenceKey
-                val prefs = context.getSharedPreferences(
-                    "$DEBUG_STORE_PREFIX$persistenceKey",
-                    Context.MODE_PRIVATE
-                )
+            val hasIntentToken = if (!debugToken.isNullOrEmpty()) {
                 // Synchronous commit() is required before DebugAppCheckProviderFactory reads it.
                 prefs.edit()
                     .putString(DEBUG_SECRET_KEY, debugToken)
+                    .putBoolean(HAS_INTENT_DEBUG_TOKEN_KEY, true)
                     .commit()
                 Log.d(TAG, "App Check debug secret configured successfully.")
                 AppLogger.d(AppLogCategory.APP, TAG, "App Check debug secret configured from launch intent")
+                true
             } else {
-                Log.w(TAG, "No debug token found in Intent extra.")
-                AppLogger.w(AppLogCategory.APP, TAG, "No App Check debug token found in launch intent")
+                prefs.getBoolean(HAS_INTENT_DEBUG_TOKEN_KEY, false)
             }
 
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                DebugAppCheckProviderFactory.getInstance()
-            )
-            Log.d(TAG, "DebugAppCheckProviderFactory installed.")
-            AppLogger.i(AppLogCategory.APP, TAG, "DebugAppCheckProviderFactory installed")
-        } else {
-            val resId = context.resources.getIdentifier(
-                RECAPTCHA_SITE_KEY_RES,
-                "string",
-                context.packageName
-            )
-            if (resId != 0) {
-                val siteKey = context.getString(resId)
-                if (siteKey.isNotBlank()) {
-                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-                    )
-                    Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-                    AppLogger.i(AppLogCategory.APP, TAG, "RecaptchaAppCheckProviderFactory installed")
-                } else {
-                    Log.e(TAG, "recaptcha_site_key resource string is blank.")
-                    AppLogger.e(AppLogCategory.APP, TAG, "recaptcha_site_key resource string is blank")
-                }
+            val siteKey = readPackageStringResource(context, RECAPTCHA_SITE_KEY_RES)
+            if (!hasIntentToken && !isProbablyEmulator() && !siteKey.isNullOrBlank()) {
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                )
+                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed for physical device debug build.")
+                AppLogger.i(
+                    AppLogCategory.APP,
+                    TAG,
+                    "Physical device without launch debug token; installed RecaptchaAppCheckProviderFactory"
+                )
             } else {
-                Log.e(TAG, "recaptcha_site_key string resource not found in package.")
-                AppLogger.e(AppLogCategory.APP, TAG, "recaptcha_site_key string resource not found")
+                if (!hasIntentToken) {
+                    Log.w(TAG, "No debug token found in Intent extra.")
+                    AppLogger.w(AppLogCategory.APP, TAG, "No App Check debug token found in launch intent")
+                }
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    DebugAppCheckProviderFactory.getInstance()
+                )
+                Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+                AppLogger.i(AppLogCategory.APP, TAG, "DebugAppCheckProviderFactory installed")
+            }
+        } else {
+            val siteKey = readPackageStringResource(context, RECAPTCHA_SITE_KEY_RES)
+            if (!siteKey.isNullOrBlank()) {
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                )
+                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+                AppLogger.i(AppLogCategory.APP, TAG, "RecaptchaAppCheckProviderFactory installed")
+            } else {
+                Log.e(TAG, "recaptcha_site_key string resource is missing or blank.")
+                AppLogger.e(AppLogCategory.APP, TAG, "recaptcha_site_key string resource is missing or blank")
             }
         }
     } catch (e: Exception) {

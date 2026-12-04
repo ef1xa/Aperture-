@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
@@ -58,16 +59,19 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.data.GooglePhotosBridge
 import com.example.data.ScannedFolder
 
 @Composable
 fun FoldersScreen(
     folders: List<ScannedFolder>,
     hasDefaultCameraConnected: Boolean,
+    isGooglePhotosInstalled: Boolean = false,
     onFolderClick: (ScannedFolder) -> Unit,
     onConnectCameraFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
     onImportPhotos: () -> Unit,
+    onImportGooglePhotos: () -> Unit = onImportPhotos,
     onRescan: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -84,10 +88,12 @@ fun FoldersScreen(
             item(key = "collections_quick_grid_list") {
                 CollectionsQuickActionGrid(
                     hasDefaultCameraConnected = hasDefaultCameraConnected,
+                    isGooglePhotosInstalled = isGooglePhotosInstalled,
                     onConnectCameraFolder = onConnectCameraFolder,
                     onRescan = onRescan,
                     onCapturePhoto = onCapturePhoto,
-                    onImportPhotos = onImportPhotos
+                    onImportPhotos = onImportPhotos,
+                    onImportGooglePhotos = onImportGooglePhotos
                 )
             }
 
@@ -132,10 +138,12 @@ fun FoldersScreen(
                 ) {
                     CollectionsQuickActionGrid(
                         hasDefaultCameraConnected = hasDefaultCameraConnected,
+                        isGooglePhotosInstalled = isGooglePhotosInstalled,
                         onConnectCameraFolder = onConnectCameraFolder,
                         onRescan = onRescan,
                         onCapturePhoto = onCapturePhoto,
-                        onImportPhotos = onImportPhotos
+                        onImportPhotos = onImportPhotos,
+                        onImportGooglePhotos = onImportGooglePhotos
                     )
                 }
 
@@ -170,10 +178,12 @@ fun FoldersScreen(
 @Composable
 private fun CollectionsQuickActionGrid(
     hasDefaultCameraConnected: Boolean,
+    isGooglePhotosInstalled: Boolean,
     onConnectCameraFolder: () -> Unit,
     onRescan: () -> Unit,
     onCapturePhoto: () -> Unit,
-    onImportPhotos: () -> Unit
+    onImportPhotos: () -> Unit,
+    onImportGooglePhotos: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -219,6 +229,19 @@ private fun CollectionsQuickActionGrid(
                 modifier = Modifier.weight(1f)
             )
         }
+        GooglePhotosQuickTile(
+            icon = Icons.Filled.CloudQueue,
+            label = stringResource(
+                if (isGooglePhotosInstalled) {
+                    R.string.action_import_google_photos_long
+                } else {
+                    R.string.action_cloud_picker
+                }
+            ),
+            testTag = "collections_google_photos_tile",
+            onClick = onImportGooglePhotos,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -397,6 +420,21 @@ private fun FolderGridCard(
                         text = "Camera",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
+            } else if (folder.path == GooglePhotosBridge.GOOGLE_PHOTOS_FOLDER) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.google_photos_title),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                     )
                 }

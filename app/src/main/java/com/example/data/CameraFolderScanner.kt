@@ -74,6 +74,7 @@ class CameraFolderScanner(private val context: Context) {
     suspend fun scanAll(
         connectedTreeUris: Set<String>,
         importedPhotoUris: Set<String>,
+        googlePhotosUris: Set<String> = emptySet(),
         includeSubfolders: Boolean,
         onProgress: (currentFolder: String, foldersScanned: Int, photosFound: Int) -> Unit
     ): ScanResult = withContext(Dispatchers.IO) {
@@ -209,6 +210,18 @@ class CameraFolderScanner(private val context: Context) {
             scanImportedPhotos(
                 resolver = resolver,
                 importedUris = importedPhotoUris,
+                collectedPhotos = collectedPhotos,
+                dedupeKeys = dedupeKeys,
+                discoveredFolderPaths = discoveredFolderPaths
+            )
+        }
+
+        // 4. Resolve Google Photos cloud imports and shared/materialized items
+        if (googlePhotosUris.isNotEmpty()) {
+            onProgress(GooglePhotosBridge.GOOGLE_PHOTOS_FOLDER, foldersScannedCount, collectedPhotos.size)
+            scanGooglePhotosMedia(
+                resolver = resolver,
+                googlePhotosUris = googlePhotosUris,
                 collectedPhotos = collectedPhotos,
                 dedupeKeys = dedupeKeys,
                 discoveredFolderPaths = discoveredFolderPaths
@@ -511,12 +524,14 @@ class CameraFolderScanner(private val context: Context) {
                 Triple(name, size, mime)
             }.getOrNull() ?: continue
 
-            val (name, size, mime) = meta
+            val (rawName, size, mime) = meta
+            val name = GooglePhotosBridge.stripCacheHashPrefix(rawName)
             val isVideo = isVideoFile(mime, name)
             val key = "imported|$uriStr"
             if (dedupeKeys.add(key)) {
                 addedAny = true
                 val cacheKey = buildTimestampCacheKey(uriStr, size, 0L)
+                val cachedTaken = originalTimestampCache[cacheKey]?.takeIf { it > 0L }
                 val cachedVideoMeta = if (isVideo) videoMetaCache[cacheKey] else null
                 collectedPhotos.add(
                     PhotoItem(
@@ -526,14 +541,79 @@ class CameraFolderScanner(private val context: Context) {
                         folderPath = folderPath,
                         folderName = folderPath,
                         sizeBytes = size,
-                        dateModifiedMillis = System.currentTimeMillis(),
-                        dateTakenMillis = cachedVideoMeta?.dateTakenMillis,
+                        dateModifiedMillis = cachedVideoMeta?.dateTakenMillis ?: cachedTaken ?: System.currentTimeMillis(),
+                        dateTakenMillis = cachedVideoMeta?.dateTakenMillis ?: cachedTaken,
                         mimeType = mime,
                         width = cachedVideoMeta?.width ?: 0,
                         height = cachedVideoMeta?.height ?: 0,
                         mediaType = if (isVideo) MediaType.VIDEO else MediaType.PHOTO,
                         durationMillis = cachedVideoMeta?.durationMillis ?: 0L,
                         source = PhotoSource.PHOTO_PICKER
+                    )
+                )
+            }
+        }
+        if (addedAny) {
+            discoveredFolderPaths.add(folderPath)
+        }
+    }
+
+    private fun scanGooglePhotosMedia(
+        resolver: ContentResolver,
+        googlePhotosUris: Set<String>,
+        collectedPhotos: MutableList<PhotoItem>,
+        dedupeKeys: MutableSet<String>,
+        discoveredFolderPaths: MutableSet<String>
+    ) {
+        val folderPath = GooglePhotosBridge.GOOGLE_PHOTOS_FOLDER
+        var addedAny = false
+        for (uriStr in googlePhotosUris) {
+            val uri = Uri.parse(uriStr)
+            val meta = runCatching {
+                var name = uri.lastPathSegment?.substringAfterLast('/') ?: "GPhoto"
+                var size = 0L
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val nIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                        if (nIdx >= 0 && !c.isNull(nIdx)) name = c.getString(nIdx)
+                        if (sIdx >= 0 && !c.isNull(sIdx)) size = c.getLong(sIdx)
+                    }
+                }
+                if (size <= 0L) {
+                    resolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                        if (afd.length > 0L) size = afd.length
+                    }
+                }
+                val mime = resolver.getType(uri) ?: inferMimeType(name)
+                Triple(name, size, mime)
+            }.getOrNull() ?: continue
+
+            val (rawName, size, mime) = meta
+            val name = GooglePhotosBridge.stripCacheHashPrefix(rawName)
+            val isVideo = isVideoFile(mime, name)
+            val key = "google_photos|$uriStr"
+            if (dedupeKeys.add(key)) {
+                addedAny = true
+                val cacheKey = buildTimestampCacheKey(uriStr, size, 0L)
+                val cachedTaken = originalTimestampCache[cacheKey]?.takeIf { it > 0L }
+                val cachedVideoMeta = if (isVideo) videoMetaCache[cacheKey] else null
+                collectedPhotos.add(
+                    PhotoItem(
+                        id = uriStr,
+                        uri = uri,
+                        displayName = name,
+                        folderPath = folderPath,
+                        folderName = folderPath,
+                        sizeBytes = size,
+                        dateModifiedMillis = cachedVideoMeta?.dateTakenMillis ?: cachedTaken ?: System.currentTimeMillis(),
+                        dateTakenMillis = cachedVideoMeta?.dateTakenMillis ?: cachedTaken,
+                        mimeType = mime,
+                        width = cachedVideoMeta?.width ?: 0,
+                        height = cachedVideoMeta?.height ?: 0,
+                        mediaType = if (isVideo) MediaType.VIDEO else MediaType.PHOTO,
+                        durationMillis = cachedVideoMeta?.durationMillis ?: 0L,
+                        source = PhotoSource.GOOGLE_PHOTOS
                     )
                 )
             }
@@ -664,6 +744,7 @@ class CameraFolderScanner(private val context: Context) {
     data class DeleteOutcome(
         val deletedIds: Set<String>,
         val removedImportedUris: Set<String>,
+        val removedGooglePhotosUris: Set<String> = emptySet(),
         val failedCount: Int,
         val requiresMediaStoreConsentUris: List<Uri>
     )
@@ -672,6 +753,7 @@ class CameraFolderScanner(private val context: Context) {
         val resolver = context.contentResolver
         val deletedIds = mutableSetOf<String>()
         val removedImportedUris = mutableSetOf<String>()
+        val removedGooglePhotosUris = mutableSetOf<String>()
         val pendingConsentUris = mutableListOf<Uri>()
         var failedCount = 0
 
@@ -680,6 +762,13 @@ class CameraFolderScanner(private val context: Context) {
                 PhotoSource.PHOTO_PICKER -> {
                     removedImportedUris.add(photo.id)
                     deletedIds.add(photo.id)
+                    GooglePhotosBridge.deleteMaterializedFileIfOwned(context, photo.id)
+                }
+
+                PhotoSource.GOOGLE_PHOTOS -> {
+                    removedGooglePhotosUris.add(photo.id)
+                    deletedIds.add(photo.id)
+                    GooglePhotosBridge.deleteMaterializedFileIfOwned(context, photo.id)
                 }
 
                 PhotoSource.CAMERA_FOLDER_SAF -> {
@@ -717,6 +806,7 @@ class CameraFolderScanner(private val context: Context) {
         DeleteOutcome(
             deletedIds = deletedIds,
             removedImportedUris = removedImportedUris,
+            removedGooglePhotosUris = removedGooglePhotosUris,
             failedCount = failedCount,
             requiresMediaStoreConsentUris = pendingConsentUris
         )
@@ -726,6 +816,8 @@ class CameraFolderScanner(private val context: Context) {
         withContext(Dispatchers.IO) {
             val resolved = HashMap<String, ResolvedMediaMeta>()
             for (item in photos) {
+                val useZeroModKey = item.source == PhotoSource.PHOTO_PICKER ||
+                    item.source == PhotoSource.GOOGLE_PHOTOS
                 if (item.isVideo) {
                     val needsVideoMeta = item.durationMillis <= 0L ||
                         item.dateTakenMillis == null ||
@@ -737,7 +829,7 @@ class CameraFolderScanner(private val context: Context) {
                     val cacheKey = buildTimestampCacheKey(
                         item.id,
                         item.sizeBytes,
-                        if (item.source == PhotoSource.PHOTO_PICKER) 0L else item.dateModifiedMillis
+                        if (useZeroModKey) 0L else item.dateModifiedMillis
                     )
                     val cached = videoMetaCache[cacheKey]
                     if (cached != null) {
@@ -752,7 +844,11 @@ class CameraFolderScanner(private val context: Context) {
                     }
                 } else {
                     if (item.dateTakenMillis != null && item.dateTakenMillis > 0L) continue
-                    val cacheKey = buildTimestampCacheKey(item.id, item.sizeBytes, item.dateModifiedMillis)
+                    val cacheKey = buildTimestampCacheKey(
+                        item.id,
+                        item.sizeBytes,
+                        if (useZeroModKey) 0L else item.dateModifiedMillis
+                    )
                     val cached = originalTimestampCache[cacheKey]
                     if (cached != null) {
                         if (cached > 0L) resolved[item.id] = ResolvedMediaMeta(dateTakenMillis = cached)

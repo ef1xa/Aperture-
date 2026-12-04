@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HdrOff
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
@@ -100,6 +102,7 @@ import com.example.data.DecodedViewerPhoto
 import com.example.data.HdrImageUtils
 import com.example.data.PhotoExifDetails
 import com.example.data.PhotoItem
+import com.example.data.PhotoSource
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -110,10 +113,12 @@ fun PhotoViewerOverlay(
     inspectedExif: PhotoExifDetails?,
     isLoadingExif: Boolean,
     hdrViewingEnabled: Boolean,
+    isGooglePhotosInstalled: Boolean = false,
     onToggleHdrViewing: () -> Unit,
     onOpenAiEditor: (PhotoItem) -> Unit,
     onClose: () -> Unit,
     onShare: (PhotoItem) -> Unit,
+    onOpenInGooglePhotos: (PhotoItem) -> Unit = {},
     onRequestDelete: (PhotoItem) -> Unit,
     onOpenMaps: (latitude: Double, longitude: Double, label: String) -> Unit,
     onNavigateMaps: (latitude: Double, longitude: Double) -> Unit,
@@ -404,6 +409,15 @@ fun PhotoViewerOverlay(
                         )
                     }
 
+                    if (isGooglePhotosInstalled) {
+                        LightboxActionItem(
+                            icon = Icons.Filled.PhotoLibrary,
+                            label = stringResource(R.string.action_open_in_google_photos),
+                            testTag = "viewer_open_google_photos_button",
+                            onClick = { onOpenInGooglePhotos(currentPhoto) }
+                        )
+                    }
+
                     LightboxActionItem(
                         icon = Icons.Filled.Info,
                         label = "About",
@@ -437,6 +451,8 @@ fun PhotoViewerOverlay(
                 hdrBoostLabel = currentHdrBoostLabel,
                 hdrViewingEnabled = hdrViewingEnabled,
                 displaySupportsHdr = displayHdrCaps.displaySupportsHdr,
+                isGooglePhotosInstalled = isGooglePhotosInstalled,
+                onOpenInGooglePhotos = { onOpenInGooglePhotos(currentPhoto) },
                 onOpenMaps = { lat, lng ->
                     onOpenMaps(lat, lng, activeExif?.locationLabel ?: currentPhoto.displayName)
                 },
@@ -642,6 +658,8 @@ private fun PhotoDetailsSheet(
     hdrBoostLabel: String?,
     hdrViewingEnabled: Boolean,
     displaySupportsHdr: Boolean,
+    isGooglePhotosInstalled: Boolean,
+    onOpenInGooglePhotos: () -> Unit,
     onOpenMaps: (latitude: Double, longitude: Double) -> Unit,
     onNavigateMaps: (latitude: Double, longitude: Double) -> Unit
 ) {
@@ -944,10 +962,33 @@ private fun PhotoDetailsSheet(
         }
 
         DetailInfoRow(
-            icon = Icons.Filled.FolderOpen,
-            title = "On device",
+            icon = if (photo.source == PhotoSource.GOOGLE_PHOTOS) Icons.Filled.CloudDone else Icons.Filled.FolderOpen,
+            title = if (photo.source == PhotoSource.GOOGLE_PHOTOS) {
+                stringResource(R.string.details_source_google_photos)
+            } else {
+                "On device"
+            },
             subtitle = photo.folderPath
         )
+
+        if (isGooglePhotosInstalled) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onOpenInGooglePhotos,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("details_open_google_photos_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PhotoLibrary,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.action_open_in_google_photos_full))
+            }
+        }
 
         Spacer(modifier = Modifier.height(24.dp))
     }

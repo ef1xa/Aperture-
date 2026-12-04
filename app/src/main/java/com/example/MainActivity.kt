@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -28,9 +29,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AppLogger.initialize(applicationContext)
         configureAppCheck(this, intent)
+        AppLogger.initialize(applicationContext)
         AppLogger.i(AppLogCategory.APP, "MainActivity", "onCreate completed; configuring image loader and edge-to-edge UI")
+        if (savedInstanceState == null) {
+            galleryViewModel.handleIncomingExternalIntent(intent)
+        }
         Coil.setImageLoader {
             ImageLoader.Builder(applicationContext)
                 .components {
@@ -64,8 +68,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        galleryViewModel.handleIncomingExternalIntent(intent)
+    }
+
     override fun onResume() {
         super.onResume()
+        galleryViewModel.refreshGooglePhotosAvailability()
         AppLogger.d(AppLogCategory.APP, "MainActivity", "Activity resumed")
     }
 }

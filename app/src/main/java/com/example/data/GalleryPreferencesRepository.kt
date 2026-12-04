@@ -27,7 +27,8 @@ data class GalleryPreferences(
     val hdrViewingEnabled: Boolean = true,
     val loggerConfig: LoggerConfig = LoggerConfig(),
     val connectedTreeUris: Set<String> = emptySet(),
-    val importedPhotoUris: Set<String> = emptySet()
+    val importedPhotoUris: Set<String> = emptySet(),
+    val googlePhotosUris: Set<String> = emptySet()
 )
 
 class GalleryPreferencesRepository(private val context: Context) {
@@ -47,6 +48,7 @@ class GalleryPreferencesRepository(private val context: Context) {
         val LOGGER_CATEGORIES = stringSetPreferencesKey("logger_categories")
         val CONNECTED_TREE_URIS = stringSetPreferencesKey("connected_tree_uris")
         val IMPORTED_PHOTO_URIS = stringSetPreferencesKey("imported_photo_uris")
+        val GOOGLE_PHOTOS_URIS = stringSetPreferencesKey("google_photos_uris")
     }
 
     val preferencesFlow: Flow<GalleryPreferences> = context.galleryDataStore.data.map { prefs ->
@@ -84,7 +86,8 @@ class GalleryPreferencesRepository(private val context: Context) {
             hdrViewingEnabled = prefs[Keys.HDR_VIEWING_ENABLED] ?: true,
             loggerConfig = loggerConfig,
             connectedTreeUris = prefs[Keys.CONNECTED_TREE_URIS] ?: emptySet(),
-            importedPhotoUris = prefs[Keys.IMPORTED_PHOTO_URIS] ?: emptySet()
+            importedPhotoUris = prefs[Keys.IMPORTED_PHOTO_URIS] ?: emptySet(),
+            googlePhotosUris = prefs[Keys.GOOGLE_PHOTOS_URIS] ?: emptySet()
         )
     }
 
@@ -145,6 +148,20 @@ class GalleryPreferencesRepository(private val context: Context) {
         context.galleryDataStore.edit { prefs ->
             val current = prefs[Keys.IMPORTED_PHOTO_URIS] ?: emptySet()
             prefs[Keys.IMPORTED_PHOTO_URIS] = current - uris.toSet()
+        }
+    }
+
+    suspend fun addGooglePhotosUris(uris: Collection<String>) {
+        context.galleryDataStore.edit { prefs ->
+            val current = prefs[Keys.GOOGLE_PHOTOS_URIS] ?: emptySet()
+            prefs[Keys.GOOGLE_PHOTOS_URIS] = current + uris
+        }
+    }
+
+    suspend fun removeGooglePhotosUris(uris: Collection<String>) {
+        context.galleryDataStore.edit { prefs ->
+            val current = prefs[Keys.GOOGLE_PHOTOS_URIS] ?: emptySet()
+            prefs[Keys.GOOGLE_PHOTOS_URIS] = current - uris.toSet()
         }
     }
 }

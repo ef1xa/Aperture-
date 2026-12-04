@@ -38,6 +38,7 @@ enum class AppLogCategory(val label: String) {
     SCANNER("Scanner"),
     MEDIA("Media"),
     VIDEO("Video"),
+    GOOGLE_PHOTOS("Google Photos"),
     AI_EDITOR("AI Editor"),
     UI("UI")
 }

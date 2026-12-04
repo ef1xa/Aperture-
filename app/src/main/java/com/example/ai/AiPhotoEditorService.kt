@@ -19,11 +19,15 @@ import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -172,12 +176,40 @@ class AiPhotoEditorService(private val context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "AI photo editing failed", e)
             AppLogger.e(AppLogCategory.AI_EDITOR, TAG, "AI photo editing failed: ${e.localizedMessage}", e)
+            if (e.message.orEmpty().contains("app check", ignoreCase = true)) {
+                logAppCheckDiagnostic()
+            }
             throw IllegalStateException(
                 e.localizedMessage?.takeIf { it.isNotBlank() }
                     ?: "AI photo edit failed. Check your connection and try again.",
                 e
             )
         }
+    }
+
+    private suspend fun logAppCheckDiagnostic() {
+        val diagnostic = withTimeoutOrNull(2_500L) {
+            suspendCancellableCoroutine { cont ->
+                runCatching {
+                    FirebaseAppCheck.getInstance().getAppCheckToken(false)
+                        .addOnSuccessListener { token ->
+                            if (cont.isActive) {
+                                cont.resume("App Check token minted locally (len=${token.token.length}), but rejected by Firebase backend")
+                            }
+                        }
+                        .addOnFailureListener { err ->
+                            if (cont.isActive) {
+                                cont.resume("App Check failed to mint local token: ${err.javaClass.simpleName}: ${err.localizedMessage}")
+                            }
+                        }
+                }.onFailure { err ->
+                    if (cont.isActive) {
+                        cont.resume("App Check invocation error: ${err.javaClass.simpleName}: ${err.localizedMessage}")
+                    }
+                }
+            }
+        } ?: "App Check diagnostic timed out after 2500ms"
+        AppLogger.w(AppLogCategory.AI_EDITOR, TAG, diagnostic)
     }
 
     private fun decodeScaledBitmap(uri: Uri, maxEdge: Int): Bitmap? {

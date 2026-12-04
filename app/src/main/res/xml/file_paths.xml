@@ -9,4 +9,7 @@
     <files-path
         name="app_logs"
         path="logs/" />
+    <files-path
+        name="google_photos_cache"
+        path="google_photos/" />
 </paths>

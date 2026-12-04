@@ -35,6 +35,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -103,12 +106,16 @@ fun SettingsAndLoggerOverlay(
     hdrViewingEnabled: Boolean,
     includeSubfolders: Boolean,
     loggerConfig: LoggerConfig,
+    isGooglePhotosInstalled: Boolean = false,
+    googlePhotosCount: Int = 0,
     onToggleDarkTheme: () -> Unit,
     onToggleHdrViewing: () -> Unit,
     onToggleIncludeSubfolders: (Boolean) -> Unit,
     onUpdateLoggerConfig: (LoggerConfig) -> Unit,
     onClearLogs: () -> Unit,
     onEmitTestLog: () -> Unit,
+    onImportGooglePhotos: () -> Unit = {},
+    onOpenCloudMediaSettings: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -251,6 +258,8 @@ fun SettingsAndLoggerOverlay(
                     hdrViewingEnabled = hdrViewingEnabled,
                     includeSubfolders = includeSubfolders,
                     loggerConfig = loggerConfig,
+                    isGooglePhotosInstalled = isGooglePhotosInstalled,
+                    googlePhotosCount = googlePhotosCount,
                     totalEntries = logEntries.size,
                     logFileSizeBytes = logFileSizeBytes,
                     onToggleDarkTheme = onToggleDarkTheme,
@@ -270,7 +279,9 @@ fun SettingsAndLoggerOverlay(
                         scope.launch {
                             snackbarHostState.showSnackbar("Cleared all app logs")
                         }
-                    }
+                    },
+                    onImportGooglePhotos = onImportGooglePhotos,
+                    onOpenCloudMediaSettings = onOpenCloudMediaSettings
                 )
             } else {
                 LiveLogsTab(
@@ -297,6 +308,8 @@ private fun LoggerSettingsTab(
     hdrViewingEnabled: Boolean,
     includeSubfolders: Boolean,
     loggerConfig: LoggerConfig,
+    isGooglePhotosInstalled: Boolean,
+    googlePhotosCount: Int,
     totalEntries: Int,
     logFileSizeBytes: Long,
     onToggleDarkTheme: () -> Unit,
@@ -306,7 +319,9 @@ private fun LoggerSettingsTab(
     onOpenLiveLogs: () -> Unit,
     onEmitTestLog: () -> Unit,
     onExportLogs: () -> Unit,
-    onClearLogs: () -> Unit
+    onClearLogs: () -> Unit,
+    onImportGooglePhotos: () -> Unit,
+    onOpenCloudMediaSettings: (() -> Unit)?
 ) {
     val bufferOptions = remember { listOf(200, 500, 1000, 2000) }
 
@@ -356,6 +371,77 @@ private fun LoggerSettingsTab(
                 testTag = "settings_subfolders_switch",
                 onCheckedChange = onToggleIncludeSubfolders
             )
+        }
+
+        // 1b. Google Photos Cloud Integration
+        SettingsSectionCard(
+            title = stringResource(R.string.google_photos_title),
+            icon = if (isGooglePhotosInstalled) Icons.Filled.CloudDone else Icons.Filled.CloudQueue
+        ) {
+            Text(
+                text = stringResource(
+                    if (isGooglePhotosInstalled) {
+                        R.string.google_photos_installed_desc
+                    } else {
+                        R.string.google_photos_fallback_desc
+                    }
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = "Synced Google Photos items in Aperture: $googlePhotosCount",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Button(
+                onClick = onImportGooglePhotos,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_import_google_photos_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CloudQueue,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    stringResource(
+                        if (isGooglePhotosInstalled) {
+                            R.string.action_import_google_photos_long
+                        } else {
+                            R.string.action_cloud_picker
+                        }
+                    )
+                )
+            }
+
+            if (onOpenCloudMediaSettings != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onOpenCloudMediaSettings,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_cloud_media_settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_cloud_picker_settings))
+                }
+            }
         }
 
         // 2. Full App Logger Configuration

@@ -18,10 +18,12 @@ import com.example.data.ConnectedTreeRoot
 import com.example.data.GalleryPreferences
 import com.example.data.GalleryPreferencesRepository
 import com.example.data.GalleryViewMode
+import com.example.data.GooglePhotosBridge
 import com.example.data.MainDestination
 import com.example.data.MediaFilter
 import com.example.data.PhotoExifDetails
 import com.example.data.PhotoItem
+import com.example.data.PhotoSource
 import com.example.data.ScanProgress
 import com.example.data.ScannedFolder
 import com.example.data.SortOrder
@@ -29,6 +31,7 @@ import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
 import com.example.logging.LoggerConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -38,6 +41,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface AiEditorUiState {
     data object Idle : AiEditorUiState
@@ -74,7 +78,8 @@ data class GalleryUiState(
     val aiEditHistory: List<Bitmap> = emptyList(),
     val aiLastInstruction: String = "",
     val aiIsSaving: Boolean = false,
-    val statusBannerMessage: String? = null
+    val statusBannerMessage: String? = null,
+    val isGooglePhotosInstalled: Boolean = false
 ) {
     val hasDefaultCameraConnected: Boolean
         get() = connectedRoots.any { it.isDefaultCamera && it.isPermissionValid }
@@ -90,6 +95,9 @@ data class GalleryUiState(
 
     val photoOnlyCount: Int
         get() = allPhotos.count { !it.isVideo }
+
+    val googlePhotosCount: Int
+        get() = allPhotos.count { it.source == PhotoSource.GOOGLE_PHOTOS }
 
     val selectedPhotos: List<PhotoItem>
         get() = visiblePhotos.filter { it.id in selectedPhotoIds }
@@ -116,7 +124,8 @@ private data class InternalState(
     val aiEditHistory: List<Bitmap> = emptyList(),
     val aiLastInstruction: String = "",
     val aiIsSaving: Boolean = false,
-    val statusBannerMessage: String? = null
+    val statusBannerMessage: String? = null,
+    val isGooglePhotosInstalled: Boolean = false
 )
 
 class GalleryViewModel(
@@ -134,6 +143,7 @@ class GalleryViewModel(
     private var aiEditJob: Job? = null
     private var pendingCaptureUri: Uri? = null
     private var pendingVideoCaptureUri: Uri? = null
+    private var pendingOpenViewerUri: String? = null
 
     private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
@@ -183,7 +193,8 @@ class GalleryViewModel(
             aiEditHistory = state.aiEditHistory,
             aiLastInstruction = state.aiLastInstruction,
             aiIsSaving = state.aiIsSaving,
-            statusBannerMessage = state.statusBannerMessage
+            statusBannerMessage = state.statusBannerMessage,
+            isGooglePhotosInstalled = state.isGooglePhotosInstalled
         )
     }.stateIn(
         scope = viewModelScope,
@@ -192,6 +203,8 @@ class GalleryViewModel(
     )
 
     init {
+        refreshGooglePhotosAvailability()
+
         runCatching {
             application.contentResolver.registerContentObserver(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
@@ -218,12 +231,20 @@ class GalleryViewModel(
                 .distinctUntilChanged { old, new ->
                     old.includeSubfolders == new.includeSubfolders &&
                         old.connectedTreeUris == new.connectedTreeUris &&
-                        old.importedPhotoUris == new.importedPhotoUris
+                        old.importedPhotoUris == new.importedPhotoUris &&
+                        old.googlePhotosUris == new.googlePhotosUris
                 }
                 .collect { prefs ->
                     latestPreferences = prefs
                     triggerRescan(prefs)
                 }
+        }
+    }
+
+    fun refreshGooglePhotosAvailability() {
+        val installed = GooglePhotosBridge.isGooglePhotosInstalled(getApplication())
+        internalState.update { state ->
+            if (state.isGooglePhotosInstalled == installed) state else state.copy(isGooglePhotosInstalled = installed)
         }
     }
 
@@ -397,6 +418,9 @@ class GalleryViewModel(
 
             if (outcome.removedImportedUris.isNotEmpty()) {
                 preferencesRepository.removeImportedPhotoUris(outcome.removedImportedUris)
+            }
+            if (outcome.removedGooglePhotosUris.isNotEmpty()) {
+                preferencesRepository.removeGooglePhotosUris(outcome.removedGooglePhotosUris)
             }
 
             if (outcome.deletedIds.isNotEmpty()) {
@@ -705,16 +729,154 @@ class GalleryViewModel(
 
     fun onPhotosImported(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        val resolver = getApplication<Application>().contentResolver
-        uris.forEach { uri ->
-            runCatching {
-                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val cloudPersisted = mutableListOf<String>()
+            val regularPersisted = mutableListOf<String>()
+
+            withContext(Dispatchers.IO) {
+                for (uri in uris) {
+                    if (GooglePhotosBridge.isGooglePhotosCloudUri(uri)) {
+                        GooglePhotosBridge.persistOrMaterializeUri(app, uri)?.let { cloudPersisted.add(it) }
+                    } else {
+                        val persistedDirectly = runCatching {
+                            app.contentResolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                            true
+                        }.getOrDefault(false)
+                        if (persistedDirectly) {
+                            regularPersisted.add(uri.toString())
+                        } else {
+                            GooglePhotosBridge.persistOrMaterializeUri(app, uri)?.let { regularPersisted.add(it) }
+                        }
+                    }
+                }
+            }
+
+            if (cloudPersisted.isNotEmpty()) {
+                preferencesRepository.addGooglePhotosUris(cloudPersisted)
+                AppLogger.i(
+                    AppLogCategory.GOOGLE_PHOTOS,
+                    "GalleryVM",
+                    "Imported ${cloudPersisted.size} cloud photo/video item(s) via Photo Picker"
+                )
+            }
+            if (regularPersisted.isNotEmpty()) {
+                preferencesRepository.addImportedPhotoUris(regularPersisted)
+            }
+
+            val totalImported = cloudPersisted.size + regularPersisted.size
+            if (totalImported > 0) {
+                internalState.update {
+                    it.copy(
+                        statusBannerMessage = if (cloudPersisted.isNotEmpty() && regularPersisted.isEmpty()) {
+                            "Added $totalImported item${if (totalImported == 1) "" else "s"} from Google Photos"
+                        } else {
+                            "Imported $totalImported item${if (totalImported == 1) "" else "s"}"
+                        }
+                    )
+                }
             }
         }
+    }
+
+    fun importFromGooglePhotos(uris: List<Uri>, openFirstInViewer: Boolean = false) {
+        if (uris.isEmpty()) return
+        val app = getApplication<Application>()
         viewModelScope.launch {
-            preferencesRepository.addImportedPhotoUris(uris.map { it.toString() })
+            val persisted = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    GooglePhotosBridge.persistOrMaterializeUri(app, uri)
+                }.distinct()
+            }
+
+            if (persisted.isEmpty()) {
+                AppLogger.w(
+                    AppLogCategory.GOOGLE_PHOTOS,
+                    "GalleryVM",
+                    "Could not import ${uris.size} item(s) from Google Photos"
+                )
+                internalState.update {
+                    it.copy(statusBannerMessage = "Could not access selected Google Photos media")
+                }
+                return@launch
+            }
+
+            AppLogger.i(
+                AppLogCategory.GOOGLE_PHOTOS,
+                "GalleryVM",
+                "Imported ${persisted.size} item(s) into Google Photos collection (openViewer=$openFirstInViewer)"
+            )
+
+            val firstId = persisted.first()
+            val alreadyInMemory = internalState.value.allPhotos.any { it.id == firstId }
+            if (openFirstInViewer) {
+                if (alreadyInMemory) {
+                    internalState.update { state ->
+                        state.copy(
+                            destination = MainDestination.GALLERY,
+                            selectedFolderPath = null,
+                            mediaFilter = MediaFilter.ALL,
+                            isSearchActive = false,
+                            searchQuery = "",
+                            activeViewerPhotoId = firstId,
+                            inspectedExif = null,
+                            isLoadingExif = false
+                        )
+                    }
+                } else {
+                    pendingOpenViewerUri = firstId
+                }
+            }
+
+            val existingPrefs = latestPreferences.googlePhotosUris
+            preferencesRepository.addGooglePhotosUris(persisted)
+
+            if (!openFirstInViewer || persisted.size > 1) {
+                internalState.update {
+                    it.copy(
+                        statusBannerMessage = "Imported ${persisted.size} item${if (persisted.size == 1) "" else "s"} from Google Photos"
+                    )
+                }
+            }
+
+            // Force rescan if all URIs were already persisted previously so viewer/banner still reflects fresh state
+            if (persisted.all { it in existingPrefs } && !alreadyInMemory) {
+                triggerRescan()
+            }
+        }
+    }
+
+    fun handleIncomingExternalIntent(intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action != Intent.ACTION_SEND &&
+            action != Intent.ACTION_SEND_MULTIPLE &&
+            action != Intent.ACTION_VIEW
+        ) {
+            return
+        }
+
+        val uris = GooglePhotosBridge.extractUrisFromIntent(intent)
+        if (uris.isEmpty()) return
+
+        AppLogger.i(
+            AppLogCategory.GOOGLE_PHOTOS,
+            "GalleryVM",
+            "Handling incoming intent ($action) with ${uris.size} media URI(s)"
+        )
+        importFromGooglePhotos(
+            uris = uris,
+            openFirstInViewer = (action == Intent.ACTION_VIEW || uris.size == 1)
+        )
+    }
+
+    fun openPhotoInGooglePhotos(photo: PhotoItem) {
+        val opened = GooglePhotosBridge.openInGooglePhotos(getApplication(), photo)
+        if (!opened) {
             internalState.update {
-                it.copy(statusBannerMessage = "Imported ${uris.size} item${if (uris.size == 1) "" else "s"}")
+                it.copy(statusBannerMessage = "Google Photos is unavailable to open this item")
             }
         }
     }
@@ -764,7 +926,7 @@ class GalleryViewModel(
             AppLogger.i(
                 AppLogCategory.SCANNER,
                 "GalleryVM",
-                "Starting scan (roots=${prefs.connectedTreeUris.size}, imported=${prefs.importedPhotoUris.size}, subfolders=${prefs.includeSubfolders})"
+                "Starting scan (roots=${prefs.connectedTreeUris.size}, imported=${prefs.importedPhotoUris.size}, googlePhotos=${prefs.googlePhotosUris.size}, subfolders=${prefs.includeSubfolders})"
             )
             internalState.update { state ->
                 state.copy(
@@ -780,6 +942,7 @@ class GalleryViewModel(
             val result = scanner.scanAll(
                 connectedTreeUris = prefs.connectedTreeUris,
                 importedPhotoUris = prefs.importedPhotoUris,
+                googlePhotosUris = prefs.googlePhotosUris,
                 includeSubfolders = prefs.includeSubfolders,
                 onProgress = { folder, foldersScanned, photosFound ->
                     internalState.update { state ->
@@ -801,15 +964,33 @@ class GalleryViewModel(
                 "Scan completed in ${result.durationMs}ms: found ${result.photos.size} items across ${result.folders.size} folders"
             )
 
+            val openTargetId = pendingOpenViewerUri?.takeIf { targetId ->
+                result.photos.any { it.id == targetId }
+            }
+            if (openTargetId != null) {
+                pendingOpenViewerUri = null
+            }
+
             internalState.update { state ->
-                val validSelectedFolder = state.selectedFolderPath?.takeIf { selected ->
-                    result.folders.any { it.path == selected }
+                val validSelectedFolder = if (openTargetId != null) {
+                    null
+                } else {
+                    state.selectedFolderPath?.takeIf { selected ->
+                        result.folders.any { it.path == selected }
+                    }
                 }
                 state.copy(
+                    destination = if (openTargetId != null) MainDestination.GALLERY else state.destination,
                     allPhotos = result.photos,
                     scannedFolders = result.folders,
                     connectedRoots = result.roots,
                     selectedFolderPath = validSelectedFolder,
+                    mediaFilter = if (openTargetId != null) MediaFilter.ALL else state.mediaFilter,
+                    isSearchActive = if (openTargetId != null) false else state.isSearchActive,
+                    searchQuery = if (openTargetId != null) "" else state.searchQuery,
+                    activeViewerPhotoId = openTargetId ?: state.activeViewerPhotoId,
+                    inspectedExif = if (openTargetId != null) null else state.inspectedExif,
+                    isLoadingExif = if (openTargetId != null) false else state.isLoadingExif,
                     scanProgress = ScanProgress(
                         isScanning = false,
                         currentFolder = "",

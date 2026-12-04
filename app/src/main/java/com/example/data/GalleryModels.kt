@@ -43,7 +43,8 @@ enum class MediaFilter(@StringRes val labelRes: Int) {
 enum class PhotoSource {
     CAMERA_FOLDER_SAF,
     MEDIA_STORE_CAMERA,
-    PHOTO_PICKER
+    PHOTO_PICKER,
+    GOOGLE_PHOTOS
 }
 
 enum class MainDestination(@StringRes val labelRes: Int) {

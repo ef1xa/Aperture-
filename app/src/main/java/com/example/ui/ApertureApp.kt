@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
@@ -120,6 +121,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.CameraFolderScanner
 import com.example.data.GalleryViewMode
+import com.example.data.GooglePhotosBridge
 import com.example.data.MainDestination
 import com.example.data.MediaFilter
 import com.example.data.PhotoItem
@@ -211,6 +213,17 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         }
     }
 
+    val googlePhotosPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uris = GooglePhotosBridge.extractUrisFromIntent(result.data)
+            if (uris.isNotEmpty()) {
+                viewModel.importFromGooglePhotos(uris)
+            }
+        }
+    }
+
     val cameraCaptureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
@@ -255,6 +268,26 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         photoPickerLauncher.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
         )
+    }
+
+    val launchGooglePhotosImport = {
+        val intent = GooglePhotosBridge.buildGooglePhotosPickerIntent(context)
+        if (intent != null) {
+            googlePhotosPickerLauncher.launch(intent)
+        } else {
+            launchPhotoPicker()
+        }
+    }
+
+    val cloudMediaSettingsIntent = remember(context) {
+        GooglePhotosBridge.buildCloudMediaSettingsIntent(context)
+    }
+    val launchCloudMediaSettings: (() -> Unit)? = if (cloudMediaSettingsIntent != null) {
+        {
+            runCatching { context.startActivity(cloudMediaSettingsIntent) }
+        }
+    } else {
+        null
     }
 
     val launchTakePhoto = {
@@ -407,6 +440,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onConnectCameraFolder = launchConnectCameraFolder,
                                         onCapturePhoto = openCaptureChooser,
                                         onImportPhotos = launchPhotoPicker,
+                                        onImportGooglePhotos = launchGooglePhotosImport,
+                                        isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
                                         modifier = Modifier.nestedScroll(galleryNestedScrollConnection)
                                     )
                                 }
@@ -415,12 +450,14 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                     FoldersScreen(
                                         folders = uiState.scannedFolders,
                                         hasDefaultCameraConnected = uiState.hasDefaultCameraConnected,
+                                        isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
                                         onFolderClick = { folder ->
                                             viewModel.selectFolder(folder.path, switchToGallery = true)
                                         },
                                         onConnectCameraFolder = launchConnectCameraFolder,
                                         onCapturePhoto = openCaptureChooser,
                                         onImportPhotos = launchPhotoPicker,
+                                        onImportGooglePhotos = launchGooglePhotosImport,
                                         onRescan = { viewModel.triggerRescan() },
                                         modifier = Modifier.padding(top = topChromePadding)
                                     )
@@ -434,6 +471,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onAddCustomFolder = launchAddCustomFolder,
                                         onCapturePhoto = openCaptureChooser,
                                         onImportPhotos = launchPhotoPicker,
+                                        onImportGooglePhotos = launchGooglePhotosImport,
+                                        onOpenCloudMediaSettings = launchCloudMediaSettings,
                                         onToggleSubfolders = { viewModel.toggleIncludeSubfolders(it) },
                                         onDisconnectRoot = { viewModel.disconnectTreeFolder(it) },
                                         onOpenFolder = { folder ->
@@ -538,10 +577,12 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 inspectedExif = uiState.inspectedExif,
                 isLoadingExif = uiState.isLoadingExif,
                 hdrViewingEnabled = uiState.hdrViewingEnabled,
+                isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
                 onToggleHdrViewing = { viewModel.toggleHdrViewing() },
                 onOpenAiEditor = { photo -> viewModel.openAiPhotoEditor(photo) },
                 onClose = { viewModel.closePhotoViewer() },
                 onShare = { Formatters.sharePhoto(context, it) },
+                onOpenInGooglePhotos = { photo -> viewModel.openPhotoInGooglePhotos(photo) },
                 onRequestDelete = { photo -> photosPendingDeleteConfirm = listOf(photo) },
                 onOpenMaps = { lat, lng, label ->
                     Formatters.openLocationInGoogleMaps(context, lat, lng, label)
@@ -578,12 +619,16 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 hdrViewingEnabled = uiState.hdrViewingEnabled,
                 includeSubfolders = uiState.includeSubfolders,
                 loggerConfig = uiState.loggerConfig,
+                isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
+                googlePhotosCount = uiState.googlePhotosCount,
                 onToggleDarkTheme = { viewModel.toggleDarkTheme() },
                 onToggleHdrViewing = { viewModel.toggleHdrViewing() },
                 onToggleIncludeSubfolders = { viewModel.toggleIncludeSubfolders(it) },
                 onUpdateLoggerConfig = { viewModel.updateLoggerConfig(it) },
                 onClearLogs = { viewModel.clearAppLogs() },
                 onEmitTestLog = { viewModel.emitDiagnosticTestLog() },
+                onImportGooglePhotos = launchGooglePhotosImport,
+                onOpenCloudMediaSettings = launchCloudMediaSettings,
                 onClose = { showSettingsOverlay = false }
             )
         }
@@ -1164,6 +1209,8 @@ private fun GalleryTabContent(
     onConnectCameraFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
     onImportPhotos: () -> Unit,
+    onImportGooglePhotos: () -> Unit,
+    isGooglePhotosInstalled: Boolean,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.fillMaxSize()) {
@@ -1173,13 +1220,15 @@ private fun GalleryTabContent(
                     uiState.selectedFolderPath != null ||
                     uiState.mediaFilter != MediaFilter.ALL,
                 topContentPadding = topContentPadding,
+                isGooglePhotosInstalled = isGooglePhotosInstalled,
                 onClearFilter = {
                     onSelectFolder(null)
                     onSelectMediaFilter(MediaFilter.ALL)
                 },
                 onConnectCameraFolder = onConnectCameraFolder,
                 onCapturePhoto = onCapturePhoto,
-                onImportPhotos = onImportPhotos
+                onImportPhotos = onImportPhotos,
+                onImportGooglePhotos = onImportGooglePhotos
             )
         } else {
             GalleryPhotosContent(
@@ -1205,10 +1254,12 @@ private fun GalleryTabContent(
 private fun ApertureEmptyState(
     hasSearchOrFilter: Boolean,
     topContentPadding: Dp,
+    isGooglePhotosInstalled: Boolean,
     onClearFilter: () -> Unit,
     onConnectCameraFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
-    onImportPhotos: () -> Unit
+    onImportPhotos: () -> Unit,
+    onImportGooglePhotos: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -1342,6 +1393,33 @@ private fun ApertureEmptyState(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Import", maxLines = 1)
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedButton(
+                        onClick = onImportGooglePhotos,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("empty_import_google_photos_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudQueue,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(
+                                if (isGooglePhotosInstalled) {
+                                    R.string.action_import_google_photos_long
+                                } else {
+                                    R.string.action_cloud_picker
+                                }
+                            ),
+                            maxLines = 1
+                        )
                     }
                 }
             }

@@ -160,6 +160,18 @@
     <string name="logs_empty_title">No log entries match</string>
     <string name="logs_empty_body">Adjust your filters or interact with Aperture to record live diagnostic events.</string>
 
+    <!-- Google Photos Integration -->
+    <string name="google_photos_title">Google Photos</string>
+    <string name="google_photos_installed_desc">Google Photos app detected — browse cloud backups, albums, or share photos directly into Aperture.</string>
+    <string name="google_photos_fallback_desc">Google Photos app not detected — use the Android System Cloud Photo Picker to import cloud media.</string>
+    <string name="action_import_google_photos">Google Photos</string>
+    <string name="action_import_google_photos_long">Import from Google Photos</string>
+    <string name="action_cloud_picker">Cloud Photo Picker</string>
+    <string name="action_cloud_picker_settings">Cloud Media Settings</string>
+    <string name="action_open_in_google_photos">Photos App</string>
+    <string name="action_open_in_google_photos_full">Open in Google Photos</string>
+    <string name="details_source_google_photos">Google Photos Cloud Import</string>
+
     <!-- Content Descriptions -->
     <string name="cd_hero_banner">Editorial camera lens and contact sheet artwork</string>
     <string name="cd_view_mode">Change gallery view layout</string>
