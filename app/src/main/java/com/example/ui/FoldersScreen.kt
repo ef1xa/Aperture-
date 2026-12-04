@@ -28,6 +28,10 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
@@ -67,11 +71,18 @@ fun FoldersScreen(
     folders: List<ScannedFolder>,
     hasDefaultCameraConnected: Boolean,
     isGooglePhotosInstalled: Boolean = false,
+    trashedCount: Int = 0,
+    duplicateExtraCount: Int = 0,
+    pendingSyncCount: Int = 0,
     onFolderClick: (ScannedFolder) -> Unit,
     onConnectCameraFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
     onImportPhotos: () -> Unit,
     onImportGooglePhotos: () -> Unit = onImportPhotos,
+    onExportToGooglePhotos: () -> Unit = {},
+    onOpenGooglePhotosSync: () -> Unit = {},
+    onOpenRecycleBin: () -> Unit = {},
+    onOpenDuplicateCheck: () -> Unit = {},
     onRescan: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -89,11 +100,18 @@ fun FoldersScreen(
                 CollectionsQuickActionGrid(
                     hasDefaultCameraConnected = hasDefaultCameraConnected,
                     isGooglePhotosInstalled = isGooglePhotosInstalled,
+                    trashedCount = trashedCount,
+                    duplicateExtraCount = duplicateExtraCount,
+                    pendingSyncCount = pendingSyncCount,
                     onConnectCameraFolder = onConnectCameraFolder,
                     onRescan = onRescan,
                     onCapturePhoto = onCapturePhoto,
                     onImportPhotos = onImportPhotos,
-                    onImportGooglePhotos = onImportGooglePhotos
+                    onImportGooglePhotos = onImportGooglePhotos,
+                    onExportToGooglePhotos = onExportToGooglePhotos,
+                    onOpenGooglePhotosSync = onOpenGooglePhotosSync,
+                    onOpenRecycleBin = onOpenRecycleBin,
+                    onOpenDuplicateCheck = onOpenDuplicateCheck
                 )
             }
 
@@ -139,11 +157,18 @@ fun FoldersScreen(
                     CollectionsQuickActionGrid(
                         hasDefaultCameraConnected = hasDefaultCameraConnected,
                         isGooglePhotosInstalled = isGooglePhotosInstalled,
+                        trashedCount = trashedCount,
+                        duplicateExtraCount = duplicateExtraCount,
+                        pendingSyncCount = pendingSyncCount,
                         onConnectCameraFolder = onConnectCameraFolder,
                         onRescan = onRescan,
                         onCapturePhoto = onCapturePhoto,
                         onImportPhotos = onImportPhotos,
-                        onImportGooglePhotos = onImportGooglePhotos
+                        onImportGooglePhotos = onImportGooglePhotos,
+                        onExportToGooglePhotos = onExportToGooglePhotos,
+                        onOpenGooglePhotosSync = onOpenGooglePhotosSync,
+                        onOpenRecycleBin = onOpenRecycleBin,
+                        onOpenDuplicateCheck = onOpenDuplicateCheck
                     )
                 }
 
@@ -179,11 +204,18 @@ fun FoldersScreen(
 private fun CollectionsQuickActionGrid(
     hasDefaultCameraConnected: Boolean,
     isGooglePhotosInstalled: Boolean,
+    trashedCount: Int,
+    duplicateExtraCount: Int,
+    pendingSyncCount: Int,
     onConnectCameraFolder: () -> Unit,
     onRescan: () -> Unit,
     onCapturePhoto: () -> Unit,
     onImportPhotos: () -> Unit,
-    onImportGooglePhotos: () -> Unit
+    onImportGooglePhotos: () -> Unit,
+    onExportToGooglePhotos: () -> Unit,
+    onOpenGooglePhotosSync: () -> Unit,
+    onOpenRecycleBin: () -> Unit,
+    onOpenDuplicateCheck: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -229,17 +261,59 @@ private fun CollectionsQuickActionGrid(
                 modifier = Modifier.weight(1f)
             )
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            GooglePhotosQuickTile(
+                icon = Icons.Filled.FilterNone,
+                label = if (duplicateExtraCount > 0) "Duplicates ($duplicateExtraCount)" else "Duplicates",
+                testTag = "collections_duplicates_tile",
+                onClick = onOpenDuplicateCheck,
+                modifier = Modifier.weight(1f)
+            )
+            GooglePhotosQuickTile(
+                icon = Icons.Filled.DeleteOutline,
+                label = if (trashedCount > 0) "Recycle Bin ($trashedCount)" else "Recycle Bin",
+                testTag = "collections_recycle_bin_tile",
+                onClick = onOpenRecycleBin,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            GooglePhotosQuickTile(
+                icon = Icons.Filled.CloudQueue,
+                label = stringResource(
+                    if (isGooglePhotosInstalled) {
+                        R.string.action_import_google_photos
+                    } else {
+                        R.string.action_cloud_picker
+                    }
+                ),
+                testTag = "collections_google_photos_tile",
+                onClick = onImportGooglePhotos,
+                modifier = Modifier.weight(1f)
+            )
+            GooglePhotosQuickTile(
+                icon = Icons.Filled.CloudUpload,
+                label = "To Photos",
+                testTag = "collections_export_google_photos_tile",
+                onClick = onExportToGooglePhotos,
+                modifier = Modifier.weight(1f)
+            )
+        }
         GooglePhotosQuickTile(
-            icon = Icons.Filled.CloudQueue,
-            label = stringResource(
-                if (isGooglePhotosInstalled) {
-                    R.string.action_import_google_photos_long
-                } else {
-                    R.string.action_cloud_picker
-                }
-            ),
-            testTag = "collections_google_photos_tile",
-            onClick = onImportGooglePhotos,
+            icon = Icons.Filled.CloudSync,
+            label = if (pendingSyncCount > 0) {
+                "Sync Google Photos ($pendingSyncCount pending)"
+            } else {
+                stringResource(R.string.action_sync_google_photos)
+            },
+            testTag = "collections_sync_google_photos_tile",
+            onClick = onOpenGooglePhotosSync,
             modifier = Modifier.fillMaxWidth()
         )
     }

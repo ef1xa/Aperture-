@@ -60,9 +60,34 @@
     <string name="details_device_taken">Captured on device</string>
     <string name="details_video_specs">Video specifications</string>
     <string name="details_unknown_device">Device info not embedded</string>
-    <string name="delete_dialog_title">Delete %1$d item(s)?</string>
-    <string name="delete_dialog_body">Selected photos and videos in connected folders will be permanently removed from device storage. Imported items will be removed from Aperture.</string>
+    <string name="delete_dialog_title">Move %1$d item(s) to Recycle Bin?</string>
+    <string name="delete_dialog_body">Items moved to the Recycle Bin can be restored for 30 days before permanent deletion.</string>
+    <string name="action_move_to_bin">Move to Bin</string>
+    <string name="action_delete_permanently">Delete permanently instead</string>
     <string name="details_location">Location</string>
+
+    <!-- Recycle Bin -->
+    <string name="recycle_bin_title">Recycle Bin</string>
+    <string name="recycle_bin_restore">Restore</string>
+    <string name="recycle_bin_delete_forever">Delete Forever</string>
+    <string name="recycle_bin_delete_short">Delete</string>
+    <string name="recycle_bin_empty_action">Empty Bin</string>
+    <string name="recycle_bin_empty_title">Recycle Bin is empty</string>
+    <string name="recycle_bin_empty_body">Deleted photos and videos will appear here for 30 days so you can restore them anytime.</string>
+    <string name="recycle_bin_retention_notice">Items stay in the Recycle Bin for 30 days before automatic permanent deletion.</string>
+    <string name="recycle_bin_perm_delete_title">Delete %1$d item(s) forever?</string>
+    <string name="recycle_bin_perm_delete_body">This cannot be undone. These items will be permanently erased.</string>
+    <string name="recycle_bin_empty_confirm_title">Empty Recycle Bin?</string>
+    <string name="recycle_bin_empty_confirm_body">All %1$d item(s) in the Recycle Bin will be permanently erased.</string>
+
+    <!-- Duplicate Photos Check -->
+    <string name="duplicates_title">Duplicate Photos</string>
+    <string name="duplicates_rescan">Rescan duplicates</string>
+    <string name="duplicates_scanning_title">Scanning for duplicates…</string>
+    <string name="duplicates_none_title">No duplicate photos found</string>
+    <string name="duplicates_found_title">%1$d group(s) • %2$d extra copy(ies)</string>
+    <string name="duplicates_clean_all_cta">Keep Best Quality &amp; Move %1$d to Bin</string>
+    <string name="duplicates_none_hint">Your library has no exact file duplicates or lower-resolution visual duplicates.</string>
 
     <!-- Video Player -->
     <string name="video_play">Play video</string>
@@ -102,21 +127,19 @@
     <string name="details_lens_settings">Exposure</string>
     <string name="details_no_exif">No EXIF camera data embedded in this file.</string>
 
-    <!-- AI Photo Editor -->
-    <string name="action_ai_edit">AI Edit</string>
-    <string name="ai_editor_title">AI Photo Editor</string>
-    <string name="ai_editor_prompt_placeholder">Describe an edit (e.g. warm sunset light)…</string>
-    <string name="ai_editor_apply">Apply Edit</string>
-    <string name="ai_editor_save_copy">Save Copy</string>
-    <string name="ai_editor_saving">Saving…</string>
-    <string name="ai_editor_undo">Undo</string>
-    <string name="ai_editor_reset">Reset</string>
-    <string name="ai_editor_compare">Compare</string>
-    <string name="ai_editor_original_badge">Original</string>
-    <string name="ai_editor_edited_badge">AI Edited</string>
-    <string name="ai_editor_processing">Applying AI edit (may take 30–60s)…</string>
-    <string name="ai_editor_retry">Retry</string>
-    <string name="ai_editor_hold_to_compare">Hold photo to compare original</string>
+    <!-- Offline Photo Editor -->
+    <string name="action_edit">Edit</string>
+    <string name="editor_auto_enhance">Auto</string>
+    <string name="editor_save_copy">Save</string>
+    <string name="editor_saving">Saving…</string>
+    <string name="editor_undo">Undo</string>
+    <string name="editor_redo">Redo</string>
+    <string name="editor_reset">Reset</string>
+    <string name="editor_compare">Compare</string>
+    <string name="editor_original_badge">Original</string>
+    <string name="editor_discard_title">Discard edits?</string>
+    <string name="editor_discard_body">Your current adjustments, crops, and markup have not been saved yet.</string>
+    <string name="editor_discard_action">Discard</string>
 
     <!-- Ultra HDR Viewing -->
     <string name="hdr_badge_ultra">Ultra HDR</string>
@@ -140,7 +163,7 @@
     <string name="settings_ultra_hdr_desc">Enable Android 14+ HDR peak brightness for Ultra HDR photos</string>
     <string name="settings_section_logger">App Logger</string>
     <string name="settings_logger_enabled">Enable full app logging</string>
-    <string name="settings_logger_enabled_desc">Record app lifecycle, scanner, media, HDR, video, and AI editor events</string>
+    <string name="settings_logger_enabled_desc">Record app lifecycle, scanner, media, HDR, video, and photo editor events</string>
     <string name="settings_logger_min_level">Minimum log level</string>
     <string name="settings_logger_persist_file">Save logs to device file</string>
     <string name="settings_logger_persist_file_desc">Persist rotating diagnostic logs across app restarts</string>
@@ -162,15 +185,28 @@
 
     <!-- Google Photos Integration -->
     <string name="google_photos_title">Google Photos</string>
-    <string name="google_photos_installed_desc">Google Photos app detected — browse cloud backups, albums, or share photos directly into Aperture.</string>
-    <string name="google_photos_fallback_desc">Google Photos app not detected — use the Android System Cloud Photo Picker to import cloud media.</string>
+    <string name="google_photos_installed_desc">Google Photos app detected — sync, import, and export photos with duplicate &amp; higher-quality protection.</string>
+    <string name="google_photos_fallback_desc">Use the Android System Cloud Photo Picker to import cloud media or share backups.</string>
     <string name="action_import_google_photos">Google Photos</string>
     <string name="action_import_google_photos_long">Import from Google Photos</string>
+    <string name="action_export_google_photos">Export to Google Photos</string>
+    <string name="action_export_google_photos_short">To Photos</string>
+    <string name="action_sync_google_photos">Sync Google Photos</string>
+    <string name="action_sync_google_photos_now">Sync Check Now</string>
     <string name="action_cloud_picker">Cloud Photo Picker</string>
     <string name="action_cloud_picker_settings">Cloud Media Settings</string>
     <string name="action_open_in_google_photos">Photos App</string>
     <string name="action_open_in_google_photos_full">Open in Google Photos</string>
     <string name="details_source_google_photos">Google Photos Cloud Import</string>
+    <string name="google_photos_sync_title">Google Photos Sync</string>
+    <string name="gp_keep_hq_title">Keep higher quality on Google Photos</string>
+    <string name="gp_keep_hq_desc">Upload higher-resolution upgrades and skip lower-res local copies</string>
+    <string name="gp_skip_dupes_title">Skip exact duplicates</string>
+    <string name="gp_skip_dupes_desc">Exclude files already matched on Google Photos</string>
+    <string name="gp_auto_sync_check_title">Auto-check sync after scans</string>
+    <string name="gp_auto_sync_check_desc">Track unsynced camera media and quality upgrades automatically</string>
+    <string name="gp_export_sheet_title">Export to Google Photos</string>
+    <string name="gp_import_dupe_title">Duplicate Photos Detected</string>
 
     <!-- Content Descriptions -->
     <string name="cd_hero_banner">Editorial camera lens and contact sheet artwork</string>

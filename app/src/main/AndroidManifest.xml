@@ -42,6 +42,14 @@
             <data android:mimeType="video/*" />
         </intent>
         <intent>
+            <action android:name="android.intent.action.SEND_MULTIPLE" />
+            <data android:mimeType="image/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND_MULTIPLE" />
+            <data android:mimeType="video/*" />
+        </intent>
+        <intent>
             <action android:name="android.provider.MediaStore.ACTION_PICK_IMAGES_SETTINGS" />
         </intent>
     </queries>

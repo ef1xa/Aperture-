@@ -39,7 +39,7 @@ enum class AppLogCategory(val label: String) {
     MEDIA("Media"),
     VIDEO("Video"),
     GOOGLE_PHOTOS("Google Photos"),
-    AI_EDITOR("AI Editor"),
+    PHOTO_EDITOR("Photo Editor"),
     UI("UI")
 }
 
@@ -338,7 +338,10 @@ object AppLogger {
         if (parts.size < 6) return null
         val ts = parts[0].toLongOrNull() ?: return null
         val level = runCatching { AppLogLevel.valueOf(parts[1]) }.getOrNull() ?: AppLogLevel.INFO
-        val category = runCatching { AppLogCategory.valueOf(parts[2]) }.getOrNull() ?: AppLogCategory.APP
+        val category = when (parts[2]) {
+            "AI_EDITOR" -> AppLogCategory.PHOTO_EDITOR
+            else -> runCatching { AppLogCategory.valueOf(parts[2]) }.getOrNull() ?: AppLogCategory.APP
+        }
         val tag = parts[3]
         val thread = parts[4]
         val message = parts[5]

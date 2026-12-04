@@ -196,6 +196,109 @@ object GooglePhotosBridge {
         }.getOrNull()
     }
 
+    fun materializeLocalFileToCache(
+        context: Context,
+        sourceFile: File,
+        displayName: String
+    ): String? {
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) return null
+        return runCatching {
+            val safeBase = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .ifBlank { "GPhoto.jpg" }
+            val hashPrefix = sha256Short("${sourceFile.absolutePath}|${sourceFile.length()}|${System.currentTimeMillis()}")
+            val dir = File(context.filesDir, CACHE_DIR_NAME).apply { mkdirs() }
+            val destFile = File(dir, "${hashPrefix}_$safeBase")
+            sourceFile.inputStream().use { input ->
+                destFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            }
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                destFile
+            ).toString()
+        }.onFailure { err ->
+            AppLogger.e(AppLogCategory.GOOGLE_PHOTOS, TAG, "Failed restoring materialized Google Photos file", err)
+        }.getOrNull()
+    }
+
+    fun exportPhotosToGooglePhotos(context: Context, photos: List<PhotoItem>): Boolean {
+        if (photos.isEmpty()) return false
+        val shareUris = photos.mapNotNull { photo ->
+            if (photo.uri.scheme == ContentResolver.SCHEME_FILE) {
+                val path = photo.uri.path ?: return@mapNotNull null
+                runCatching {
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(path))
+                }.getOrNull()
+            } else {
+                photo.uri
+            }
+        }
+        if (shareUris.isEmpty()) return false
+
+        val hasPhotos = photos.any { !it.isVideo }
+        val hasVideos = photos.any { it.isVideo }
+        val mime = when {
+            hasPhotos && hasVideos -> "*/*"
+            photos.size == 1 -> photos.first().mimeType.ifBlank {
+                if (photos.first().isVideo) "video/*" else "image/*"
+            }
+            hasVideos -> "video/*"
+            else -> "image/*"
+        }
+
+        val intent = if (shareUris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, shareUris.first())
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = mime
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(shareUris))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+
+        if (isGooglePhotosInstalled(context)) {
+            val directIntent = Intent(intent).apply {
+                setPackage(GOOGLE_PHOTOS_PACKAGE)
+            }
+            if (runCatching { context.startActivity(directIntent); true }.getOrDefault(false)) {
+                AppLogger.i(
+                    AppLogCategory.GOOGLE_PHOTOS,
+                    TAG,
+                    "Exported ${shareUris.size} item(s) to Google Photos (${intent.action})"
+                )
+                return true
+            }
+        }
+
+        return runCatching {
+            context.startActivity(Intent.createChooser(intent, "Export to Google Photos"))
+            AppLogger.i(
+                AppLogCategory.GOOGLE_PHOTOS,
+                TAG,
+                "Opened chooser to export ${shareUris.size} item(s) to Google Photos"
+            )
+            true
+        }.onFailure { err ->
+            AppLogger.e(AppLogCategory.GOOGLE_PHOTOS, TAG, "Failed to export media to Google Photos", err)
+        }.getOrDefault(false)
+    }
+
+    fun openGooglePhotosApp(context: Context): Boolean {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(GOOGLE_PHOTOS_PACKAGE)
+            ?: return false
+        return runCatching {
+            context.startActivity(launchIntent)
+            AppLogger.i(AppLogCategory.GOOGLE_PHOTOS, TAG, "Launched Google Photos app")
+            true
+        }.getOrDefault(false)
+    }
+
     fun deleteMaterializedFileIfOwned(context: Context, uriString: String) {
         runCatching {
             val uri = Uri.parse(uriString)

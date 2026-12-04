@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -21,6 +22,7 @@ private val Context.galleryDataStore: DataStore<Preferences> by preferencesDataS
 
 data class GalleryPreferences(
     val viewMode: GalleryViewMode = GalleryViewMode.GRID_STANDARD,
+    val gridColumns: Int = 0,
     val sortOrder: SortOrder = SortOrder.NEWEST,
     val includeSubfolders: Boolean = true,
     val darkTheme: Boolean = false,
@@ -28,13 +30,19 @@ data class GalleryPreferences(
     val loggerConfig: LoggerConfig = LoggerConfig(),
     val connectedTreeUris: Set<String> = emptySet(),
     val importedPhotoUris: Set<String> = emptySet(),
-    val googlePhotosUris: Set<String> = emptySet()
+    val googlePhotosUris: Set<String> = emptySet(),
+    val keepHigherQualityOnGooglePhotos: Boolean = true,
+    val skipDuplicatesOnGooglePhotos: Boolean = true,
+    val autoSyncGooglePhotosCheck: Boolean = true,
+    val lastGooglePhotosSyncMillis: Long = 0L,
+    val exportedGooglePhotosRecords: List<ExportedGooglePhotoRecord> = emptyList()
 )
 
 class GalleryPreferencesRepository(private val context: Context) {
 
     private object Keys {
         val VIEW_MODE = stringPreferencesKey("view_mode")
+        val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val SORT_ORDER = stringPreferencesKey("sort_order")
         val INCLUDE_SUBFOLDERS = booleanPreferencesKey("include_subfolders")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
@@ -49,6 +57,11 @@ class GalleryPreferencesRepository(private val context: Context) {
         val CONNECTED_TREE_URIS = stringSetPreferencesKey("connected_tree_uris")
         val IMPORTED_PHOTO_URIS = stringSetPreferencesKey("imported_photo_uris")
         val GOOGLE_PHOTOS_URIS = stringSetPreferencesKey("google_photos_uris")
+        val KEEP_HIGHER_QUALITY_GOOGLE_PHOTOS = booleanPreferencesKey("keep_higher_quality_google_photos")
+        val SKIP_DUPLICATES_GOOGLE_PHOTOS = booleanPreferencesKey("skip_duplicates_google_photos")
+        val AUTO_SYNC_GOOGLE_PHOTOS_CHECK = booleanPreferencesKey("auto_sync_google_photos_check")
+        val LAST_GOOGLE_PHOTOS_SYNC_MILLIS = longPreferencesKey("last_google_photos_sync_millis")
+        val EXPORTED_GOOGLE_PHOTOS_RECORDS = stringPreferencesKey("exported_google_photos_records")
     }
 
     val preferencesFlow: Flow<GalleryPreferences> = context.galleryDataStore.data.map { prefs ->
@@ -65,7 +78,11 @@ class GalleryPreferencesRepository(private val context: Context) {
         } ?: AppLogLevel.DEBUG
 
         val enabledCategories = prefs[Keys.LOGGER_CATEGORIES]?.mapNotNull { raw ->
-            runCatching { AppLogCategory.valueOf(raw) }.getOrNull()
+            if (raw == "AI_EDITOR") {
+                AppLogCategory.PHOTO_EDITOR
+            } else {
+                runCatching { AppLogCategory.valueOf(raw) }.getOrNull()
+            }
         }?.toSet() ?: AppLogCategory.entries.toSet()
 
         val loggerConfig = LoggerConfig(
@@ -78,8 +95,13 @@ class GalleryPreferencesRepository(private val context: Context) {
             enabledCategories = enabledCategories
         )
 
+        val exportedRecords = prefs[Keys.EXPORTED_GOOGLE_PHOTOS_RECORDS]?.let { raw ->
+            ExportedGooglePhotoCodec.decode(raw)
+        } ?: emptyList()
+
         GalleryPreferences(
             viewMode = viewMode,
+            gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 0).coerceIn(0, 16),
             sortOrder = sortOrder,
             includeSubfolders = prefs[Keys.INCLUDE_SUBFOLDERS] ?: true,
             darkTheme = prefs[Keys.DARK_THEME] ?: false,
@@ -87,12 +109,21 @@ class GalleryPreferencesRepository(private val context: Context) {
             loggerConfig = loggerConfig,
             connectedTreeUris = prefs[Keys.CONNECTED_TREE_URIS] ?: emptySet(),
             importedPhotoUris = prefs[Keys.IMPORTED_PHOTO_URIS] ?: emptySet(),
-            googlePhotosUris = prefs[Keys.GOOGLE_PHOTOS_URIS] ?: emptySet()
+            googlePhotosUris = prefs[Keys.GOOGLE_PHOTOS_URIS] ?: emptySet(),
+            keepHigherQualityOnGooglePhotos = prefs[Keys.KEEP_HIGHER_QUALITY_GOOGLE_PHOTOS] ?: true,
+            skipDuplicatesOnGooglePhotos = prefs[Keys.SKIP_DUPLICATES_GOOGLE_PHOTOS] ?: true,
+            autoSyncGooglePhotosCheck = prefs[Keys.AUTO_SYNC_GOOGLE_PHOTOS_CHECK] ?: true,
+            lastGooglePhotosSyncMillis = prefs[Keys.LAST_GOOGLE_PHOTOS_SYNC_MILLIS] ?: 0L,
+            exportedGooglePhotosRecords = exportedRecords
         )
     }
 
     suspend fun setViewMode(mode: GalleryViewMode) {
         context.galleryDataStore.edit { it[Keys.VIEW_MODE] = mode.name }
+    }
+
+    suspend fun setGridColumns(columns: Int) {
+        context.galleryDataStore.edit { it[Keys.GRID_COLUMNS] = columns.coerceIn(0, 16) }
     }
 
     suspend fun setSortOrder(order: SortOrder) {
@@ -162,6 +193,43 @@ class GalleryPreferencesRepository(private val context: Context) {
         context.galleryDataStore.edit { prefs ->
             val current = prefs[Keys.GOOGLE_PHOTOS_URIS] ?: emptySet()
             prefs[Keys.GOOGLE_PHOTOS_URIS] = current - uris.toSet()
+        }
+    }
+
+    suspend fun setKeepHigherQualityOnGooglePhotos(enabled: Boolean) {
+        context.galleryDataStore.edit { it[Keys.KEEP_HIGHER_QUALITY_GOOGLE_PHOTOS] = enabled }
+    }
+
+    suspend fun setSkipDuplicatesOnGooglePhotos(enabled: Boolean) {
+        context.galleryDataStore.edit { it[Keys.SKIP_DUPLICATES_GOOGLE_PHOTOS] = enabled }
+    }
+
+    suspend fun setAutoSyncGooglePhotosCheck(enabled: Boolean) {
+        context.galleryDataStore.edit { it[Keys.AUTO_SYNC_GOOGLE_PHOTOS_CHECK] = enabled }
+    }
+
+    suspend fun setLastGooglePhotosSyncMillis(timestampMillis: Long) {
+        context.galleryDataStore.edit { it[Keys.LAST_GOOGLE_PHOTOS_SYNC_MILLIS] = timestampMillis }
+    }
+
+    suspend fun addExportedGooglePhotoRecords(newRecords: List<ExportedGooglePhotoRecord>) {
+        if (newRecords.isEmpty()) return
+        context.galleryDataStore.edit { prefs ->
+            val existing = prefs[Keys.EXPORTED_GOOGLE_PHOTOS_RECORDS]?.let {
+                ExportedGooglePhotoCodec.decode(it)
+            } ?: emptyList()
+            val mergedBySha = LinkedHashMap<String, ExportedGooglePhotoRecord>()
+            for (rec in existing) {
+                mergedBySha[rec.sha256] = rec
+            }
+            for (rec in newRecords) {
+                val prev = mergedBySha[rec.sha256]
+                if (prev == null || rec.sizeBytes >= prev.sizeBytes || rec.exportedAtMillis > prev.exportedAtMillis) {
+                    mergedBySha[rec.sha256] = rec
+                }
+            }
+            prefs[Keys.EXPORTED_GOOGLE_PHOTOS_RECORDS] =
+                ExportedGooglePhotoCodec.encode(mergedBySha.values.toList())
         }
     }
 }

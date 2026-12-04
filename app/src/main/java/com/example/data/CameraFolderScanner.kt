@@ -676,7 +676,11 @@ class CameraFolderScanner(private val context: Context) {
         }
     }
 
-    suspend fun saveEditedPhoto(bitmap: Bitmap, sourceDisplayName: String): Uri? =
+    suspend fun saveEditedPhoto(
+        bitmap: Bitmap,
+        sourceDisplayName: String,
+        suffix: String = "EDIT"
+    ): Uri? =
         withContext(Dispatchers.IO) {
             val cleanBase = sourceDisplayName
                 .substringBeforeLast('.')
@@ -684,7 +688,7 @@ class CameraFolderScanner(private val context: Context) {
                 .take(36)
                 .ifBlank { "IMG" }
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val fileName = "${cleanBase}_AI_${timestamp}.jpg"
+            val fileName = "${cleanBase}_${suffix}_${timestamp}.jpg"
 
             val safeBitmap = if (bitmap.config == Bitmap.Config.HARDWARE) {
                 bitmap.copy(Bitmap.Config.ARGB_8888, false)

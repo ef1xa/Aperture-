@@ -34,14 +34,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HdrOff
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -115,9 +117,10 @@ fun PhotoViewerOverlay(
     hdrViewingEnabled: Boolean,
     isGooglePhotosInstalled: Boolean = false,
     onToggleHdrViewing: () -> Unit,
-    onOpenAiEditor: (PhotoItem) -> Unit,
+    onOpenEditor: (PhotoItem) -> Unit,
     onClose: () -> Unit,
     onShare: (PhotoItem) -> Unit,
+    onExportToGooglePhotos: (PhotoItem) -> Unit = {},
     onOpenInGooglePhotos: (PhotoItem) -> Unit = {},
     onRequestDelete: (PhotoItem) -> Unit,
     onOpenMaps: (latitude: Double, longitude: Double, label: String) -> Unit,
@@ -374,7 +377,9 @@ fun PhotoViewerOverlay(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -387,12 +392,19 @@ fun PhotoViewerOverlay(
 
                     if (!currentPhoto.isVideo) {
                         LightboxActionItem(
-                            icon = Icons.Filled.AutoFixHigh,
-                            label = stringResource(R.string.action_ai_edit),
-                            testTag = "viewer_ai_edit_button",
-                            onClick = { onOpenAiEditor(currentPhoto) }
+                            icon = Icons.Filled.Tune,
+                            label = stringResource(R.string.action_edit),
+                            testTag = "viewer_edit_button",
+                            onClick = { onOpenEditor(currentPhoto) }
                         )
                     }
+
+                    LightboxActionItem(
+                        icon = Icons.Filled.CloudUpload,
+                        label = stringResource(R.string.action_export_google_photos_short),
+                        testTag = "viewer_export_google_photos_button",
+                        onClick = { onExportToGooglePhotos(currentPhoto) }
+                    )
 
                     if (activeExif != null && activeExif.hasLocation) {
                         LightboxActionItem(
@@ -452,6 +464,10 @@ fun PhotoViewerOverlay(
                 hdrViewingEnabled = hdrViewingEnabled,
                 displaySupportsHdr = displayHdrCaps.displaySupportsHdr,
                 isGooglePhotosInstalled = isGooglePhotosInstalled,
+                onExportToGooglePhotos = {
+                    showDetailsSheet = false
+                    onExportToGooglePhotos(currentPhoto)
+                },
                 onOpenInGooglePhotos = { onOpenInGooglePhotos(currentPhoto) },
                 onOpenMaps = { lat, lng ->
                     onOpenMaps(lat, lng, activeExif?.locationLabel ?: currentPhoto.displayName)
@@ -659,6 +675,7 @@ private fun PhotoDetailsSheet(
     hdrViewingEnabled: Boolean,
     displaySupportsHdr: Boolean,
     isGooglePhotosInstalled: Boolean,
+    onExportToGooglePhotos: () -> Unit,
     onOpenInGooglePhotos: () -> Unit,
     onOpenMaps: (latitude: Double, longitude: Double) -> Unit,
     onNavigateMaps: (latitude: Double, longitude: Double) -> Unit
@@ -971,8 +988,25 @@ private fun PhotoDetailsSheet(
             subtitle = photo.folderPath
         )
 
+        Spacer(modifier = Modifier.height(10.dp))
+        Button(
+            onClick = onExportToGooglePhotos,
+            shape = RoundedCornerShape(50),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("details_export_google_photos_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.CloudUpload,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.action_export_google_photos))
+        }
+
         if (isGooglePhotosInstalled) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
                 onClick = onOpenInGooglePhotos,
                 shape = RoundedCornerShape(50),

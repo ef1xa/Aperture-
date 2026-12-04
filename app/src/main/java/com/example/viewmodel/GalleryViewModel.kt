@@ -3,7 +3,6 @@ package com.example.viewmodel
 import android.app.Application
 import android.content.Intent
 import android.database.ContentObserver
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -12,21 +11,33 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.ai.AiPhotoEditorService
 import com.example.data.CameraFolderScanner
 import com.example.data.ConnectedTreeRoot
+import com.example.data.DuplicateGroup
+import com.example.data.DuplicatePhotoDetector
+import com.example.data.ExportedGooglePhotoRecord
 import com.example.data.GalleryPreferences
 import com.example.data.GalleryPreferencesRepository
 import com.example.data.GalleryViewMode
 import com.example.data.GooglePhotosBridge
+import com.example.data.GooglePhotosExportAnalysis
+import com.example.data.GooglePhotosExportCandidate
+import com.example.data.GooglePhotosSyncSummary
+import com.example.data.ImportDuplicateAnalysis
+import com.example.data.ImportDuplicatePolicy
 import com.example.data.MainDestination
 import com.example.data.MediaFilter
+import com.example.data.PendingTrashConsent
 import com.example.data.PhotoExifDetails
 import com.example.data.PhotoItem
 import com.example.data.PhotoSource
+import com.example.data.RecycleBinManager
 import com.example.data.ScanProgress
 import com.example.data.ScannedFolder
 import com.example.data.SortOrder
+import com.example.data.TrashedMediaItem
+import com.example.editor.OfflinePhotoEditorEngine
+import com.example.editor.PhotoEditRecipe
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
 import com.example.logging.LoggerConfig
@@ -43,20 +54,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-sealed interface AiEditorUiState {
-    data object Idle : AiEditorUiState
-    data class Processing(val activeLabel: String) : AiEditorUiState
-    data class Success(val editedBitmap: Bitmap, val summary: String? = null) : AiEditorUiState
-    data class Error(val message: String) : AiEditorUiState
-}
-
 data class GalleryUiState(
     val destination: MainDestination = MainDestination.GALLERY,
     val viewMode: GalleryViewMode = GalleryViewMode.GRID_STANDARD,
+    val gridColumns: Int = 0,
     val sortOrder: SortOrder = SortOrder.NEWEST,
     val includeSubfolders: Boolean = true,
     val darkTheme: Boolean = false,
     val hdrViewingEnabled: Boolean = true,
+    val keepHigherQualityOnGooglePhotos: Boolean = true,
+    val skipDuplicatesOnGooglePhotos: Boolean = true,
+    val autoSyncGooglePhotosCheck: Boolean = true,
     val loggerConfig: LoggerConfig = LoggerConfig(),
     val allPhotos: List<PhotoItem> = emptyList(),
     val visiblePhotos: List<PhotoItem> = emptyList(),
@@ -73,13 +81,22 @@ data class GalleryUiState(
     val activeViewerPhotoId: String? = null,
     val inspectedExif: PhotoExifDetails? = null,
     val isLoadingExif: Boolean = false,
-    val aiEditorPhoto: PhotoItem? = null,
-    val aiEditorState: AiEditorUiState = AiEditorUiState.Idle,
-    val aiEditHistory: List<Bitmap> = emptyList(),
-    val aiLastInstruction: String = "",
-    val aiIsSaving: Boolean = false,
+    val editingPhoto: PhotoItem? = null,
+    val isSavingEditedPhoto: Boolean = false,
+    val editorErrorMessage: String? = null,
     val statusBannerMessage: String? = null,
-    val isGooglePhotosInstalled: Boolean = false
+    val isGooglePhotosInstalled: Boolean = false,
+    val trashedItems: List<TrashedMediaItem> = emptyList(),
+    val isTrashActionRunning: Boolean = false,
+    val duplicateGroups: List<DuplicateGroup> = emptyList(),
+    val isScanningDuplicates: Boolean = false,
+    val hasScannedDuplicates: Boolean = false,
+    val isCleaningDuplicates: Boolean = false,
+    val pendingExportAnalysis: GooglePhotosExportAnalysis? = null,
+    val isAnalyzingExport: Boolean = false,
+    val pendingImportAnalysis: ImportDuplicateAnalysis? = null,
+    val isAnalyzingImport: Boolean = false,
+    val googlePhotosSyncSummary: GooglePhotosSyncSummary = GooglePhotosSyncSummary()
 ) {
     val hasDefaultCameraConnected: Boolean
         get() = connectedRoots.any { it.isDefaultCamera && it.isPermissionValid }
@@ -101,6 +118,18 @@ data class GalleryUiState(
 
     val selectedPhotos: List<PhotoItem>
         get() = visiblePhotos.filter { it.id in selectedPhotoIds }
+
+    val trashedCount: Int
+        get() = trashedItems.size
+
+    val trashedSizeBytes: Long
+        get() = trashedItems.sumOf { it.sizeBytes }
+
+    val duplicateExtraCount: Int
+        get() = duplicateGroups.sumOf { (it.items.size - 1).coerceAtLeast(0) }
+
+    val duplicateReclaimableBytes: Long
+        get() = duplicateGroups.sumOf { it.reclaimableBytes }
 }
 
 private data class InternalState(
@@ -115,24 +144,35 @@ private data class InternalState(
     val isSelectionMode: Boolean = false,
     val selectedPhotoIds: Set<String> = emptySet(),
     val pendingMediaStoreDeleteUris: List<Uri> = emptyList(),
+    val pendingMediaStoreTrashConsents: List<PendingTrashConsent> = emptyList(),
     val scanProgress: ScanProgress = ScanProgress(),
     val activeViewerPhotoId: String? = null,
     val inspectedExif: PhotoExifDetails? = null,
     val isLoadingExif: Boolean = false,
-    val aiEditorPhoto: PhotoItem? = null,
-    val aiEditorState: AiEditorUiState = AiEditorUiState.Idle,
-    val aiEditHistory: List<Bitmap> = emptyList(),
-    val aiLastInstruction: String = "",
-    val aiIsSaving: Boolean = false,
+    val editingPhoto: PhotoItem? = null,
+    val isSavingEditedPhoto: Boolean = false,
+    val editorErrorMessage: String? = null,
     val statusBannerMessage: String? = null,
-    val isGooglePhotosInstalled: Boolean = false
+    val isGooglePhotosInstalled: Boolean = false,
+    val trashedItems: List<TrashedMediaItem> = emptyList(),
+    val isTrashActionRunning: Boolean = false,
+    val duplicateGroups: List<DuplicateGroup> = emptyList(),
+    val isScanningDuplicates: Boolean = false,
+    val hasScannedDuplicates: Boolean = false,
+    val isCleaningDuplicates: Boolean = false,
+    val pendingExportAnalysis: GooglePhotosExportAnalysis? = null,
+    val isAnalyzingExport: Boolean = false,
+    val pendingImportAnalysis: ImportDuplicateAnalysis? = null,
+    val isAnalyzingImport: Boolean = false,
+    val googlePhotosSyncSummary: GooglePhotosSyncSummary = GooglePhotosSyncSummary()
 )
 
 class GalleryViewModel(
     application: Application,
     private val preferencesRepository: GalleryPreferencesRepository,
     private val scanner: CameraFolderScanner,
-    private val aiPhotoEditorService: AiPhotoEditorService
+    private val recycleBinManager: RecycleBinManager = RecycleBinManager(application),
+    private val duplicateDetector: DuplicatePhotoDetector = DuplicatePhotoDetector(application)
 ) : AndroidViewModel(application) {
 
     private val internalState = MutableStateFlow(InternalState())
@@ -140,7 +180,9 @@ class GalleryViewModel(
     private var scanJob: Job? = null
     private var exifJob: Job? = null
     private var timestampJob: Job? = null
-    private var aiEditJob: Job? = null
+    private var saveEditJob: Job? = null
+    private var duplicateScanJob: Job? = null
+    private var syncJob: Job? = null
     private var pendingCaptureUri: Uri? = null
     private var pendingVideoCaptureUri: Uri? = null
     private var pendingOpenViewerUri: String? = null
@@ -171,10 +213,14 @@ class GalleryViewModel(
         GalleryUiState(
             destination = state.destination,
             viewMode = prefs.viewMode,
+            gridColumns = prefs.gridColumns,
             sortOrder = prefs.sortOrder,
             includeSubfolders = prefs.includeSubfolders,
             darkTheme = prefs.darkTheme,
             hdrViewingEnabled = prefs.hdrViewingEnabled,
+            keepHigherQualityOnGooglePhotos = prefs.keepHigherQualityOnGooglePhotos,
+            skipDuplicatesOnGooglePhotos = prefs.skipDuplicatesOnGooglePhotos,
+            autoSyncGooglePhotosCheck = prefs.autoSyncGooglePhotosCheck,
             loggerConfig = prefs.loggerConfig,
             allPhotos = state.allPhotos,
             visiblePhotos = filtered,
@@ -191,13 +237,27 @@ class GalleryViewModel(
             activeViewerPhotoId = state.activeViewerPhotoId,
             inspectedExif = state.inspectedExif,
             isLoadingExif = state.isLoadingExif,
-            aiEditorPhoto = state.aiEditorPhoto,
-            aiEditorState = state.aiEditorState,
-            aiEditHistory = state.aiEditHistory,
-            aiLastInstruction = state.aiLastInstruction,
-            aiIsSaving = state.aiIsSaving,
+            editingPhoto = state.editingPhoto,
+            isSavingEditedPhoto = state.isSavingEditedPhoto,
+            editorErrorMessage = state.editorErrorMessage,
             statusBannerMessage = state.statusBannerMessage,
-            isGooglePhotosInstalled = state.isGooglePhotosInstalled
+            isGooglePhotosInstalled = state.isGooglePhotosInstalled,
+            trashedItems = state.trashedItems,
+            isTrashActionRunning = state.isTrashActionRunning,
+            duplicateGroups = state.duplicateGroups,
+            isScanningDuplicates = state.isScanningDuplicates,
+            hasScannedDuplicates = state.hasScannedDuplicates,
+            isCleaningDuplicates = state.isCleaningDuplicates,
+            pendingExportAnalysis = state.pendingExportAnalysis,
+            isAnalyzingExport = state.isAnalyzingExport,
+            pendingImportAnalysis = state.pendingImportAnalysis,
+            isAnalyzingImport = state.isAnalyzingImport,
+            googlePhotosSyncSummary = state.googlePhotosSyncSummary.copy(
+                lastSyncMillis = maxOf(
+                    state.googlePhotosSyncSummary.lastSyncMillis,
+                    prefs.lastGooglePhotosSyncMillis
+                )
+            )
         )
     }.stateIn(
         scope = viewModelScope,
@@ -207,6 +267,7 @@ class GalleryViewModel(
 
     init {
         refreshGooglePhotosAvailability()
+        refreshRecycleBin()
 
         runCatching {
             application.contentResolver.registerContentObserver(
@@ -230,16 +291,24 @@ class GalleryViewModel(
         }
 
         viewModelScope.launch {
+            var hasStartedInitialScan = false
             preferencesRepository.preferencesFlow
-                .distinctUntilChanged { old, new ->
-                    old.includeSubfolders == new.includeSubfolders &&
-                        old.connectedTreeUris == new.connectedTreeUris &&
-                        old.importedPhotoUris == new.importedPhotoUris &&
-                        old.googlePhotosUris == new.googlePhotosUris
-                }
                 .collect { prefs ->
+                    val shouldRescan = !hasStartedInitialScan ||
+                        latestPreferences.includeSubfolders != prefs.includeSubfolders ||
+                        latestPreferences.connectedTreeUris != prefs.connectedTreeUris ||
+                        latestPreferences.importedPhotoUris != prefs.importedPhotoUris ||
+                        latestPreferences.googlePhotosUris != prefs.googlePhotosUris
+
+                    val syncPrefsChanged = latestPreferences.exportedGooglePhotosRecords != prefs.exportedGooglePhotosRecords
                     latestPreferences = prefs
-                    triggerRescan(prefs)
+                    hasStartedInitialScan = true
+
+                    if (shouldRescan) {
+                        triggerRescan(prefs)
+                    } else if (syncPrefsChanged && internalState.value.allPhotos.isNotEmpty()) {
+                        refreshGooglePhotosSyncSummary(internalState.value.allPhotos, prefs, recordSyncTime = false)
+                    }
                 }
         }
     }
@@ -248,6 +317,13 @@ class GalleryViewModel(
         val installed = GooglePhotosBridge.isGooglePhotosInstalled(getApplication())
         internalState.update { state ->
             if (state.isGooglePhotosInstalled == installed) state else state.copy(isGooglePhotosInstalled = installed)
+        }
+    }
+
+    fun refreshRecycleBin() {
+        viewModelScope.launch {
+            val items = recycleBinManager.loadTrashedItems(purgeExpired = true)
+            internalState.update { it.copy(trashedItems = items) }
         }
     }
 
@@ -273,6 +349,15 @@ class GalleryViewModel(
     fun setViewMode(mode: GalleryViewMode) {
         viewModelScope.launch {
             preferencesRepository.setViewMode(mode)
+        }
+    }
+
+    fun setGridColumns(columns: Int) {
+        val clamped = columns.coerceIn(0, 16)
+        if (latestPreferences.gridColumns == clamped) return
+        AppLogger.d(AppLogCategory.UI, "GalleryVM", "Grid zoom updated to $clamped columns")
+        viewModelScope.launch {
+            preferencesRepository.setGridColumns(clamped)
         }
     }
 
@@ -309,6 +394,24 @@ class GalleryViewModel(
         }
     }
 
+    fun setKeepHigherQualityOnGooglePhotos(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setKeepHigherQualityOnGooglePhotos(enabled)
+        }
+    }
+
+    fun setSkipDuplicatesOnGooglePhotos(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setSkipDuplicatesOnGooglePhotos(enabled)
+        }
+    }
+
+    fun setAutoSyncGooglePhotosCheck(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAutoSyncGooglePhotosCheck(enabled)
+        }
+    }
+
     fun updateLoggerConfig(config: LoggerConfig) {
         AppLogger.updateConfig(config)
         viewModelScope.launch {
@@ -325,7 +428,7 @@ class GalleryViewModel(
         AppLogger.i(
             AppLogCategory.APP,
             "Diagnostics",
-            "Test log recorded: media=${state.allPhotos.size} (${state.photoOnlyCount} photos, ${state.videoCount} videos), folders=${state.scannedFolders.size}, hdr=${state.hdrViewingEnabled}"
+            "Test log recorded: media=${state.allPhotos.size} (${state.photoOnlyCount} photos, ${state.videoCount} videos), trash=${state.trashedCount}, dupGroups=${state.duplicateGroups.size}, hdr=${state.hdrViewingEnabled}"
         )
     }
 
@@ -415,8 +518,58 @@ class GalleryViewModel(
         }
     }
 
-    fun deletePhotos(photos: List<PhotoItem>) {
+    fun deletePhotos(photos: List<PhotoItem>, permanently: Boolean = false) {
         if (photos.isEmpty()) return
+        if (permanently) {
+            deletePhotosPermanentlyInternal(photos)
+            return
+        }
+
+        viewModelScope.launch {
+            internalState.update { it.copy(isTrashActionRunning = true) }
+            val outcome = recycleBinManager.moveToRecycleBin(photos)
+
+            if (outcome.removedImportedUris.isNotEmpty()) {
+                preferencesRepository.removeImportedPhotoUris(outcome.removedImportedUris)
+            }
+            if (outcome.removedGooglePhotosUris.isNotEmpty()) {
+                preferencesRepository.removeGooglePhotosUris(outcome.removedGooglePhotosUris)
+            }
+
+            if (outcome.movedOriginalIds.isNotEmpty()) {
+                val updatedTrash = recycleBinManager.loadTrashedItems(purgeExpired = false)
+                removeDeletedFromInMemoryState(outcome.movedOriginalIds, updatedTrash)
+                triggerRescan()
+            }
+
+            internalState.update { it.copy(isTrashActionRunning = false) }
+
+            if (outcome.pendingConsentItems.isNotEmpty()) {
+                internalState.update {
+                    it.copy(
+                        pendingMediaStoreTrashConsents = outcome.pendingConsentItems,
+                        pendingMediaStoreDeleteUris = outcome.requiresMediaStoreConsentUris
+                    )
+                }
+            } else {
+                val movedCount = outcome.movedOriginalIds.size
+                val message = when {
+                    movedCount > 0 && outcome.failedCount > 0 ->
+                        "Moved $movedCount item${if (movedCount == 1) "" else "s"} to Recycle Bin; ${outcome.failedCount} failed"
+                    movedCount > 0 ->
+                        "Moved $movedCount item${if (movedCount == 1) "" else "s"} to Recycle Bin"
+                    outcome.failedCount > 0 ->
+                        "Unable to move item(s) to Recycle Bin. Check folder write access in Scanner."
+                    else -> null
+                }
+                if (message != null) {
+                    internalState.update { it.copy(statusBannerMessage = message) }
+                }
+            }
+        }
+    }
+
+    private fun deletePhotosPermanentlyInternal(photos: List<PhotoItem>) {
         viewModelScope.launch {
             val outcome = scanner.deletePhotos(photos)
 
@@ -428,40 +581,24 @@ class GalleryViewModel(
             }
 
             if (outcome.deletedIds.isNotEmpty()) {
-                internalState.update { state ->
-                    val remaining = state.allPhotos.filterNot { it.id in outcome.deletedIds }
-                    val remainingSelected = state.selectedPhotoIds - outcome.deletedIds
-                    val updatedViewerId = if (state.activeViewerPhotoId in outcome.deletedIds) {
-                        val currentVisible = uiState.value.visiblePhotos
-                        val oldIdx = currentVisible.indexOfFirst { it.id == state.activeViewerPhotoId }
-                        val nextVisible = currentVisible.filterNot { it.id in outcome.deletedIds }
-                        nextVisible.getOrNull(oldIdx.coerceAtMost(nextVisible.lastIndex))?.id
-                    } else {
-                        state.activeViewerPhotoId
-                    }
-
-                    state.copy(
-                        allPhotos = remaining,
-                        selectedPhotoIds = remainingSelected,
-                        isSelectionMode = remainingSelected.isNotEmpty(),
-                        activeViewerPhotoId = updatedViewerId,
-                        inspectedExif = if (state.inspectedExif?.photoId in outcome.deletedIds) null else state.inspectedExif
-                    )
-                }
+                removeDeletedFromInMemoryState(outcome.deletedIds, internalState.value.trashedItems)
                 triggerRescan()
             }
 
             if (outcome.requiresMediaStoreConsentUris.isNotEmpty()) {
                 internalState.update {
-                    it.copy(pendingMediaStoreDeleteUris = outcome.requiresMediaStoreConsentUris)
+                    it.copy(
+                        pendingMediaStoreTrashConsents = emptyList(),
+                        pendingMediaStoreDeleteUris = outcome.requiresMediaStoreConsentUris
+                    )
                 }
             } else {
                 val deletedCount = outcome.deletedIds.size
                 val message = when {
                     deletedCount > 0 && outcome.failedCount > 0 ->
-                        "Deleted $deletedCount item${if (deletedCount == 1) "" else "s"}; ${outcome.failedCount} could not be deleted"
+                        "Permanently deleted $deletedCount item${if (deletedCount == 1) "" else "s"}; ${outcome.failedCount} failed"
                     deletedCount > 0 ->
-                        "Deleted $deletedCount item${if (deletedCount == 1) "" else "s"}"
+                        "Permanently deleted $deletedCount item${if (deletedCount == 1) "" else "s"}"
                     outcome.failedCount > 0 ->
                         "Unable to delete. Reconnect folder with write permission in Scanner."
                     else -> null
@@ -473,22 +610,434 @@ class GalleryViewModel(
         }
     }
 
-    fun onMediaStoreDeleteConsentResult(approved: Boolean) {
-        val pendingCount = internalState.value.pendingMediaStoreDeleteUris.size
-        internalState.update {
-            it.copy(
-                pendingMediaStoreDeleteUris = emptyList(),
-                isSelectionMode = if (approved) false else it.isSelectionMode,
-                selectedPhotoIds = if (approved) emptySet() else it.selectedPhotoIds,
-                statusBannerMessage = if (approved && pendingCount > 0) {
-                    "Deleted $pendingCount item${if (pendingCount == 1) "" else "s"}"
-                } else {
-                    it.statusBannerMessage
-                }
+    private fun removeDeletedFromInMemoryState(
+        removedIds: Set<String>,
+        updatedTrash: List<TrashedMediaItem>
+    ) {
+        internalState.update { state ->
+            val remaining = state.allPhotos.filterNot { it.id in removedIds }
+            val remainingSelected = state.selectedPhotoIds - removedIds
+            val updatedViewerId = if (state.activeViewerPhotoId in removedIds) {
+                val currentVisible = uiState.value.visiblePhotos
+                val oldIdx = currentVisible.indexOfFirst { it.id == state.activeViewerPhotoId }
+                val nextVisible = currentVisible.filterNot { it.id in removedIds }
+                nextVisible.getOrNull(oldIdx.coerceAtMost(nextVisible.lastIndex))?.id
+            } else {
+                state.activeViewerPhotoId
+            }
+
+            val updatedDupGroups = state.duplicateGroups.mapNotNull { group ->
+                val remainingCandidates = group.items.filterNot { it.photo.id in removedIds }
+                if (remainingCandidates.size <= 1) null else group.copy(
+                    items = remainingCandidates,
+                    reclaimableBytes = remainingCandidates.drop(1).sumOf { it.photo.sizeBytes }
+                )
+            }
+
+            state.copy(
+                allPhotos = remaining,
+                selectedPhotoIds = remainingSelected,
+                isSelectionMode = remainingSelected.isNotEmpty(),
+                activeViewerPhotoId = updatedViewerId,
+                inspectedExif = if (state.inspectedExif?.photoId in removedIds) null else state.inspectedExif,
+                trashedItems = updatedTrash,
+                duplicateGroups = updatedDupGroups
             )
         }
-        if (approved) {
-            triggerRescan()
+    }
+
+    fun onMediaStoreDeleteConsentResult(approved: Boolean) {
+        val pendingTrash = internalState.value.pendingMediaStoreTrashConsents
+        val pendingUrisCount = internalState.value.pendingMediaStoreDeleteUris.size
+
+        viewModelScope.launch {
+            if (pendingTrash.isNotEmpty()) {
+                if (approved) {
+                    val updatedTrash = recycleBinManager.commitPendingConsentItems(pendingTrash)
+                    val movedIds = pendingTrash.mapTo(HashSet()) { it.originalPhoto.id }
+                    removeDeletedFromInMemoryState(movedIds, updatedTrash)
+                    internalState.update {
+                        it.copy(
+                            pendingMediaStoreDeleteUris = emptyList(),
+                            pendingMediaStoreTrashConsents = emptyList(),
+                            isSelectionMode = false,
+                            selectedPhotoIds = emptySet(),
+                            statusBannerMessage = "Moved ${movedIds.size} item${if (movedIds.size == 1) "" else "s"} to Recycle Bin"
+                        )
+                    }
+                    triggerRescan()
+                } else {
+                    recycleBinManager.discardPendingConsentItems(pendingTrash)
+                    internalState.update {
+                        it.copy(
+                            pendingMediaStoreDeleteUris = emptyList(),
+                            pendingMediaStoreTrashConsents = emptyList()
+                        )
+                    }
+                }
+            } else {
+                internalState.update {
+                    it.copy(
+                        pendingMediaStoreDeleteUris = emptyList(),
+                        isSelectionMode = if (approved) false else it.isSelectionMode,
+                        selectedPhotoIds = if (approved) emptySet() else it.selectedPhotoIds,
+                        statusBannerMessage = if (approved && pendingUrisCount > 0) {
+                            "Deleted $pendingUrisCount item${if (pendingUrisCount == 1) "" else "s"}"
+                        } else {
+                            it.statusBannerMessage
+                        }
+                    )
+                }
+                if (approved) {
+                    triggerRescan()
+                }
+            }
+        }
+    }
+
+    fun restoreFromRecycleBin(items: List<TrashedMediaItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            internalState.update { it.copy(isTrashActionRunning = true) }
+            val outcome = recycleBinManager.restoreItems(items)
+            if (outcome.restoredImportedUris.isNotEmpty()) {
+                preferencesRepository.addImportedPhotoUris(outcome.restoredImportedUris)
+            }
+            if (outcome.restoredGooglePhotosUris.isNotEmpty()) {
+                preferencesRepository.addGooglePhotosUris(outcome.restoredGooglePhotosUris)
+            }
+            internalState.update {
+                it.copy(
+                    trashedItems = outcome.remainingTrashedItems,
+                    isTrashActionRunning = false,
+                    statusBannerMessage = when {
+                        outcome.restoredCount > 0 && outcome.failedCount > 0 ->
+                            "Restored ${outcome.restoredCount} item(s); ${outcome.failedCount} could not be restored"
+                        outcome.restoredCount > 0 ->
+                            "Restored ${outcome.restoredCount} item${if (outcome.restoredCount == 1) "" else "s"} from Recycle Bin"
+                        else -> "Could not restore selected item(s)"
+                    }
+                )
+            }
+            if (outcome.restoredCount > 0) {
+                triggerRescan()
+            }
+        }
+    }
+
+    fun deleteForeverFromRecycleBin(items: List<TrashedMediaItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            internalState.update { it.copy(isTrashActionRunning = true) }
+            val remaining = recycleBinManager.deletePermanently(items)
+            internalState.update {
+                it.copy(
+                    trashedItems = remaining,
+                    isTrashActionRunning = false,
+                    statusBannerMessage = "Permanently deleted ${items.size} item${if (items.size == 1) "" else "s"}"
+                )
+            }
+        }
+    }
+
+    fun emptyRecycleBin() {
+        if (internalState.value.trashedItems.isEmpty()) return
+        viewModelScope.launch {
+            internalState.update { it.copy(isTrashActionRunning = true) }
+            val remaining = recycleBinManager.emptyRecycleBin()
+            internalState.update {
+                it.copy(
+                    trashedItems = remaining,
+                    isTrashActionRunning = false,
+                    statusBannerMessage = "Emptied Recycle Bin"
+                )
+            }
+        }
+    }
+
+    // --- In-App Duplicate Photos Check ---
+
+    fun scanForDuplicates() {
+        val photos = internalState.value.allPhotos
+        duplicateScanJob?.cancel()
+        duplicateScanJob = viewModelScope.launch {
+            internalState.update { it.copy(isScanningDuplicates = true) }
+            val groups = duplicateDetector.scanLibraryDuplicates(photos)
+            internalState.update {
+                it.copy(
+                    duplicateGroups = groups,
+                    isScanningDuplicates = false,
+                    hasScannedDuplicates = true
+                )
+            }
+        }
+    }
+
+    fun cleanDuplicateGroup(groupId: String, keepPhotoIds: Set<String>) {
+        val group = internalState.value.duplicateGroups.firstOrNull { it.groupId == groupId } ?: return
+        val toTrash = group.items
+            .map { it.photo }
+            .filterNot { it.id in keepPhotoIds }
+        if (toTrash.isEmpty()) return
+
+        internalState.update { state ->
+            state.copy(
+                duplicateGroups = state.duplicateGroups.filterNot { it.groupId == groupId }
+            )
+        }
+        deletePhotos(toTrash, permanently = false)
+    }
+
+    fun cleanAllLowerQualityDuplicates() {
+        val groups = internalState.value.duplicateGroups
+        if (groups.isEmpty()) return
+        val toTrash = groups.flatMap { group ->
+            group.items
+                .filterNot { it.photo.id == group.recommendedKeepId }
+                .map { it.photo }
+        }.distinctBy { it.id }
+
+        if (toTrash.isEmpty()) return
+        internalState.update { it.copy(isCleaningDuplicates = true) }
+        deletePhotos(toTrash, permanently = false)
+        internalState.update { it.copy(isCleaningDuplicates = false, duplicateGroups = emptyList()) }
+    }
+
+    // --- Google Photos Export, Import Duplicate Check & Two-Way Sync ---
+
+    fun syncWithGooglePhotos() {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
+            internalState.update {
+                it.copy(
+                    googlePhotosSyncSummary = it.googlePhotosSyncSummary.copy(isSyncing = true)
+                )
+            }
+            refreshGooglePhotosAvailability()
+            val photos = internalState.value.allPhotos
+            val prefs = latestPreferences
+            val now = System.currentTimeMillis()
+            preferencesRepository.setLastGooglePhotosSyncMillis(now)
+            val summary = duplicateDetector.computeSyncSummary(
+                allLibraryPhotos = photos,
+                exportedRecords = prefs.exportedGooglePhotosRecords,
+                lastSyncMillis = now
+            )
+            internalState.update {
+                it.copy(
+                    googlePhotosSyncSummary = summary,
+                    statusBannerMessage = "Google Photos sync checked: ${summary.pendingUploadCount} new, ${summary.upgradesAvailableCount} upgrades"
+                )
+            }
+            AppLogger.i(
+                AppLogCategory.GOOGLE_PHOTOS,
+                "GalleryVM",
+                "Google Photos sync complete: synced=${summary.syncedLibraryCount}, backedUp=${summary.backedUpLocalCount}, pending=${summary.pendingUploadCount}, upgrades=${summary.upgradesAvailableCount}"
+            )
+        }
+    }
+
+    private fun refreshGooglePhotosSyncSummary(
+        photos: List<PhotoItem>,
+        prefs: GalleryPreferences,
+        recordSyncTime: Boolean
+    ) {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
+            val timestamp = if (recordSyncTime) System.currentTimeMillis() else prefs.lastGooglePhotosSyncMillis
+            val summary = duplicateDetector.computeSyncSummary(
+                allLibraryPhotos = photos,
+                exportedRecords = prefs.exportedGooglePhotosRecords,
+                lastSyncMillis = timestamp
+            )
+            internalState.update { it.copy(googlePhotosSyncSummary = summary) }
+        }
+    }
+
+    fun requestGooglePhotosExport(photos: List<PhotoItem>) {
+        if (photos.isEmpty()) return
+        viewModelScope.launch {
+            internalState.update { it.copy(isAnalyzingExport = true) }
+            val analysis = duplicateDetector.analyzeGooglePhotosExport(
+                candidates = photos,
+                allLibraryPhotos = internalState.value.allPhotos,
+                exportedRecords = latestPreferences.exportedGooglePhotosRecords
+            )
+            internalState.update {
+                it.copy(
+                    isAnalyzingExport = false,
+                    pendingExportAnalysis = analysis
+                )
+            }
+        }
+    }
+
+    fun requestBackupPendingToGooglePhotos() {
+        val localPhotos = internalState.value.allPhotos.filter { it.source != PhotoSource.GOOGLE_PHOTOS }
+        if (localPhotos.isEmpty()) {
+            internalState.update {
+                it.copy(statusBannerMessage = "No local device photos available to export to Google Photos")
+            }
+            return
+        }
+        requestGooglePhotosExport(localPhotos)
+    }
+
+    fun dismissExportAnalysis() {
+        internalState.update { it.copy(pendingExportAnalysis = null) }
+    }
+
+    fun confirmGooglePhotosExport(
+        candidatesToExport: List<GooglePhotosExportCandidate>,
+        lowerQualityLocalToTrash: List<PhotoItem>
+    ) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            internalState.update { it.copy(pendingExportAnalysis = null) }
+
+            if (lowerQualityLocalToTrash.isNotEmpty()) {
+                deletePhotos(lowerQualityLocalToTrash, permanently = false)
+            }
+
+            if (candidatesToExport.isEmpty()) {
+                if (lowerQualityLocalToTrash.isNotEmpty()) {
+                    internalState.update {
+                        it.copy(
+                            statusBannerMessage = "Kept higher-quality copies on Google Photos & moved ${lowerQualityLocalToTrash.size} lower-quality local copy(ies) to Recycle Bin"
+                        )
+                    }
+                }
+                return@launch
+            }
+
+            val now = System.currentTimeMillis()
+            val records = candidatesToExport.mapNotNull { item ->
+                val fp = item.localFingerprint
+                if (fp.sha256.isBlank()) null
+                else ExportedGooglePhotoRecord(
+                    sha256 = fp.sha256,
+                    dHash = fp.dHash,
+                    width = fp.width,
+                    height = fp.height,
+                    sizeBytes = fp.sizeBytes,
+                    displayName = item.photo.displayName,
+                    mediaType = item.photo.mediaType,
+                    exportedAtMillis = now
+                )
+            }
+            if (records.isNotEmpty()) {
+                preferencesRepository.addExportedGooglePhotoRecords(records)
+                preferencesRepository.setLastGooglePhotosSyncMillis(now)
+            }
+
+            val launched = GooglePhotosBridge.exportPhotosToGooglePhotos(
+                context = app,
+                photos = candidatesToExport.map { it.photo }
+            )
+            if (launched) {
+                internalState.update {
+                    it.copy(
+                        isSelectionMode = false,
+                        selectedPhotoIds = emptySet(),
+                        statusBannerMessage = "Sent ${candidatesToExport.size} item${if (candidatesToExport.size == 1) "" else "s"} to Google Photos"
+                    )
+                }
+            } else {
+                internalState.update {
+                    it.copy(statusBannerMessage = "Google Photos is unavailable to receive exported media")
+                }
+            }
+        }
+    }
+
+    fun dismissImportAnalysis() {
+        val analysis = internalState.value.pendingImportAnalysis ?: return
+        internalState.update { it.copy(pendingImportAnalysis = null) }
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            analysis.candidates.forEach { candidate ->
+                if (candidate.persistedOrStagedUriString != candidate.originalUri.toString()) {
+                    GooglePhotosBridge.deleteMaterializedFileIfOwned(app, candidate.persistedOrStagedUriString)
+                }
+            }
+        }
+    }
+
+    fun confirmImportWithPolicy(
+        policy: ImportDuplicatePolicy,
+        moveSupersededLocalToTrash: Boolean
+    ) {
+        val analysis = internalState.value.pendingImportAnalysis ?: return
+        val app = getApplication<Application>()
+
+        viewModelScope.launch {
+            internalState.update { it.copy(pendingImportAnalysis = null) }
+
+            val accepted = mutableListOf<String>()
+            val rejected = mutableListOf<String>()
+            val localToTrash = mutableListOf<PhotoItem>()
+
+            for (item in analysis.candidates) {
+                val keep = when (policy) {
+                    ImportDuplicatePolicy.IMPORT_ALL -> true
+                    ImportDuplicatePolicy.SKIP_DUPLICATES -> !item.isDuplicate
+                    ImportDuplicatePolicy.KEEP_HIGHER_QUALITY ->
+                        !item.isDuplicate || item.incomingIsHigherQuality
+                }
+                if (keep) {
+                    accepted.add(item.persistedOrStagedUriString)
+                    if (policy == ImportDuplicatePolicy.KEEP_HIGHER_QUALITY &&
+                        moveSupersededLocalToTrash &&
+                        item.incomingIsHigherQuality &&
+                        item.matchedExistingPhoto != null
+                    ) {
+                        localToTrash.add(item.matchedExistingPhoto)
+                    }
+                } else {
+                    if (item.persistedOrStagedUriString != item.originalUri.toString()) {
+                        rejected.add(item.persistedOrStagedUriString)
+                    }
+                }
+            }
+
+            if (rejected.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    rejected.forEach { GooglePhotosBridge.deleteMaterializedFileIfOwned(app, it) }
+                }
+            }
+
+            if (localToTrash.isNotEmpty()) {
+                deletePhotos(localToTrash.distinctBy { it.id }, permanently = false)
+            }
+
+            if (accepted.isNotEmpty()) {
+                if (analysis.fromGooglePhotos) {
+                    preferencesRepository.addGooglePhotosUris(accepted)
+                } else {
+                    val cloudUris = mutableListOf<String>()
+                    val regularUris = mutableListOf<String>()
+                    analysis.candidates.filter { it.persistedOrStagedUriString in accepted }.forEach {
+                        if (GooglePhotosBridge.isGooglePhotosCloudUri(it.originalUri)) {
+                            cloudUris.add(it.persistedOrStagedUriString)
+                        } else {
+                            regularUris.add(it.persistedOrStagedUriString)
+                        }
+                    }
+                    if (cloudUris.isNotEmpty()) preferencesRepository.addGooglePhotosUris(cloudUris)
+                    if (regularUris.isNotEmpty()) preferencesRepository.addImportedPhotoUris(regularUris)
+                }
+                val skippedCount = analysis.candidates.size - accepted.size
+                val msg = buildString {
+                    append("Imported ${accepted.size} item${if (accepted.size == 1) "" else "s"}")
+                    if (skippedCount > 0) append(" • skipped $skippedCount duplicate(s)")
+                    if (localToTrash.isNotEmpty()) append(" • moved ${localToTrash.size} lower-quality local copy(ies) to Bin")
+                }
+                internalState.update { it.copy(statusBannerMessage = msg) }
+            } else {
+                internalState.update {
+                    it.copy(statusBannerMessage = "All ${analysis.candidates.size} selected item(s) were duplicates already in Aperture")
+                }
+            }
         }
     }
 
@@ -506,161 +1055,113 @@ class GalleryViewModel(
     fun closePhotoViewer() {
         AppLogger.d(AppLogCategory.NAVIGATION, "GalleryVM", "Closed full-screen viewer")
         exifJob?.cancel()
-        aiEditJob?.cancel()
+        saveEditJob?.cancel()
         internalState.update {
             it.copy(
                 activeViewerPhotoId = null,
                 inspectedExif = null,
                 isLoadingExif = false,
-                aiEditorPhoto = null,
-                aiEditorState = AiEditorUiState.Idle,
-                aiEditHistory = emptyList(),
-                aiLastInstruction = "",
-                aiIsSaving = false
+                editingPhoto = null,
+                isSavingEditedPhoto = false,
+                editorErrorMessage = null
             )
         }
     }
 
-    fun openAiPhotoEditor(photo: PhotoItem) {
+    fun openPhotoEditor(photo: PhotoItem) {
         if (photo.isVideo) return
-        AppLogger.i(AppLogCategory.AI_EDITOR, "GalleryVM", "Opened AI Photo Editor for ${photo.displayName}")
-        aiEditJob?.cancel()
+        AppLogger.i(AppLogCategory.PHOTO_EDITOR, "GalleryVM", "Opened Photo Editor for ${photo.displayName}")
+        saveEditJob?.cancel()
         internalState.update {
             it.copy(
-                aiEditorPhoto = photo,
-                aiEditorState = AiEditorUiState.Idle,
-                aiEditHistory = emptyList(),
-                aiLastInstruction = "",
-                aiIsSaving = false
+                editingPhoto = photo,
+                isSavingEditedPhoto = false,
+                editorErrorMessage = null
             )
         }
     }
 
-    fun closeAiPhotoEditor() {
-        aiEditJob?.cancel()
+    fun closePhotoEditor() {
+        saveEditJob?.cancel()
         internalState.update {
             it.copy(
-                aiEditorPhoto = null,
-                aiEditorState = AiEditorUiState.Idle,
-                aiEditHistory = emptyList(),
-                aiLastInstruction = "",
-                aiIsSaving = false
+                editingPhoto = null,
+                isSavingEditedPhoto = false,
+                editorErrorMessage = null
             )
         }
     }
 
-    fun applyAiPhotoEdit(instruction: String, label: String? = null) {
-        val targetPhoto = internalState.value.aiEditorPhoto ?: return
-        val trimmed = instruction.trim()
-        if (trimmed.isEmpty()) return
+    fun clearEditorError() {
+        internalState.update { it.copy(editorErrorMessage = null) }
+    }
 
-        val baseBitmap = internalState.value.aiEditHistory.lastOrNull()
-        aiEditJob?.cancel()
-        aiEditJob = viewModelScope.launch {
-            internalState.update {
-                it.copy(
-                    aiEditorState = AiEditorUiState.Processing(label ?: "Custom AI edit"),
-                    aiLastInstruction = trimmed
-                )
-            }
+    fun saveEditedPhoto(recipe: PhotoEditRecipe) {
+        val currentState = internalState.value
+        val sourcePhoto = currentState.editingPhoto ?: return
+        if (currentState.isSavingEditedPhoto) return
+
+        saveEditJob = viewModelScope.launch {
+            internalState.update { it.copy(isSavingEditedPhoto = true, editorErrorMessage = null) }
             try {
-                val result = aiPhotoEditorService.editPhoto(
-                    sourceUri = targetPhoto.uri,
-                    baseBitmapOverride = baseBitmap,
-                    instruction = trimmed
-                )
-                internalState.update { state ->
-                    val updatedHistory = (state.aiEditHistory + result.editedBitmap).takeLast(5)
-                    state.copy(
-                        aiEditorState = AiEditorUiState.Success(
-                            editedBitmap = result.editedBitmap,
-                            summary = result.summary
-                        ),
-                        aiEditHistory = updatedHistory
+                val app = getApplication<Application>()
+                val fullResBase = OfflinePhotoEditorEngine.decodeBaseBitmap(
+                    context = app,
+                    uri = sourcePhoto.uri,
+                    maxEdgePx = OfflinePhotoEditorEngine.EXPORT_MAX_EDGE_PX
+                ) ?: throw IllegalStateException("Could not decode original photo for export.")
+
+                val rendered = try {
+                    OfflinePhotoEditorEngine.renderBitmap(
+                        baseBitmap = fullResBase,
+                        recipe = recipe,
+                        applyCropRect = true,
+                        includeStrokes = true
                     )
+                } finally {
+                    fullResBase.recycle()
+                }
+
+                val savedUri = try {
+                    scanner.saveEditedPhoto(rendered, sourcePhoto.displayName, suffix = "EDIT")
+                } finally {
+                    if (!rendered.isRecycled) {
+                        rendered.recycle()
+                    }
+                }
+
+                if (savedUri != null) {
+                    AppLogger.i(
+                        AppLogCategory.PHOTO_EDITOR,
+                        "GalleryVM",
+                        "Saved edited copy for ${sourcePhoto.displayName} -> $savedUri"
+                    )
+                    internalState.update {
+                        it.copy(
+                            isSavingEditedPhoto = false,
+                            editingPhoto = null,
+                            editorErrorMessage = null,
+                            statusBannerMessage = "Saved edited copy to DCIM/Camera"
+                        )
+                    }
+                    triggerRescan()
+                } else {
+                    internalState.update {
+                        it.copy(
+                            isSavingEditedPhoto = false,
+                            editorErrorMessage = "Could not save edited photo to DCIM/Camera."
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                internalState.update { state ->
-                    state.copy(
-                        aiEditorState = AiEditorUiState.Error(
-                            e.message?.takeIf { it.isNotBlank() }
-                                ?: "AI photo editing failed. Please try again."
-                        )
-                    )
-                }
-            }
-        }
-    }
-
-    fun cancelAiPhotoEdit() {
-        aiEditJob?.cancel()
-        internalState.update { state ->
-            val previous = state.aiEditHistory.lastOrNull()
-            state.copy(
-                aiEditorState = if (previous != null) {
-                    AiEditorUiState.Success(previous)
-                } else {
-                    AiEditorUiState.Idle
-                }
-            )
-        }
-    }
-
-    fun undoAiPhotoEdit() {
-        aiEditJob?.cancel()
-        internalState.update { state ->
-            val trimmed = state.aiEditHistory.dropLast(1)
-            val prev = trimmed.lastOrNull()
-            state.copy(
-                aiEditHistory = trimmed,
-                aiEditorState = if (prev != null) {
-                    AiEditorUiState.Success(prev)
-                } else {
-                    AiEditorUiState.Idle
-                }
-            )
-        }
-    }
-
-    fun resetAiPhotoEdit() {
-        aiEditJob?.cancel()
-        internalState.update { state ->
-            state.copy(
-                aiEditHistory = emptyList(),
-                aiEditorState = AiEditorUiState.Idle
-            )
-        }
-    }
-
-    fun saveAiEditedPhoto() {
-        val currentState = internalState.value
-        val sourcePhoto = currentState.aiEditorPhoto ?: return
-        val bitmapToSave = currentState.aiEditHistory.lastOrNull() ?: return
-        if (currentState.aiIsSaving) return
-
-        viewModelScope.launch {
-            internalState.update { it.copy(aiIsSaving = true) }
-            val savedUri = scanner.saveEditedPhoto(bitmapToSave, sourcePhoto.displayName)
-            if (savedUri != null) {
-                AppLogger.i(AppLogCategory.AI_EDITOR, "GalleryVM", "Saved AI edited copy for ${sourcePhoto.displayName} -> $savedUri")
+                AppLogger.e(AppLogCategory.PHOTO_EDITOR, "GalleryVM", "Failed to save edited photo", e)
                 internalState.update {
                     it.copy(
-                        aiIsSaving = false,
-                        aiEditorPhoto = null,
-                        aiEditorState = AiEditorUiState.Idle,
-                        aiEditHistory = emptyList(),
-                        aiLastInstruction = "",
-                        statusBannerMessage = "Saved AI edited copy to DCIM/Camera"
-                    )
-                }
-                triggerRescan()
-            } else {
-                internalState.update {
-                    it.copy(
-                        aiIsSaving = false,
-                        aiEditorState = AiEditorUiState.Error("Could not save edited photo to DCIM/Camera.")
+                        isSavingEditedPhoto = false,
+                        editorErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
+                            ?: "Could not export edited photo."
                     )
                 }
             }
@@ -735,13 +1236,12 @@ class GalleryViewModel(
         if (uris.isEmpty()) return
         val app = getApplication<Application>()
         viewModelScope.launch {
-            val cloudPersisted = mutableListOf<String>()
-            val regularPersisted = mutableListOf<String>()
+            internalState.update { it.copy(isAnalyzingImport = true) }
 
-            withContext(Dispatchers.IO) {
-                for (uri in uris) {
-                    if (GooglePhotosBridge.isGooglePhotosCloudUri(uri)) {
-                        GooglePhotosBridge.persistOrMaterializeUri(app, uri)?.let { cloudPersisted.add(it) }
+            val pairs = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    val persisted = if (GooglePhotosBridge.isGooglePhotosCloudUri(uri)) {
+                        GooglePhotosBridge.persistOrMaterializeUri(app, uri)
                     } else {
                         val persistedDirectly = runCatching {
                             app.contentResolver.takePersistableUriPermission(
@@ -751,37 +1251,63 @@ class GalleryViewModel(
                             true
                         }.getOrDefault(false)
                         if (persistedDirectly) {
-                            regularPersisted.add(uri.toString())
+                            uri.toString()
                         } else {
-                            GooglePhotosBridge.persistOrMaterializeUri(app, uri)?.let { regularPersisted.add(it) }
+                            GooglePhotosBridge.persistOrMaterializeUri(app, uri)
                         }
                     }
+                    persisted?.let { uri to it }
+                }
+            }
+
+            if (pairs.isEmpty()) {
+                internalState.update { it.copy(isAnalyzingImport = false) }
+                return@launch
+            }
+
+            val existing = internalState.value.allPhotos
+            if (existing.isNotEmpty()) {
+                val analysis = duplicateDetector.analyzeIncomingImports(
+                    persistedPairs = pairs,
+                    existingPhotos = existing,
+                    fromGooglePhotos = false,
+                    openFirstInViewer = false
+                )
+                if (analysis.duplicateCount > 0) {
+                    internalState.update {
+                        it.copy(isAnalyzingImport = false, pendingImportAnalysis = analysis)
+                    }
+                    return@launch
+                }
+            }
+
+            val cloudPersisted = mutableListOf<String>()
+            val regularPersisted = mutableListOf<String>()
+            pairs.forEach { (origUri, persistedStr) ->
+                if (GooglePhotosBridge.isGooglePhotosCloudUri(origUri)) {
+                    cloudPersisted.add(persistedStr)
+                } else {
+                    regularPersisted.add(persistedStr)
                 }
             }
 
             if (cloudPersisted.isNotEmpty()) {
                 preferencesRepository.addGooglePhotosUris(cloudPersisted)
-                AppLogger.i(
-                    AppLogCategory.GOOGLE_PHOTOS,
-                    "GalleryVM",
-                    "Imported ${cloudPersisted.size} cloud photo/video item(s) via Photo Picker"
-                )
             }
             if (regularPersisted.isNotEmpty()) {
                 preferencesRepository.addImportedPhotoUris(regularPersisted)
             }
 
             val totalImported = cloudPersisted.size + regularPersisted.size
-            if (totalImported > 0) {
-                internalState.update {
-                    it.copy(
-                        statusBannerMessage = if (cloudPersisted.isNotEmpty() && regularPersisted.isEmpty()) {
-                            "Added $totalImported item${if (totalImported == 1) "" else "s"} from Google Photos"
-                        } else {
-                            "Imported $totalImported item${if (totalImported == 1) "" else "s"}"
-                        }
-                    )
-                }
+            internalState.update {
+                it.copy(
+                    isAnalyzingImport = false,
+                    statusBannerMessage = if (cloudPersisted.isNotEmpty() && regularPersisted.isEmpty()) {
+                        "Added $totalImported item${if (totalImported == 1) "" else "s"} from Google Photos"
+                    } else {
+                        "Imported $totalImported item${if (totalImported == 1) "" else "s"}"
+                    }
+                )
             }
         }
     }
@@ -790,24 +1316,47 @@ class GalleryViewModel(
         if (uris.isEmpty()) return
         val app = getApplication<Application>()
         viewModelScope.launch {
-            val persisted = withContext(Dispatchers.IO) {
+            internalState.update { it.copy(isAnalyzingImport = true) }
+
+            val pairs = withContext(Dispatchers.IO) {
                 uris.mapNotNull { uri ->
-                    GooglePhotosBridge.persistOrMaterializeUri(app, uri)
-                }.distinct()
+                    GooglePhotosBridge.persistOrMaterializeUri(app, uri)?.let { uri to it }
+                }.distinctBy { it.second }
             }
 
-            if (persisted.isEmpty()) {
+            if (pairs.isEmpty()) {
                 AppLogger.w(
                     AppLogCategory.GOOGLE_PHOTOS,
                     "GalleryVM",
                     "Could not import ${uris.size} item(s) from Google Photos"
                 )
                 internalState.update {
-                    it.copy(statusBannerMessage = "Could not access selected Google Photos media")
+                    it.copy(
+                        isAnalyzingImport = false,
+                        statusBannerMessage = "Could not access selected Google Photos media"
+                    )
                 }
                 return@launch
             }
 
+            // When importing interactively (not single external ACTION_VIEW), run duplicate & quality check
+            val existing = internalState.value.allPhotos
+            if (!openFirstInViewer && existing.isNotEmpty()) {
+                val analysis = duplicateDetector.analyzeIncomingImports(
+                    persistedPairs = pairs,
+                    existingPhotos = existing,
+                    fromGooglePhotos = true,
+                    openFirstInViewer = false
+                )
+                if (analysis.duplicateCount > 0) {
+                    internalState.update {
+                        it.copy(isAnalyzingImport = false, pendingImportAnalysis = analysis)
+                    }
+                    return@launch
+                }
+            }
+
+            val persisted = pairs.map { it.second }
             AppLogger.i(
                 AppLogCategory.GOOGLE_PHOTOS,
                 "GalleryVM",
@@ -815,7 +1364,7 @@ class GalleryViewModel(
             )
 
             val firstId = persisted.first()
-            val alreadyInMemory = internalState.value.allPhotos.any { it.id == firstId }
+            val alreadyInMemory = existing.any { it.id == firstId }
             if (openFirstInViewer) {
                 if (alreadyInMemory) {
                     internalState.update { state ->
@@ -838,15 +1387,17 @@ class GalleryViewModel(
             val existingPrefs = latestPreferences.googlePhotosUris
             preferencesRepository.addGooglePhotosUris(persisted)
 
-            if (!openFirstInViewer || persisted.size > 1) {
-                internalState.update {
-                    it.copy(
-                        statusBannerMessage = "Imported ${persisted.size} item${if (persisted.size == 1) "" else "s"} from Google Photos"
-                    )
-                }
+            internalState.update {
+                it.copy(
+                    isAnalyzingImport = false,
+                    statusBannerMessage = if (!openFirstInViewer || persisted.size > 1) {
+                        "Imported ${persisted.size} item${if (persisted.size == 1) "" else "s"} from Google Photos"
+                    } else {
+                        it.statusBannerMessage
+                    }
+                )
             }
 
-            // Force rescan if all URIs were already persisted previously so viewer/banner still reflects fresh state
             if (persisted.all { it in existingPrefs } && !alreadyInMemory) {
                 triggerRescan()
             }
@@ -881,6 +1432,15 @@ class GalleryViewModel(
         if (!opened) {
             internalState.update {
                 it.copy(statusBannerMessage = "Google Photos is unavailable to open this item")
+            }
+        }
+    }
+
+    fun openGooglePhotosApp() {
+        val opened = GooglePhotosBridge.openGooglePhotosApp(getApplication())
+        if (!opened) {
+            internalState.update {
+                it.copy(statusBannerMessage = "Google Photos app is not installed on this device")
             }
         }
     }
@@ -1007,6 +1567,9 @@ class GalleryViewModel(
             }
 
             hydrateOriginalTimestamps(result.photos)
+            if (prefs.autoSyncGooglePhotosCheck) {
+                refreshGooglePhotosSyncSummary(result.photos, prefs, recordSyncTime = false)
+            }
         }
     }
 
@@ -1077,8 +1640,9 @@ class GalleryViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             val prefsRepo = GalleryPreferencesRepository(application)
             val scanner = CameraFolderScanner(application)
-            val aiEditorService = AiPhotoEditorService(application)
-            return GalleryViewModel(application, prefsRepo, scanner, aiEditorService) as T
+            val recycleBin = RecycleBinManager(application)
+            val duplicateDetector = DuplicatePhotoDetector(application)
+            return GalleryViewModel(application, prefsRepo, scanner, recycleBin, duplicateDetector) as T
         }
     }
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
@@ -68,6 +70,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -138,7 +141,11 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     var showSortSheet by remember { mutableStateOf(false) }
     var showCaptureSheet by remember { mutableStateOf(false) }
     var showSettingsOverlay by remember { mutableStateOf(false) }
+    var showRecycleBinOverlay by remember { mutableStateOf(false) }
+    var showDuplicatesOverlay by remember { mutableStateOf(false) }
+    var showGooglePhotosSyncSheet by remember { mutableStateOf(false) }
     var photosPendingDeleteConfirm by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
+    var deletePermanentlyInstead by remember { mutableStateOf(false) }
     var isGalleryChromeVisible by remember { mutableStateOf(true) }
     var topChromeHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
@@ -426,6 +433,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         topContentPadding = topChromePadding,
                                         onSelectMediaFilter = { viewModel.setMediaFilter(it) },
                                         onSelectFolder = { viewModel.selectFolder(it) },
+                                        onGridColumnsChange = { viewModel.setGridColumns(it) },
                                         onPhotoClick = { photo ->
                                             if (uiState.isSelectionMode) {
                                                 viewModel.togglePhotoSelection(photo.id)
@@ -451,6 +459,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         folders = uiState.scannedFolders,
                                         hasDefaultCameraConnected = uiState.hasDefaultCameraConnected,
                                         isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
+                                        trashedCount = uiState.trashedCount,
+                                        duplicateExtraCount = uiState.duplicateExtraCount,
+                                        pendingSyncCount = uiState.googlePhotosSyncSummary.pendingUploadCount +
+                                            uiState.googlePhotosSyncSummary.upgradesAvailableCount,
                                         onFolderClick = { folder ->
                                             viewModel.selectFolder(folder.path, switchToGallery = true)
                                         },
@@ -458,6 +470,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onCapturePhoto = openCaptureChooser,
                                         onImportPhotos = launchPhotoPicker,
                                         onImportGooglePhotos = launchGooglePhotosImport,
+                                        onExportToGooglePhotos = { viewModel.requestBackupPendingToGooglePhotos() },
+                                        onOpenGooglePhotosSync = { showGooglePhotosSyncSheet = true },
+                                        onOpenRecycleBin = { showRecycleBinOverlay = true },
+                                        onOpenDuplicateCheck = { showDuplicatesOverlay = true },
                                         onRescan = { viewModel.triggerRescan() },
                                         modifier = Modifier.padding(top = topChromePadding)
                                     )
@@ -472,6 +488,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onCapturePhoto = openCaptureChooser,
                                         onImportPhotos = launchPhotoPicker,
                                         onImportGooglePhotos = launchGooglePhotosImport,
+                                        onExportToGooglePhotos = { viewModel.requestBackupPendingToGooglePhotos() },
+                                        onOpenGooglePhotosSync = { showGooglePhotosSyncSheet = true },
+                                        onOpenRecycleBin = { showRecycleBinOverlay = true },
+                                        onOpenDuplicateCheck = { showDuplicatesOverlay = true },
                                         onOpenCloudMediaSettings = launchCloudMediaSettings,
                                         onToggleSubfolders = { viewModel.toggleIncludeSubfolders(it) },
                                         onDisconnectRoot = { viewModel.disconnectTreeFolder(it) },
@@ -509,11 +529,17 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         totalCount = uiState.visiblePhotos.size,
                                         onClearSelection = { viewModel.clearSelection() },
                                         onToggleSelectAll = { viewModel.toggleSelectAllVisible() },
+                                        onExportGooglePhotos = {
+                                            if (uiState.selectedPhotos.isNotEmpty()) {
+                                                viewModel.requestGooglePhotosExport(uiState.selectedPhotos)
+                                            }
+                                        },
                                         onShareSelected = {
                                             Formatters.sharePhotos(context, uiState.selectedPhotos)
                                         },
                                         onDeleteSelected = {
                                             if (uiState.selectedPhotos.isNotEmpty()) {
+                                                deletePermanentlyInstead = false
                                                 photosPendingDeleteConfirm = uiState.selectedPhotos
                                             }
                                         }
@@ -531,7 +557,12 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                     )
                                 }
 
-                                AnimatedVisibility(visible = uiState.scanProgress.isScanning) {
+                                AnimatedVisibility(
+                                    visible = uiState.scanProgress.isScanning ||
+                                        uiState.isAnalyzingExport ||
+                                        uiState.isAnalyzingImport ||
+                                        uiState.isTrashActionRunning
+                                ) {
                                     LinearProgressIndicator(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -554,11 +585,17 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 uiState = uiState,
                                 onSelectDestination = { viewModel.selectDestination(it) },
                                 onCapturePhoto = openCaptureChooser,
+                                onExportGooglePhotos = {
+                                    if (uiState.selectedPhotos.isNotEmpty()) {
+                                        viewModel.requestGooglePhotosExport(uiState.selectedPhotos)
+                                    }
+                                },
                                 onShareSelected = {
                                     Formatters.sharePhotos(context, uiState.selectedPhotos)
                                 },
                                 onDeleteSelected = {
                                     if (uiState.selectedPhotos.isNotEmpty()) {
+                                        deletePermanentlyInstead = false
                                         photosPendingDeleteConfirm = uiState.selectedPhotos
                                     }
                                 }
@@ -567,6 +604,35 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     }
                 }
             }
+        }
+
+        if (showRecycleBinOverlay) {
+            RecycleBinOverlay(
+                trashedItems = uiState.trashedItems,
+                isActionRunning = uiState.isTrashActionRunning,
+                onRestoreItems = { items -> viewModel.restoreFromRecycleBin(items) },
+                onDeleteForever = { items -> viewModel.deleteForeverFromRecycleBin(items) },
+                onEmptyBin = { viewModel.emptyRecycleBin() },
+                onClose = { showRecycleBinOverlay = false }
+            )
+        }
+
+        if (showDuplicatesOverlay) {
+            DuplicatesOverlay(
+                duplicateGroups = uiState.duplicateGroups,
+                isScanning = uiState.isScanningDuplicates,
+                hasScanned = uiState.hasScannedDuplicates,
+                isCleaning = uiState.isCleaningDuplicates,
+                totalLibraryPhotosCount = uiState.allPhotos.size,
+                onRescanDuplicates = { viewModel.scanForDuplicates() },
+                onCleanGroup = { groupId, keepIds -> viewModel.cleanDuplicateGroup(groupId, keepIds) },
+                onCleanAllBestQuality = { viewModel.cleanAllLowerQualityDuplicates() },
+                onOpenPhoto = { photoId ->
+                    showDuplicatesOverlay = false
+                    viewModel.openPhotoViewer(photoId)
+                },
+                onClose = { showDuplicatesOverlay = false }
+            )
         }
 
         val activePhotoId = uiState.activeViewerPhotoId
@@ -579,11 +645,15 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 hdrViewingEnabled = uiState.hdrViewingEnabled,
                 isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
                 onToggleHdrViewing = { viewModel.toggleHdrViewing() },
-                onOpenAiEditor = { photo -> viewModel.openAiPhotoEditor(photo) },
+                onOpenEditor = { photo -> viewModel.openPhotoEditor(photo) },
                 onClose = { viewModel.closePhotoViewer() },
                 onShare = { Formatters.sharePhoto(context, it) },
+                onExportToGooglePhotos = { photo -> viewModel.requestGooglePhotosExport(listOf(photo)) },
                 onOpenInGooglePhotos = { photo -> viewModel.openPhotoInGooglePhotos(photo) },
-                onRequestDelete = { photo -> photosPendingDeleteConfirm = listOf(photo) },
+                onRequestDelete = { photo ->
+                    deletePermanentlyInstead = false
+                    photosPendingDeleteConfirm = listOf(photo)
+                },
                 onOpenMaps = { lat, lng, label ->
                     Formatters.openLocationInGoogleMaps(context, lat, lng, label)
                 },
@@ -594,22 +664,15 @@ fun ApertureApp(viewModel: GalleryViewModel) {
             )
         }
 
-        val editingPhoto = uiState.aiEditorPhoto
+        val editingPhoto = uiState.editingPhoto
         if (editingPhoto != null) {
-            AiPhotoEditorOverlay(
+            PhotoEditorOverlay(
                 photo = editingPhoto,
-                editorState = uiState.aiEditorState,
-                editHistory = uiState.aiEditHistory,
-                lastInstruction = uiState.aiLastInstruction,
-                isSaving = uiState.aiIsSaving,
-                onClose = { viewModel.closeAiPhotoEditor() },
-                onApplyEdit = { instruction, label ->
-                    viewModel.applyAiPhotoEdit(instruction, label)
-                },
-                onCancelEdit = { viewModel.cancelAiPhotoEdit() },
-                onUndo = { viewModel.undoAiPhotoEdit() },
-                onReset = { viewModel.resetAiPhotoEdit() },
-                onSaveCopy = { viewModel.saveAiEditedPhoto() }
+                isSaving = uiState.isSavingEditedPhoto,
+                errorMessage = uiState.editorErrorMessage,
+                onDismissError = { viewModel.clearEditorError() },
+                onClose = { viewModel.closePhotoEditor() },
+                onSaveCopy = { recipe -> viewModel.saveEditedPhoto(recipe) }
             )
         }
 
@@ -671,6 +734,76 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         }
     }
 
+    if (showGooglePhotosSyncSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showGooglePhotosSyncSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+        ) {
+            GooglePhotosSyncSheet(
+                summary = uiState.googlePhotosSyncSummary,
+                isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
+                keepHigherQualityOnGooglePhotos = uiState.keepHigherQualityOnGooglePhotos,
+                skipDuplicatesOnGooglePhotos = uiState.skipDuplicatesOnGooglePhotos,
+                autoSyncCheck = uiState.autoSyncGooglePhotosCheck,
+                onToggleKeepHigherQuality = { viewModel.setKeepHigherQualityOnGooglePhotos(it) },
+                onToggleSkipDuplicates = { viewModel.setSkipDuplicatesOnGooglePhotos(it) },
+                onToggleAutoSyncCheck = { viewModel.setAutoSyncGooglePhotosCheck(it) },
+                onSyncNow = { viewModel.syncWithGooglePhotos() },
+                onExportPendingToGooglePhotos = {
+                    showGooglePhotosSyncSheet = false
+                    viewModel.requestBackupPendingToGooglePhotos()
+                },
+                onImportFromGooglePhotos = {
+                    showGooglePhotosSyncSheet = false
+                    launchGooglePhotosImport()
+                },
+                onOpenGooglePhotosApp = { viewModel.openGooglePhotosApp() },
+                onOpenCloudMediaSettings = launchCloudMediaSettings
+            )
+        }
+    }
+
+    val pendingExportAnalysis = uiState.pendingExportAnalysis
+    if (pendingExportAnalysis != null) {
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.dismissExportAnalysis() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+        ) {
+            GooglePhotosExportSheet(
+                analysis = pendingExportAnalysis,
+                defaultSkipDuplicates = uiState.skipDuplicatesOnGooglePhotos,
+                defaultKeepHigherQuality = uiState.keepHigherQualityOnGooglePhotos,
+                onOpenInGooglePhotos = { photo -> viewModel.openPhotoInGooglePhotos(photo) },
+                onConfirmExport = { toExport, toTrash ->
+                    viewModel.confirmGooglePhotosExport(toExport, toTrash)
+                },
+                onDismiss = { viewModel.dismissExportAnalysis() }
+            )
+        }
+    }
+
+    val pendingImportAnalysis = uiState.pendingImportAnalysis
+    if (pendingImportAnalysis != null) {
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.dismissImportAnalysis() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+        ) {
+            GooglePhotosImportDuplicateSheet(
+                analysis = pendingImportAnalysis,
+                onConfirmImport = { policy, moveLowerToBin ->
+                    viewModel.confirmImportWithPolicy(policy, moveLowerToBin)
+                },
+                onDismiss = { viewModel.dismissImportAnalysis() }
+            )
+        }
+    }
+
     if (photosPendingDeleteConfirm.isNotEmpty()) {
         val count = photosPendingDeleteConfirm.size
         AlertDialog(
@@ -686,25 +819,60 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 Text(text = stringResource(R.string.delete_dialog_title, count))
             },
             text = {
-                Text(
-                    text = stringResource(R.string.delete_dialog_body),
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                Column {
+                    Text(
+                        text = stringResource(R.string.delete_dialog_body),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { deletePermanentlyInstead = !deletePermanentlyInstead }
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Checkbox(
+                            checked = deletePermanentlyInstead,
+                            onCheckedChange = { deletePermanentlyInstead = it }
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.action_delete_permanently),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         val toDelete = photosPendingDeleteConfirm
+                        val permanent = deletePermanentlyInstead
                         photosPendingDeleteConfirm = emptyList()
-                        viewModel.deletePhotos(toDelete)
+                        viewModel.deletePhotos(toDelete, permanently = permanent)
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
+                        containerColor = if (deletePermanentlyInstead) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        contentColor = if (deletePermanentlyInstead) {
+                            MaterialTheme.colorScheme.onError
+                        } else {
+                            MaterialTheme.colorScheme.onPrimary
+                        }
                     ),
                     modifier = Modifier.testTag("confirm_delete_button")
                 ) {
-                    Text(stringResource(R.string.action_delete))
+                    Text(
+                        stringResource(
+                            if (deletePermanentlyInstead) R.string.recycle_bin_delete_forever else R.string.action_move_to_bin
+                        )
+                    )
                 }
             },
             dismissButton = {
@@ -724,6 +892,7 @@ private fun FloatingBottomDockContainer(
     uiState: GalleryUiState,
     onSelectDestination: (MainDestination) -> Unit,
     onCapturePhoto: () -> Unit,
+    onExportGooglePhotos: () -> Unit,
     onShareSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
     modifier: Modifier = Modifier
@@ -754,16 +923,53 @@ private fun FloatingBottomDockContainer(
                     modifier = Modifier.testTag("floating_selection_dock")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "${uiState.selectedPhotoIds.size} selected",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 10.dp)
+                            text = "${uiState.selectedPhotoIds.size}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp)
                         )
+
+                        Surface(
+                            onClick = onExportGooglePhotos,
+                            enabled = hasSelected,
+                            shape = RoundedCornerShape(50),
+                            color = if (hasSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            contentColor = if (hasSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("dock_export_google_photos_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudUpload,
+                                    contentDescription = stringResource(R.string.action_export_google_photos),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.action_export_google_photos_short),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
 
                         Surface(
                             onClick = onShareSelected,
@@ -780,7 +986,7 @@ private fun FloatingBottomDockContainer(
                                 .testTag("dock_share_selected_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 16.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -815,7 +1021,7 @@ private fun FloatingBottomDockContainer(
                                 .testTag("dock_delete_selected_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 16.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -927,6 +1133,7 @@ private fun SelectionTopBar(
     totalCount: Int,
     onClearSelection: () -> Unit,
     onToggleSelectAll: () -> Unit,
+    onExportGooglePhotos: () -> Unit,
     onShareSelected: () -> Unit,
     onDeleteSelected: () -> Unit
 ) {
@@ -967,6 +1174,16 @@ private fun SelectionTopBar(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     }
+                )
+            }
+            IconButton(
+                onClick = onExportGooglePhotos,
+                enabled = selectedCount > 0,
+                modifier = Modifier.testTag("selection_export_google_photos_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CloudUpload,
+                    contentDescription = stringResource(R.string.action_export_google_photos)
                 )
             }
             IconButton(
@@ -1203,6 +1420,7 @@ private fun GalleryTabContent(
     topContentPadding: Dp,
     onSelectMediaFilter: (MediaFilter) -> Unit,
     onSelectFolder: (String?) -> Unit,
+    onGridColumnsChange: (Int) -> Unit,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit,
@@ -1236,11 +1454,13 @@ private fun GalleryTabContent(
                 folders = uiState.scannedFolders,
                 selectedFolderPath = uiState.selectedFolderPath,
                 viewMode = GalleryViewMode.GRID_STANDARD,
+                gridColumns = uiState.gridColumns,
                 sortOrder = uiState.sortOrder,
                 isSelectionMode = uiState.isSelectionMode,
                 selectedPhotoIds = uiState.selectedPhotoIds,
                 topContentPadding = topContentPadding,
                 onSelectFolder = onSelectFolder,
+                onGridColumnsChange = onGridColumnsChange,
                 onPhotoClick = onPhotoClick,
                 onPhotoLongClick = onPhotoLongClick,
                 onSharePhoto = onSharePhoto,

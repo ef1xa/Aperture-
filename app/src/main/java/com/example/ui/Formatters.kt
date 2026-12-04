@@ -10,6 +10,13 @@ import java.util.Locale
 import kotlin.math.log10
 import kotlin.math.pow
 
+enum class PhotoGroupingMode {
+    DAY,
+    MONTH,
+    YEAR,
+    ALL_PHOTOS
+}
+
 data class PhotoDateGroup(
     val headerKey: String,
     val title: String,
@@ -73,7 +80,19 @@ object Formatters {
         groupByMonth: Boolean,
         useOriginalTimestamp: Boolean = false
     ): List<PhotoDateGroup> {
-        if (photos.isEmpty()) return emptyList()
+        return groupPhotosByTimeline(
+            photos = photos,
+            groupingMode = if (groupByMonth) PhotoGroupingMode.MONTH else PhotoGroupingMode.DAY,
+            useOriginalTimestamp = useOriginalTimestamp
+        )
+    }
+
+    fun groupPhotosByTimeline(
+        photos: List<PhotoItem>,
+        groupingMode: PhotoGroupingMode,
+        useOriginalTimestamp: Boolean = false
+    ): List<PhotoDateGroup> {
+        if (photos.isEmpty() || groupingMode == PhotoGroupingMode.ALL_PHOTOS) return emptyList()
 
         val nowCal = Calendar.getInstance()
         val currentYear = nowCal.get(Calendar.YEAR)
@@ -82,6 +101,7 @@ object Formatters {
         val dayFormatSameYear = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
         val dayFormatOtherYear = SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault())
         val monthFormat = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
+        val yearFormat = SimpleDateFormat("yyyy", Locale.US)
         val keyDayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val keyMonthFormat = SimpleDateFormat("yyyy-MM", Locale.US)
 
@@ -95,21 +115,29 @@ object Formatters {
                 photo.dateModifiedMillis
             }
             val date = Date(rawMillis.takeIf { it > 0L } ?: System.currentTimeMillis())
-            val key = if (groupByMonth) keyMonthFormat.format(date) else keyDayFormat.format(date)
+            val key = when (groupingMode) {
+                PhotoGroupingMode.DAY -> keyDayFormat.format(date)
+                PhotoGroupingMode.MONTH -> keyMonthFormat.format(date)
+                PhotoGroupingMode.YEAR -> yearFormat.format(date)
+                PhotoGroupingMode.ALL_PHOTOS -> "all"
+            }
             grouped.getOrPut(key) { mutableListOf() }.add(photo)
 
             if (!labels.containsKey(key)) {
-                labels[key] = if (groupByMonth) {
-                    monthFormat.format(date)
-                } else {
-                    val cal = Calendar.getInstance().apply { time = date }
-                    val year = cal.get(Calendar.YEAR)
-                    val day = cal.get(Calendar.DAY_OF_YEAR)
-                    when {
-                        year == currentYear && day == currentDayOfYear -> "Today"
-                        year == currentYear && day == currentDayOfYear - 1 -> "Yesterday"
-                        year == currentYear -> dayFormatSameYear.format(date)
-                        else -> dayFormatOtherYear.format(date)
+                labels[key] = when (groupingMode) {
+                    PhotoGroupingMode.MONTH -> monthFormat.format(date)
+                    PhotoGroupingMode.YEAR -> yearFormat.format(date)
+                    PhotoGroupingMode.ALL_PHOTOS -> "All Photos"
+                    PhotoGroupingMode.DAY -> {
+                        val cal = Calendar.getInstance().apply { time = date }
+                        val year = cal.get(Calendar.YEAR)
+                        val day = cal.get(Calendar.DAY_OF_YEAR)
+                        when {
+                            year == currentYear && day == currentDayOfYear -> "Today"
+                            year == currentYear && day == currentDayOfYear - 1 -> "Yesterday"
+                            year == currentYear -> dayFormatSameYear.format(date)
+                            else -> dayFormatOtherYear.format(date)
+                        }
                     }
                 }
             }
@@ -118,6 +146,7 @@ object Formatters {
         return grouped.entries.map { (key, list) ->
             val folders = list.map { it.folderName }.distinct()
             val subtitle = when {
+                groupingMode == PhotoGroupingMode.YEAR -> "${list.size} item${if (list.size == 1) "" else "s"}"
                 folders.size == 1 -> folders.first()
                 folders.size > 1 -> "${folders.first()} +${folders.size - 1}"
                 else -> null

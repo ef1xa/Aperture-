@@ -12,4 +12,7 @@
     <files-path
         name="google_photos_cache"
         path="google_photos/" />
+    <files-path
+        name="recycle_bin"
+        path="recycle_bin/" />
 </paths>

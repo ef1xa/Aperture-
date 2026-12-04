@@ -1,0 +1,169 @@
+package com.example
+
+import com.example.data.DuplicateMatchType
+import com.example.data.DuplicateQualityLogic
+import com.example.data.MediaFingerprint
+import com.example.data.MediaType
+import com.example.data.PhotoSource
+import com.example.data.RecycleBinCodec
+import com.example.data.TrashedMediaItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DuplicateAndRecycleBinTest {
+
+    @Test
+    fun `recycle bin retention countdown and expiration filtering work accurately`() {
+        val now = 1_765_000_000_000L
+        val dayMs = RecycleBinCodec.MILLIS_PER_DAY
+
+        val freshItem = TrashedMediaItem(
+            id = "fresh_1",
+            displayName = "IMG_FRESH.jpg",
+            originalFolderPath = "DCIM/Camera",
+            originalUriString = "content://media/external/images/media/1",
+            originalSource = PhotoSource.MEDIA_STORE_CAMERA,
+            mimeType = "image/jpeg",
+            mediaType = MediaType.PHOTO,
+            sizeBytes = 4_200_000L,
+            width = 4096,
+            height = 3072,
+            durationMillis = 0L,
+            dateTakenMillis = now - 5 * dayMs,
+            dateModifiedMillis = now - 5 * dayMs,
+            trashedAtMillis = now - 2 * dayMs,
+            stagedFileName = "staged_fresh.jpg",
+            stagedUriString = "content://com.example.fileprovider/recycle_bin/staged_fresh.jpg"
+        )
+
+        val expiredItem = freshItem.copy(
+            id = "expired_1",
+            displayName = "IMG_EXPIRED.jpg",
+            trashedAtMillis = now - 31 * dayMs,
+            stagedFileName = "staged_expired.jpg"
+        )
+
+        assertEquals(28, freshItem.remainingRetentionDays(nowMillis = now))
+        assertEquals(0, expiredItem.remainingRetentionDays(nowMillis = now))
+
+        val (active, expired) = RecycleBinCodec.filterExpired(
+            items = listOf(freshItem, expiredItem),
+            nowMillis = now
+        )
+        assertEquals(listOf("fresh_1"), active.map { it.id })
+        assertEquals(listOf("expired_1"), expired.map { it.id })
+    }
+
+    @Test
+    fun `quality comparison prefers higher resolution and larger un-compressed files`() {
+        // 50MP Find X9 Ultra capture vs 12MP downscaled Google Photos / WhatsApp copy
+        assertTrue(
+            DuplicateQualityLogic.compareQuality(
+                aWidth = 8192,
+                aHeight = 6144,
+                aSizeBytes = 14_000_000L,
+                bWidth = 4096,
+                bHeight = 3072,
+                bSizeBytes = 3_200_000L
+            ) > 0
+        )
+
+        // Same resolution, significantly larger file size wins (higher bitrate/less JPEG compression)
+        assertTrue(
+            DuplicateQualityLogic.compareQuality(
+                aWidth = 4000,
+                aHeight = 3000,
+                aSizeBytes = 6_500_000L,
+                bWidth = 4000,
+                bHeight = 3000,
+                bSizeBytes = 1_800_000L
+            ) > 0
+        )
+
+        // Negligible <3% pixel difference & <5% size difference treated as equal quality
+        assertEquals(
+            0,
+            DuplicateQualityLogic.compareQuality(
+                aWidth = 4000,
+                aHeight = 3000,
+                aSizeBytes = 4_000_000L,
+                bWidth = 4000,
+                bHeight = 3000,
+                bSizeBytes = 4_050_000L
+            )
+        )
+
+        val rawLocalScore = DuplicateQualityLogic.computeQualityScore(
+            width = 8192,
+            height = 6144,
+            sizeBytes = 18_000_000L,
+            source = PhotoSource.CAMERA_FOLDER_SAF,
+            hasRichExif = true
+        )
+        val compressedCloudScore = DuplicateQualityLogic.computeQualityScore(
+            width = 4096,
+            height = 3072,
+            sizeBytes = 2_500_000L,
+            source = PhotoSource.GOOGLE_PHOTOS,
+            hasRichExif = false
+        )
+        assertTrue(rawLocalScore > compressedCloudScore)
+    }
+
+    @Test
+    fun `duplicate match detects exact sha256 and perceptual dHash quality variants`() {
+        val baseHash = 0b10101010_11001100_11110000_00001111L
+        val variantHash = baseHash xor 0b11L
+        val original = MediaFingerprint(
+            id = "a",
+            displayName = "IMG_001.jpg",
+            sha256 = "abc123deadbeef",
+            dHash = baseHash,
+            width = 4096,
+            height = 3072,
+            sizeBytes = 5_000_000L,
+            dateTakenMillis = 1_760_000_000_000L,
+            mediaType = MediaType.PHOTO,
+            source = PhotoSource.MEDIA_STORE_CAMERA,
+            hasRichExif = true
+        )
+
+        val exactClone = original.copy(
+            id = "b",
+            displayName = "IMG_001_copy.jpg",
+            source = PhotoSource.GOOGLE_PHOTOS
+        )
+        assertEquals(
+            DuplicateMatchType.EXACT_FILE,
+            DuplicateQualityLogic.isDuplicateMatch(original, exactClone)
+        )
+
+        // 2-bit dHash distance + same 4:3 aspect ratio at lower resolution -> QUALITY_VARIANT
+        val compressedVariant = original.copy(
+            id = "c",
+            sha256 = "different_hash_after_reencode",
+            dHash = variantHash,
+            width = 2048,
+            height = 1536,
+            sizeBytes = 750_000L,
+            source = PhotoSource.GOOGLE_PHOTOS
+        )
+        assertEquals(2, DuplicateQualityLogic.hammingDistance(baseHash, variantHash))
+        assertEquals(
+            DuplicateMatchType.QUALITY_VARIANT,
+            DuplicateQualityLogic.isDuplicateMatch(original, compressedVariant)
+        )
+
+        // Different aspect ratio (16:9 crop vs 4:3) should not be treated as a duplicate
+        val croppedVariant = compressedVariant.copy(width = 3840, height = 2160)
+        assertFalse(DuplicateQualityLogic.aspectRatioMatches(original.width, original.height, croppedVariant.width, croppedVariant.height))
+        assertNull(DuplicateQualityLogic.isDuplicateMatch(original, croppedVariant))
+
+        // Different media type should never match
+        val videoVariant = exactClone.copy(mediaType = MediaType.VIDEO)
+        assertNull(DuplicateQualityLogic.isDuplicateMatch(original, videoVariant))
+    }
+}

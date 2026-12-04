@@ -24,8 +24,11 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
@@ -65,6 +68,10 @@ fun ScannerScreen(
     onCapturePhoto: () -> Unit,
     onImportPhotos: () -> Unit,
     onImportGooglePhotos: () -> Unit = onImportPhotos,
+    onExportToGooglePhotos: () -> Unit = {},
+    onOpenGooglePhotosSync: () -> Unit = {},
+    onOpenRecycleBin: () -> Unit = {},
+    onOpenDuplicateCheck: () -> Unit = {},
     onOpenCloudMediaSettings: (() -> Unit)? = null,
     onToggleSubfolders: (Boolean) -> Unit,
     onDisconnectRoot: (String) -> Unit,
@@ -406,27 +413,66 @@ fun ScannerScreen(
                         Spacer(modifier = Modifier.height(14.dp))
 
                         Button(
-                            onClick = onImportGooglePhotos,
+                            onClick = onOpenGooglePhotosSync,
                             shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("scanner_import_google_photos_button")
+                                .testTag("scanner_sync_google_photos_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.CloudQueue,
+                                imageVector = Icons.Filled.CloudSync,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
+                            val syncBadgeCount = uiState.googlePhotosSyncSummary.pendingUploadCount +
+                                uiState.googlePhotosSyncSummary.upgradesAvailableCount
                             Text(
-                                stringResource(
-                                    if (uiState.isGooglePhotosInstalled) {
-                                        R.string.action_import_google_photos_long
-                                    } else {
-                                        R.string.action_cloud_picker
-                                    }
-                                )
+                                if (syncBadgeCount > 0) {
+                                    "Sync Google Photos ($syncBadgeCount pending)"
+                                } else {
+                                    stringResource(R.string.action_sync_google_photos)
+                                }
                             )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = onImportGooglePhotos,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("scanner_import_google_photos_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudQueue,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Import", maxLines = 1)
+                            }
+
+                            FilledTonalButton(
+                                onClick = onExportToGooglePhotos,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("scanner_export_google_photos_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudUpload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Export", maxLines = 1)
+                            }
                         }
 
                         if (onOpenCloudMediaSettings != null) {
@@ -445,6 +491,80 @@ fun ScannerScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(stringResource(R.string.action_cloud_picker_settings))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Library Maintenance: Duplicate Photos Check & Recycle Bin
+            item(key = "library_maintenance_card") {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text(
+                            text = "Library Cleanup & Recovery",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Find exact or lower-resolution duplicate photos, or restore deleted media within 30 days.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = onOpenDuplicateCheck,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("scanner_check_duplicates_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FilterNone,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    if (uiState.duplicateExtraCount > 0) {
+                                        "Dupes (${uiState.duplicateExtraCount})"
+                                    } else {
+                                        "Check Dupes"
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onOpenRecycleBin,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("scanner_open_recycle_bin_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    if (uiState.trashedCount > 0) {
+                                        "Bin (${uiState.trashedCount})"
+                                    } else {
+                                        "Recycle Bin"
+                                    },
+                                    maxLines = 1
+                                )
                             }
                         }
                     }

@@ -1,13 +1,19 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -56,8 +62,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,8 +76,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +96,8 @@ import com.example.data.MediaFilter
 import com.example.data.PhotoItem
 import com.example.data.ScannedFolder
 import com.example.data.SortOrder
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 fun GalleryViewMode.icon(): ImageVector = when (this) {
     GalleryViewMode.GRID_STANDARD -> Icons.Filled.GridView
@@ -210,6 +227,7 @@ fun MediaFilterStrip(
 @Composable
 fun VideoDurationBadge(
     durationMillis: Long,
+    compactIconOnly: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -219,11 +237,14 @@ fun VideoDurationBadge(
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compactIconOnly) 3.dp else 6.dp,
+                vertical = 2.dp
+            ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            if (durationMillis > 0L) {
+            if (!compactIconOnly && durationMillis > 0L) {
                 Text(
                     text = Formatters.formatDuration(durationMillis),
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
@@ -234,7 +255,7 @@ fun VideoDurationBadge(
                 imageVector = Icons.Filled.PlayArrow,
                 contentDescription = "Video",
                 tint = Color.White,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(if (compactIconOnly) 11.dp else 14.dp)
             )
         }
     }
@@ -432,10 +453,12 @@ fun GalleryPhotosContent(
     folders: List<ScannedFolder>,
     selectedFolderPath: String?,
     viewMode: GalleryViewMode,
+    gridColumns: Int,
     sortOrder: SortOrder,
     isSelectionMode: Boolean,
     selectedPhotoIds: Set<String>,
     onSelectFolder: (String?) -> Unit,
+    onGridColumnsChange: (Int) -> Unit,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit,
@@ -452,23 +475,66 @@ fun GalleryPhotosContent(
 
         when (viewMode) {
             GalleryViewMode.GRID_STANDARD -> {
-                val cols = when {
+                val baseSteps = when {
+                    isExpanded -> listOf(2, 4, 5, 6, 8, 10, 12, 14, 16)
+                    isWide -> listOf(2, 3, 4, 5, 6, 8, 10, 12, 14)
+                    else -> listOf(1, 2, 3, 4, 5, 6, 8, 10, 12)
+                }
+                val zoomSteps = remember(baseSteps, photos.size) {
+                    val maxStep = baseSteps.last()
+                    val desiredMax = photos.size.coerceIn(6, maxStep)
+                    val filtered = baseSteps.filter { it <= desiredMax }
+                    if (photos.size in 7 until maxStep && photos.size !in filtered) {
+                        (filtered + photos.size).sorted()
+                    } else {
+                        filtered
+                    }
+                }
+                val defaultCols = when {
                     isExpanded -> 6
                     isWide -> 4
                     else -> 3
                 }
-                TimelinePhotoGrid(
+                val activeCols = remember(gridColumns, zoomSteps, defaultCols) {
+                    if (gridColumns <= 0) {
+                        defaultCols
+                    } else {
+                        zoomSteps.minByOrNull { abs(it - gridColumns) } ?: defaultCols
+                    }
+                }
+                val groupingMode = remember(activeCols, isWide, isDateSorted) {
+                    if (!isDateSorted) {
+                        PhotoGroupingMode.ALL_PHOTOS
+                    } else if (isWide) {
+                        when {
+                            activeCols <= 4 -> PhotoGroupingMode.DAY
+                            activeCols <= 6 -> PhotoGroupingMode.MONTH
+                            activeCols <= 8 -> PhotoGroupingMode.YEAR
+                            else -> PhotoGroupingMode.ALL_PHOTOS
+                        }
+                    } else {
+                        when {
+                            activeCols <= 3 -> PhotoGroupingMode.DAY
+                            activeCols <= 5 -> PhotoGroupingMode.MONTH
+                            activeCols <= 7 -> PhotoGroupingMode.YEAR
+                            else -> PhotoGroupingMode.ALL_PHOTOS
+                        }
+                    }
+                }
+
+                PinchZoomTimelineGrid(
                     photos = photos,
                     folders = folders,
                     selectedFolderPath = selectedFolderPath,
-                    columns = cols,
-                    groupByDate = isDateSorted,
-                    groupByMonth = false,
+                    columns = activeCols,
+                    zoomSteps = zoomSteps,
+                    groupingMode = groupingMode,
                     useOriginalTimestamp = useOriginalTimestamp,
-                    showCarousel = showCarousel,
+                    showCarousel = showCarousel && groupingMode != PhotoGroupingMode.ALL_PHOTOS,
                     isSelectionMode = isSelectionMode,
                     selectedPhotoIds = selectedPhotoIds,
                     topContentPadding = topContentPadding,
+                    onGridColumnsChange = onGridColumnsChange,
                     onSelectFolder = onSelectFolder,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
@@ -613,6 +679,234 @@ private fun DateSectionHeader(
 }
 
 @Composable
+private fun PinchZoomTimelineGrid(
+    photos: List<PhotoItem>,
+    folders: List<ScannedFolder>,
+    selectedFolderPath: String?,
+    columns: Int,
+    zoomSteps: List<Int>,
+    groupingMode: PhotoGroupingMode,
+    useOriginalTimestamp: Boolean,
+    showCarousel: Boolean,
+    isSelectionMode: Boolean,
+    selectedPhotoIds: Set<String>,
+    topContentPadding: Dp,
+    onGridColumnsChange: (Int) -> Unit,
+    onSelectFolder: (String?) -> Unit,
+    onPhotoClick: (PhotoItem) -> Unit,
+    onPhotoLongClick: (PhotoItem) -> Unit
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val currentColumnsState by rememberUpdatedState(columns)
+    val currentStepsState by rememberUpdatedState(zoomSteps)
+    val onColumnsChangeState by rememberUpdatedState(onGridColumnsChange)
+
+    var isActivelyPinching by remember { mutableStateOf(false) }
+    var showZoomHud by remember { mutableStateOf(false) }
+    var rawPinchFeedbackScale by remember { mutableFloatStateOf(1f) }
+
+    val animatedGridScale by animateFloatAsState(
+        targetValue = rawPinchFeedbackScale,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f),
+        label = "pinchGridFeedback"
+    )
+
+    LaunchedEffect(isActivelyPinching, columns) {
+        if (!isActivelyPinching && showZoomHud) {
+            delay(1100L)
+            showZoomHud = false
+        }
+    }
+
+    val dateGroups = remember(photos, groupingMode, useOriginalTimestamp) {
+        if (groupingMode != PhotoGroupingMode.ALL_PHOTOS) {
+            Formatters.groupPhotosByTimeline(
+                photos = photos,
+                groupingMode = groupingMode,
+                useOriginalTimestamp = useOriginalTimestamp
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    val spacing = when {
+        columns == 1 -> 8.dp
+        columns == 2 -> 4.dp
+        columns <= 4 -> 2.dp
+        else -> 1.5.dp
+    }
+    val horizontalPad = if (columns == 1) 8.dp else 0.dp
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var pinchDetected = false
+                    var accumScale = 1f
+
+                    do {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (pressedCount >= 2) {
+                            pinchDetected = true
+                            isActivelyPinching = true
+                            showZoomHud = true
+
+                            val zoomChange = event.calculateZoom()
+                            if (zoomChange != 1f) {
+                                accumScale = (accumScale * zoomChange).coerceIn(0.65f, 1.55f)
+                                rawPinchFeedbackScale = (0.93f + (accumScale - 0.65f) * (0.14f / 0.90f))
+                                    .coerceIn(0.93f, 1.07f)
+
+                                val steps = currentStepsState
+                                val currentIdx = steps.indexOf(currentColumnsState).let {
+                                    if (it >= 0) it else steps.indexOfFirst { c -> c >= currentColumnsState }.coerceAtLeast(0)
+                                }
+
+                                if (accumScale >= 1.20f) {
+                                    if (currentIdx > 0) {
+                                        onColumnsChangeState(steps[currentIdx - 1])
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    accumScale = 1f
+                                    rawPinchFeedbackScale = 1f
+                                } else if (accumScale <= 0.83f) {
+                                    if (currentIdx < steps.lastIndex) {
+                                        onColumnsChangeState(steps[currentIdx + 1])
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    accumScale = 1f
+                                    rawPinchFeedbackScale = 1f
+                                }
+                            }
+                            event.changes.forEach { it.consume() }
+                        } else if (pinchDetected) {
+                            // Wait cleanly until remaining finger lifts without jumping scroll
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+
+                    if (pinchDetected) {
+                        isActivelyPinching = false
+                        rawPinchFeedbackScale = 1f
+                    }
+                }
+            }
+    ) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = animatedGridScale
+                    scaleY = animatedGridScale
+                }
+                .testTag("photo_grid_${columns}col"),
+            contentPadding = PaddingValues(
+                start = horizontalPad,
+                end = horizontalPad,
+                top = topContentPadding,
+                bottom = 120.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(spacing),
+            verticalArrangement = Arrangement.spacedBy(spacing)
+        ) {
+            if (showCarousel) {
+                item(
+                    key = "memories_carousel_header",
+                    span = { GridItemSpan(maxLineSpan) }
+                ) {
+                    FolderHighlightsCarousel(
+                        folders = folders,
+                        selectedFolderPath = selectedFolderPath,
+                        onSelectFolder = onSelectFolder,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
+                    )
+                }
+            }
+
+            if (groupingMode != PhotoGroupingMode.ALL_PHOTOS) {
+                dateGroups.forEach { group ->
+                    item(
+                        key = "date_header_${group.headerKey}",
+                        span = { GridItemSpan(maxLineSpan) }
+                    ) {
+                        DateSectionHeader(title = group.title, subtitle = group.subtitle)
+                    }
+
+                    items(group.photos, key = { it.id }) { photo ->
+                        SelectableSquareTile(
+                            photo = photo,
+                            columns = columns,
+                            context = context,
+                            isSelectionMode = isSelectionMode,
+                            isSelected = photo.id in selectedPhotoIds,
+                            onPhotoClick = onPhotoClick,
+                            onPhotoLongClick = onPhotoLongClick
+                        )
+                    }
+                }
+            } else {
+                items(photos, key = { it.id }) { photo ->
+                    SelectableSquareTile(
+                        photo = photo,
+                        columns = columns,
+                        context = context,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = photo.id in selectedPhotoIds,
+                        onPhotoClick = onPhotoClick,
+                        onPhotoLongClick = onPhotoLongClick
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showZoomHud,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = topContentPadding + 10.dp)
+        ) {
+            val densityLabel = when (groupingMode) {
+                PhotoGroupingMode.DAY -> if (columns == 1) "Large" else "Day"
+                PhotoGroupingMode.MONTH -> "Month"
+                PhotoGroupingMode.YEAR -> "Year"
+                PhotoGroupingMode.ALL_PHOTOS -> "All Photos"
+            }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                shadowElevation = 6.dp,
+                modifier = Modifier.testTag("grid_zoom_hud_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (columns >= 8) Icons.Filled.Apps else Icons.Filled.GridView,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "$densityLabel  •  $columns col${if (columns == 1) "" else "s"}",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TimelinePhotoGrid(
     photos: List<PhotoItem>,
     folders: List<ScannedFolder>,
@@ -669,6 +963,7 @@ private fun TimelinePhotoGrid(
                 items(group.photos, key = { it.id }) { photo ->
                     SelectableSquareTile(
                         photo = photo,
+                        columns = columns,
                         context = context,
                         isSelectionMode = isSelectionMode,
                         isSelected = photo.id in selectedPhotoIds,
@@ -681,6 +976,7 @@ private fun TimelinePhotoGrid(
             items(photos, key = { it.id }) { photo ->
                 SelectableSquareTile(
                     photo = photo,
+                    columns = columns,
                     context = context,
                     isSelectionMode = isSelectionMode,
                     isSelected = photo.id in selectedPhotoIds,
@@ -696,6 +992,7 @@ private fun TimelinePhotoGrid(
 @Composable
 private fun SelectableSquareTile(
     photo: PhotoItem,
+    columns: Int,
     context: android.content.Context,
     isSelectionMode: Boolean,
     isSelected: Boolean,
@@ -707,11 +1004,24 @@ private fun SelectableSquareTile(
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f),
         label = "tileSelectionScale"
     )
+    val decodeTargetPx = when {
+        columns <= 1 -> 1080
+        columns == 2 -> 640
+        columns <= 4 -> 420
+        else -> 220
+    }
+    val tileRatio = if (columns == 1) photo.aspectRatioHint else 1f
+    val cornerDp = when {
+        isSelected -> 12.dp
+        columns == 1 -> 14.dp
+        else -> 0.dp
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(1f)
+            .aspectRatio(tileRatio)
+            .clip(RoundedCornerShape(cornerDp))
             .background(
                 if (isSelected) {
                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
@@ -729,7 +1039,7 @@ private fun SelectableSquareTile(
             model = ImageRequest.Builder(context)
                 .data(photo.uri)
                 .crossfade(true)
-                .size(420)
+                .size(decodeTargetPx)
                 .build(),
             contentDescription = photo.displayName,
             contentScale = ContentScale.Crop,
@@ -739,13 +1049,13 @@ private fun SelectableSquareTile(
                     scaleX = tileScale
                     scaleY = tileScale
                 }
-                .clip(RoundedCornerShape(if (isSelected) 12.dp else 0.dp))
+                .clip(RoundedCornerShape(cornerDp))
                 .then(
                     if (isSelected) {
                         Modifier.border(
                             width = 2.dp,
                             color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(cornerDp)
                         )
                     } else {
                         Modifier
@@ -756,9 +1066,10 @@ private fun SelectableSquareTile(
         if (photo.isVideo) {
             VideoDurationBadge(
                 durationMillis = photo.durationMillis,
+                compactIconOnly = columns >= 6,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(5.dp)
+                    .padding(if (columns >= 6) 3.dp else 5.dp)
             )
         }
 
@@ -767,7 +1078,7 @@ private fun SelectableSquareTile(
                 isSelected = isSelected,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(6.dp)
+                    .padding(if (columns >= 6) 3.dp else 6.dp)
             )
         }
     }
