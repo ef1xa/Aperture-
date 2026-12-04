@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ConnectedTreeRoot
+import com.example.data.MediaStorageAccess
 import com.example.data.ScannedFolder
 import com.example.viewmodel.GalleryUiState
 
@@ -67,6 +68,7 @@ fun ScannerScreen(
     onRescan: () -> Unit,
     onConnectCameraFolder: () -> Unit,
     onScanPhoneStorage: () -> Unit = {},
+    onOpenAppPermissions: () -> Unit = {},
     onAddCustomFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
     onImportPhotos: () -> Unit,
@@ -117,10 +119,14 @@ fun ScannerScreen(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = when {
-                                        uiState.hasPhoneStorageConnected -> "Scanning Phone Storage & nested subfolders"
-                                        uiState.hasDefaultCameraConnected -> "Scanning DCIM/Camera & nested subfolders"
-                                        else -> "Default target: DCIM/Camera"
+                                    text = when (uiState.mediaStorageAccess) {
+                                        MediaStorageAccess.FULL -> "Full phone storage scan access granted"
+                                        MediaStorageAccess.PARTIAL -> "Limited access • scanning selected items"
+                                        MediaStorageAccess.NONE -> if (uiState.hasDefaultCameraConnected) {
+                                            "Scanning connected folders & subfolders"
+                                        } else {
+                                            "Grant permission to scan all phone storage"
+                                        }
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -226,26 +232,65 @@ fun ScannerScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        if (!uiState.hasPhoneStorageConnected) {
-                            Button(
-                                onClick = onScanPhoneStorage,
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("scanner_scan_phone_storage_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PhoneAndroid,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(stringResource(R.string.action_scan_phone_storage))
+                        when (uiState.mediaStorageAccess) {
+                            MediaStorageAccess.NONE -> {
+                                Button(
+                                    onClick = onScanPhoneStorage,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("scanner_scan_phone_storage_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PhoneAndroid,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.action_scan_phone_storage))
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
                             }
-                            Spacer(modifier = Modifier.height(10.dp))
+
+                            MediaStorageAccess.PARTIAL -> {
+                                Button(
+                                    onClick = onScanPhoneStorage,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("scanner_scan_phone_storage_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PhoneAndroid,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.action_allow_all_media))
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = onOpenAppPermissions,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("scanner_open_app_permissions_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Tune,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.action_open_app_settings))
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                            }
+
+                            MediaStorageAccess.FULL -> Unit
                         }
 
-                        if (!uiState.hasDefaultCameraConnected) {
+                        if (uiState.mediaStorageAccess != MediaStorageAccess.FULL && !uiState.hasDefaultCameraConnected) {
                             OutlinedButton(
                                 onClick = onConnectCameraFolder,
                                 shape = RoundedCornerShape(50),
@@ -321,7 +366,7 @@ fun ScannerScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Capture", maxLines = 1)
+                                Text("Camera", maxLines = 1)
                             }
 
                             OutlinedButton(
@@ -698,18 +743,34 @@ fun ScannerScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.FolderOpen,
+                                imageVector = if (uiState.mediaStorageAccess != MediaStorageAccess.NONE) {
+                                    Icons.Filled.CheckCircle
+                                } else {
+                                    Icons.Filled.FolderOpen
+                                },
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = if (uiState.mediaStorageAccess == MediaStorageAccess.FULL) {
+                                    MaterialTheme.colorScheme.tertiary
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
                             )
                             Column {
                                 Text(
-                                    text = "DCIM/Camera (App MediaStore Scope)",
+                                    text = when (uiState.mediaStorageAccess) {
+                                        MediaStorageAccess.FULL -> "Phone Storage (Permission Granted)"
+                                        MediaStorageAccess.PARTIAL -> "Phone Storage (Limited Access)"
+                                        MediaStorageAccess.NONE -> "Phone Storage Permission Not Granted"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Tap Connect DCIM/Camera Folder above to scan all existing photos and subfolders on device.",
+                                    text = when (uiState.mediaStorageAccess) {
+                                        MediaStorageAccess.FULL -> "Scanning all photo & video folders across your phone automatically."
+                                        MediaStorageAccess.PARTIAL -> "Scanning selected photos & videos. Tap Allow All Photos & Videos above for full storage access."
+                                        MediaStorageAccess.NONE -> "Tap Allow & Scan Phone Storage above to grant media access and scan all folders on your phone."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

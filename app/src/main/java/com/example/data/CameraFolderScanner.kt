@@ -1,9 +1,11 @@
 package com.example.data
 
+import android.Manifest
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.location.Geocoder
@@ -16,6 +18,7 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -77,6 +80,67 @@ class CameraFolderScanner(private val context: Context) {
         fun isDefaultCameraPath(path: String): Boolean {
             val normalized = path.trim('/').lowercase(Locale.US)
             return normalized == "dcim/camera" || normalized.startsWith("dcim/camera/")
+        }
+
+        fun requiredStorageScanPermissions(): Array<String> {
+            return when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                )
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
+                    Manifest.permission.READ_MEDIA_IMAGES,
+                    Manifest.permission.READ_MEDIA_VIDEO
+                )
+                else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        }
+
+        fun getMediaStorageAccess(context: Context): MediaStorageAccess {
+            return when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                    val images = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_MEDIA_IMAGES
+                    ) == PackageManager.PERMISSION_GRANTED
+                    val videos = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_MEDIA_VIDEO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    val selected = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                    ) == PackageManager.PERMISSION_GRANTED
+                    when {
+                        images && videos -> MediaStorageAccess.FULL
+                        selected || images || videos -> MediaStorageAccess.PARTIAL
+                        else -> MediaStorageAccess.NONE
+                    }
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                    val images = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_MEDIA_IMAGES
+                    ) == PackageManager.PERMISSION_GRANTED
+                    val videos = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_MEDIA_VIDEO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    when {
+                        images && videos -> MediaStorageAccess.FULL
+                        images || videos -> MediaStorageAccess.PARTIAL
+                        else -> MediaStorageAccess.NONE
+                    }
+                }
+                else -> {
+                    val legacy = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_EXTERNAL_STORAGE
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (legacy) MediaStorageAccess.FULL else MediaStorageAccess.NONE
+                }
+            }
         }
     }
 
@@ -206,12 +270,19 @@ class CameraFolderScanner(private val context: Context) {
             }
         }
 
-        // 2. Scan MediaStore scoped strictly to DCIM/Camera (zero-permission for app-captured camera photos & videos)
+        // 2. Scan MediaStore: full phone storage when media storage permission is granted, or DCIM/Camera scope otherwise
+        val mediaAccess = getMediaStorageAccess(context)
         foldersScannedCount++
-        onProgress(DEFAULT_CAMERA_RELATIVE_PATH, foldersScannedCount, collectedPhotos.size)
+        onProgress(
+            if (mediaAccess != MediaStorageAccess.NONE) PHONE_STORAGE_DISPLAY_NAME else DEFAULT_CAMERA_RELATIVE_PATH,
+            foldersScannedCount,
+            collectedPhotos.size
+        )
         scanMediaStoreCameraFolder(
             resolver = resolver,
             includeSubfolders = includeSubfolders,
+            mediaAccess = mediaAccess,
+            smartQualityFilter = smartQualityFilter,
             collectedPhotos = collectedPhotos,
             dedupeKeys = dedupeKeys,
             discoveredFolderPaths = discoveredFolderPaths
@@ -219,6 +290,8 @@ class CameraFolderScanner(private val context: Context) {
         scanMediaStoreCameraVideos(
             resolver = resolver,
             includeSubfolders = includeSubfolders,
+            mediaAccess = mediaAccess,
+            smartQualityFilter = smartQualityFilter,
             collectedPhotos = collectedPhotos,
             dedupeKeys = dedupeKeys,
             discoveredFolderPaths = discoveredFolderPaths
@@ -377,10 +450,13 @@ class CameraFolderScanner(private val context: Context) {
     private fun scanMediaStoreCameraFolder(
         resolver: ContentResolver,
         includeSubfolders: Boolean,
+        mediaAccess: MediaStorageAccess,
+        smartQualityFilter: Boolean,
         collectedPhotos: MutableList<PhotoItem>,
         dedupeKeys: MutableSet<String>,
         discoveredFolderPaths: MutableSet<String>
     ) {
+        val scanFullStorage = mediaAccess != MediaStorageAccess.NONE
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
@@ -398,28 +474,34 @@ class CameraFolderScanner(private val context: Context) {
             add(MediaStore.Images.Media.HEIGHT)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 add(MediaStore.Images.Media.RELATIVE_PATH)
+            } else {
+                @Suppress("DEPRECATION")
+                add(MediaStore.Images.Media.DATA)
             }
         }.toTypedArray()
 
-        val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (includeSubfolders) {
-                "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
-            } else {
-                "${MediaStore.Images.Media.RELATIVE_PATH} = ? OR ${MediaStore.Images.Media.RELATIVE_PATH} = ?"
+        val selectionParts = mutableListOf<String>()
+        val argsList = mutableListOf<String>()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            selectionParts.add("${MediaStore.MediaColumns.IS_PENDING} = 0")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                selectionParts.add("${MediaStore.MediaColumns.IS_TRASHED} = 0")
             }
-        } else {
-            null
+            if (!scanFullStorage) {
+                if (includeSubfolders) {
+                    selectionParts.add("${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?")
+                    argsList.add("DCIM/Camera%")
+                } else {
+                    selectionParts.add("(${MediaStore.Images.Media.RELATIVE_PATH} = ? OR ${MediaStore.Images.Media.RELATIVE_PATH} = ?)")
+                    argsList.add("DCIM/Camera/")
+                    argsList.add("DCIM/Camera")
+                }
+            }
         }
 
-        val selectionArgs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (includeSubfolders) {
-                arrayOf("DCIM/Camera%")
-            } else {
-                arrayOf("DCIM/Camera/", "DCIM/Camera")
-            }
-        } else {
-            null
-        }
+        val selection = selectionParts.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
+        val selectionArgs = argsList.takeIf { it.isNotEmpty() }?.toTypedArray()
 
         runCatching {
             resolver.query(
@@ -442,18 +524,30 @@ class CameraFolderScanner(private val context: Context) {
                 } else {
                     -1
                 }
+                @Suppress("DEPRECATION")
+                val dataIdx = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Images.Media.DATA)
+                } else {
+                    -1
+                }
 
                 while (cursor.moveToNext()) {
                     val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
                     val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else continue
-                    if (name.isBlank()) continue
+                    if (name.isBlank() || name.startsWith(".")) continue
 
                     val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
                     if (size <= 0L) continue
 
-                    val relPathRaw = if (relPathIdx >= 0) cursor.getString(relPathIdx).orEmpty() else DEFAULT_CAMERA_RELATIVE_PATH
-                    val folderPath = relPathRaw.trim('/').ifBlank { DEFAULT_CAMERA_RELATIVE_PATH }
-                    if (!isDefaultCameraPath(folderPath)) continue
+                    val folderPath = resolveMediaStoreFolderPath(
+                        cursor = cursor,
+                        relPathIdx = relPathIdx,
+                        dataIdx = dataIdx,
+                        fallback = if (scanFullStorage) PHONE_STORAGE_DISPLAY_NAME else DEFAULT_CAMERA_RELATIVE_PATH
+                    )
+                    if (!scanFullStorage && !isDefaultCameraPath(folderPath)) continue
+                    if (scanFullStorage && !includeSubfolders && folderPath.count { it == '/' } >= 2) continue
+                    if (smartQualityFilter && SmartMediaQualityAlgorithm.isJunkOrThumbnailFolder(folderPath)) continue
 
                     discoveredFolderPaths.add(folderPath)
                     val dedupeKey = buildDedupeKey(folderPath, name, size)
@@ -491,10 +585,13 @@ class CameraFolderScanner(private val context: Context) {
     private fun scanMediaStoreCameraVideos(
         resolver: ContentResolver,
         includeSubfolders: Boolean,
+        mediaAccess: MediaStorageAccess,
+        smartQualityFilter: Boolean,
         collectedPhotos: MutableList<PhotoItem>,
         dedupeKeys: MutableSet<String>,
         discoveredFolderPaths: MutableSet<String>
     ) {
+        val scanFullStorage = mediaAccess != MediaStorageAccess.NONE
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
@@ -513,28 +610,34 @@ class CameraFolderScanner(private val context: Context) {
             add(MediaStore.Video.Media.DURATION)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 add(MediaStore.Video.Media.RELATIVE_PATH)
+            } else {
+                @Suppress("DEPRECATION")
+                add(MediaStore.Video.Media.DATA)
             }
         }.toTypedArray()
 
-        val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (includeSubfolders) {
-                "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?"
-            } else {
-                "${MediaStore.Video.Media.RELATIVE_PATH} = ? OR ${MediaStore.Video.Media.RELATIVE_PATH} = ?"
+        val selectionParts = mutableListOf<String>()
+        val argsList = mutableListOf<String>()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            selectionParts.add("${MediaStore.MediaColumns.IS_PENDING} = 0")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                selectionParts.add("${MediaStore.MediaColumns.IS_TRASHED} = 0")
             }
-        } else {
-            null
+            if (!scanFullStorage) {
+                if (includeSubfolders) {
+                    selectionParts.add("${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?")
+                    argsList.add("DCIM/Camera%")
+                } else {
+                    selectionParts.add("(${MediaStore.Video.Media.RELATIVE_PATH} = ? OR ${MediaStore.Video.Media.RELATIVE_PATH} = ?)")
+                    argsList.add("DCIM/Camera/")
+                    argsList.add("DCIM/Camera")
+                }
+            }
         }
 
-        val selectionArgs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (includeSubfolders) {
-                arrayOf("DCIM/Camera%")
-            } else {
-                arrayOf("DCIM/Camera/", "DCIM/Camera")
-            }
-        } else {
-            null
-        }
+        val selection = selectionParts.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
+        val selectionArgs = argsList.takeIf { it.isNotEmpty() }?.toTypedArray()
 
         runCatching {
             resolver.query(
@@ -558,18 +661,30 @@ class CameraFolderScanner(private val context: Context) {
                 } else {
                     -1
                 }
+                @Suppress("DEPRECATION")
+                val dataIdx = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+                } else {
+                    -1
+                }
 
                 while (cursor.moveToNext()) {
                     val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
                     val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else continue
-                    if (name.isBlank()) continue
+                    if (name.isBlank() || name.startsWith(".")) continue
 
                     val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
                     if (size <= 0L) continue
 
-                    val relPathRaw = if (relPathIdx >= 0) cursor.getString(relPathIdx).orEmpty() else DEFAULT_CAMERA_RELATIVE_PATH
-                    val folderPath = relPathRaw.trim('/').ifBlank { DEFAULT_CAMERA_RELATIVE_PATH }
-                    if (!isDefaultCameraPath(folderPath)) continue
+                    val folderPath = resolveMediaStoreFolderPath(
+                        cursor = cursor,
+                        relPathIdx = relPathIdx,
+                        dataIdx = dataIdx,
+                        fallback = if (scanFullStorage) PHONE_STORAGE_DISPLAY_NAME else DEFAULT_CAMERA_RELATIVE_PATH
+                    )
+                    if (!scanFullStorage && !isDefaultCameraPath(folderPath)) continue
+                    if (scanFullStorage && !includeSubfolders && folderPath.count { it == '/' } >= 2) continue
+                    if (smartQualityFilter && SmartMediaQualityAlgorithm.isJunkOrThumbnailFolder(folderPath)) continue
 
                     discoveredFolderPaths.add(folderPath)
                     val dedupeKey = buildDedupeKey(folderPath, name, size)
@@ -605,6 +720,31 @@ class CameraFolderScanner(private val context: Context) {
                 }
             }
         }
+    }
+
+    private fun resolveMediaStoreFolderPath(
+        cursor: android.database.Cursor,
+        relPathIdx: Int,
+        dataIdx: Int,
+        fallback: String
+    ): String {
+        if (relPathIdx >= 0) {
+            val raw = cursor.getString(relPathIdx).orEmpty().trim('/')
+            if (raw.isNotBlank()) return raw
+        }
+        if (dataIdx >= 0) {
+            val filePath = cursor.getString(dataIdx).orEmpty()
+            val parent = File(filePath).parentFile?.absolutePath.orEmpty()
+            @Suppress("DEPRECATION")
+            val rootPath = Environment.getExternalStorageDirectory()?.absolutePath.orEmpty()
+            val rel = if (rootPath.isNotBlank() && parent.startsWith(rootPath)) {
+                parent.removePrefix(rootPath).trim('/')
+            } else {
+                File(filePath).parentFile?.name.orEmpty()
+            }
+            if (rel.isNotBlank()) return rel
+        }
+        return fallback
     }
 
     private fun scanImportedPhotos(

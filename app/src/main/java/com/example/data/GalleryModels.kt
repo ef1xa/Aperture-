@@ -53,6 +53,12 @@ enum class MainDestination(@StringRes val labelRes: Int) {
     SCANNER(R.string.nav_scanner)
 }
 
+enum class MediaStorageAccess {
+    NONE,
+    PARTIAL,
+    FULL
+}
+
 data class PhotoItem(
     val id: String,
     val uri: Uri,

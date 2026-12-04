@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        galleryViewModel.refreshGooglePhotosAvailability()
+        galleryViewModel.onAppResumed()
         AppLogger.d(AppLogCategory.APP, "MainActivity", "Activity resumed")
     }
 }

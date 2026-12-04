@@ -229,7 +229,7 @@ private fun CollectionsQuickActionGrid(
         ) {
             GooglePhotosQuickTile(
                 icon = Icons.Filled.FolderOpen,
-                label = if (hasDefaultCameraConnected) "DCIM/Camera" else "Connect Camera",
+                label = if (hasDefaultCameraConnected) "Phone Storage" else "Allow Storage",
                 testTag = "collections_connect_camera_tile",
                 onClick = onConnectCameraFolder,
                 modifier = Modifier.weight(1f)
@@ -248,7 +248,7 @@ private fun CollectionsQuickActionGrid(
         ) {
             GooglePhotosQuickTile(
                 icon = Icons.Filled.CameraAlt,
-                label = "Capture",
+                label = "Camera",
                 testTag = "collections_capture_tile",
                 onClick = onCapturePhoto,
                 modifier = Modifier.weight(1f)
@@ -435,7 +435,7 @@ private fun EmptyDeviceFoldersCard(
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.testTag("folders_connect_camera_button")
             ) {
-                Text(stringResource(R.string.action_connect_camera_folder))
+                Text(stringResource(R.string.action_scan_phone_storage))
             }
         }
     }

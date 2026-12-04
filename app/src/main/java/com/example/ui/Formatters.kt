@@ -336,19 +336,41 @@ object Formatters {
         return genericOpened
     }
 
-    fun openPhoneCameraApp(context: Context, videoMode: Boolean): Boolean {
-        val action = if (videoMode) {
-            MediaStore.INTENT_ACTION_VIDEO_CAMERA
-        } else {
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
+    fun openPhoneCameraApp(context: Context): Boolean {
+        val pm = context.packageManager
+        val cameraProbe = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+        val resolvedPkg = runCatching {
+            val resolved = pm.resolveActivity(cameraProbe, 0)?.activityInfo?.packageName
+            if (!resolved.isNullOrBlank() && resolved != "android" && resolved != context.packageName) {
+                resolved
+            } else {
+                pm.queryIntentActivities(cameraProbe, 0)
+                    .mapNotNull { it.activityInfo?.packageName }
+                    .firstOrNull { it != context.packageName && it != "android" }
+            }
+        }.getOrNull()
+
+        if (!resolvedPkg.isNullOrBlank()) {
+            val launchIntent = runCatching {
+                pm.getLaunchIntentForPackage(resolvedPkg)
+            }.getOrNull()?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (launchIntent != null && runCatching { context.startActivity(launchIntent); true }.getOrDefault(false)) {
+                return true
+            }
         }
-        val intent = Intent(action).apply {
+
+        val fallbackIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+            if (!resolvedPkg.isNullOrBlank()) {
+                setPackage(resolvedPkg)
+            }
             if (context !is Activity) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }
         return runCatching {
-            context.startActivity(intent)
+            context.startActivity(fallbackIntent)
             true
         }.getOrDefault(false)
     }

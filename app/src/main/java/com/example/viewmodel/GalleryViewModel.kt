@@ -27,6 +27,7 @@ import com.example.data.ImportDuplicateAnalysis
 import com.example.data.ImportDuplicatePolicy
 import com.example.data.MainDestination
 import com.example.data.MediaFilter
+import com.example.data.MediaStorageAccess
 import com.example.data.PendingTrashConsent
 import com.example.data.PhotoExifDetails
 import com.example.data.PhotoItem
@@ -89,18 +90,21 @@ data class GalleryUiState(
     val isAnalyzingExport: Boolean = false,
     val pendingImportAnalysis: ImportDuplicateAnalysis? = null,
     val isAnalyzingImport: Boolean = false,
-    val googlePhotosSyncSummary: GooglePhotosSyncSummary = GooglePhotosSyncSummary()
+    val googlePhotosSyncSummary: GooglePhotosSyncSummary = GooglePhotosSyncSummary(),
+    val mediaStorageAccess: MediaStorageAccess = MediaStorageAccess.NONE
 ) {
     val hasPhoneStorageConnected: Boolean
-        get() = connectedRoots.any {
-            it.displayPath == CameraFolderScanner.PHONE_STORAGE_DISPLAY_NAME && it.isPermissionValid
-        }
+        get() = mediaStorageAccess == MediaStorageAccess.FULL ||
+            connectedRoots.any {
+                it.displayPath == CameraFolderScanner.PHONE_STORAGE_DISPLAY_NAME && it.isPermissionValid
+            }
 
     val hasDefaultCameraConnected: Boolean
-        get() = connectedRoots.any {
-            (it.isDefaultCamera || it.displayPath == CameraFolderScanner.PHONE_STORAGE_DISPLAY_NAME) &&
-                it.isPermissionValid
-        }
+        get() = mediaStorageAccess != MediaStorageAccess.NONE ||
+            connectedRoots.any {
+                (it.isDefaultCamera || it.displayPath == CameraFolderScanner.PHONE_STORAGE_DISPLAY_NAME) &&
+                    it.isPermissionValid
+            }
 
     val cameraSubfoldersCount: Int
         get() = scannedFolders.count { it.isSubfolderOfCamera }
@@ -160,7 +164,8 @@ private data class InternalState(
     val isAnalyzingExport: Boolean = false,
     val pendingImportAnalysis: ImportDuplicateAnalysis? = null,
     val isAnalyzingImport: Boolean = false,
-    val googlePhotosSyncSummary: GooglePhotosSyncSummary = GooglePhotosSyncSummary()
+    val googlePhotosSyncSummary: GooglePhotosSyncSummary = GooglePhotosSyncSummary(),
+    val mediaStorageAccess: MediaStorageAccess = MediaStorageAccess.NONE
 )
 
 class GalleryViewModel(
@@ -177,8 +182,6 @@ class GalleryViewModel(
     private var timestampJob: Job? = null
     private var duplicateScanJob: Job? = null
     private var syncJob: Job? = null
-    private var pendingCaptureUri: Uri? = null
-    private var pendingVideoCaptureUri: Uri? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val debouncedMediaRescan = Runnable { triggerRescan() }
 
@@ -245,7 +248,8 @@ class GalleryViewModel(
                     state.googlePhotosSyncSummary.lastSyncMillis,
                     prefs.lastGooglePhotosSyncMillis
                 )
-            )
+            ),
+            mediaStorageAccess = state.mediaStorageAccess
         )
     }.stateIn(
         scope = viewModelScope,
@@ -254,6 +258,7 @@ class GalleryViewModel(
     )
 
     init {
+        refreshStoragePermissionState()
         refreshGooglePhotosAvailability()
         refreshRecycleBin()
 
@@ -306,6 +311,48 @@ class GalleryViewModel(
         val installed = GooglePhotosBridge.isGooglePhotosInstalled(getApplication())
         internalState.update { state ->
             if (state.isGooglePhotosInstalled == installed) state else state.copy(isGooglePhotosInstalled = installed)
+        }
+    }
+
+    fun refreshStoragePermissionState(rescanIfChanged: Boolean = false) {
+        val access = CameraFolderScanner.getMediaStorageAccess(getApplication())
+        val previous = internalState.value.mediaStorageAccess
+        if (access != previous) {
+            internalState.update { it.copy(mediaStorageAccess = access) }
+            if (rescanIfChanged) {
+                triggerRescan()
+            }
+        }
+    }
+
+    fun onStoragePermissionsResult() {
+        val access = CameraFolderScanner.getMediaStorageAccess(getApplication())
+        AppLogger.i(AppLogCategory.SCANNER, "GalleryVM", "Storage media access updated to $access")
+        val banner = when (access) {
+            MediaStorageAccess.FULL -> "Phone storage permission granted — scanning photos & videos"
+            MediaStorageAccess.PARTIAL -> "Limited photo access granted — scanning selected media"
+            MediaStorageAccess.NONE -> "Storage permission denied — grant access in Settings or import photos"
+        }
+        internalState.update {
+            it.copy(
+                mediaStorageAccess = access,
+                statusBannerMessage = banner
+            )
+        }
+        if (access != MediaStorageAccess.NONE) {
+            triggerRescan()
+        }
+    }
+
+    fun onAppResumed() {
+        refreshGooglePhotosAvailability()
+        val previousAccess = internalState.value.mediaStorageAccess
+        val currentAccess = CameraFolderScanner.getMediaStorageAccess(getApplication())
+        if (currentAccess != previousAccess) {
+            internalState.update { it.copy(mediaStorageAccess = currentAccess) }
+            triggerRescan()
+        } else if (internalState.value.scanProgress.lastScanTimestampMillis > 0L && !internalState.value.scanProgress.isScanning) {
+            triggerRescan()
         }
     }
 
@@ -1376,44 +1423,6 @@ class GalleryViewModel(
             internalState.update {
                 it.copy(statusBannerMessage = "Google Photos app is not installed on this device")
             }
-        }
-    }
-
-    fun prepareCameraCaptureUri(): Uri? {
-        val uri = scanner.createCameraCaptureUri()
-        pendingCaptureUri = uri
-        return uri
-    }
-
-    fun onCameraCaptureFinished(success: Boolean) {
-        val uri = pendingCaptureUri
-        pendingCaptureUri = null
-        if (success) {
-            internalState.update {
-                it.copy(statusBannerMessage = "Saved new photo to DCIM/Camera")
-            }
-            triggerRescan()
-        } else if (uri != null) {
-            scanner.deletePendingUriIfEmpty(uri)
-        }
-    }
-
-    fun prepareVideoCaptureUri(): Uri? {
-        val uri = scanner.createVideoCaptureUri()
-        pendingVideoCaptureUri = uri
-        return uri
-    }
-
-    fun onVideoCaptureFinished(success: Boolean) {
-        val uri = pendingVideoCaptureUri
-        pendingVideoCaptureUri = null
-        if (success) {
-            internalState.update {
-                it.copy(statusBannerMessage = "Saved new video to DCIM/Camera")
-            }
-            triggerRescan()
-        } else if (uri != null) {
-            scanner.deletePendingUriIfEmpty(uri)
         }
     }
 

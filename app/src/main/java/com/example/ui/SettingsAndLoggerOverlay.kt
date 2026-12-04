@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.GooglePhotosSyncSummary
+import com.example.data.MediaStorageAccess
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogEntry
 import com.example.logging.AppLogLevel
@@ -129,6 +130,7 @@ fun SettingsAndLoggerOverlay(
     totalSizeBytes: Long = 0L,
     hasPhoneStorageConnected: Boolean = false,
     hasDefaultCameraConnected: Boolean = false,
+    mediaStorageAccess: MediaStorageAccess = MediaStorageAccess.NONE,
     loggerConfig: LoggerConfig,
     isGooglePhotosInstalled: Boolean = false,
     googlePhotosCount: Int = 0,
@@ -301,6 +303,7 @@ fun SettingsAndLoggerOverlay(
                     totalSizeBytes = totalSizeBytes,
                     hasPhoneStorageConnected = hasPhoneStorageConnected,
                     hasDefaultCameraConnected = hasDefaultCameraConnected,
+                    mediaStorageAccess = mediaStorageAccess,
                     loggerConfig = loggerConfig,
                     isGooglePhotosInstalled = isGooglePhotosInstalled,
                     googlePhotosCount = googlePhotosCount,
@@ -371,6 +374,7 @@ private fun LoggerSettingsTab(
     totalSizeBytes: Long,
     hasPhoneStorageConnected: Boolean,
     hasDefaultCameraConnected: Boolean,
+    mediaStorageAccess: MediaStorageAccess,
     loggerConfig: LoggerConfig,
     isGooglePhotosInstalled: Boolean,
     googlePhotosCount: Int,
@@ -420,6 +424,7 @@ private fun LoggerSettingsTab(
             totalSizeBytes = totalSizeBytes,
             hasPhoneStorageConnected = hasPhoneStorageConnected,
             hasDefaultCameraConnected = hasDefaultCameraConnected,
+            mediaStorageAccess = mediaStorageAccess,
             smartQualityFilter = smartQualityFilter,
             filteredLowQualityCount = filteredLowQualityCount,
             onOpenScanner = onOpenScanner
@@ -431,16 +436,17 @@ private fun LoggerSettingsTab(
             icon = Icons.Filled.PhotoLibrary
         ) {
             val scannerStatusLabel = when {
-                hasPhoneStorageConnected -> "Phone Storage"
-                hasDefaultCameraConnected -> "DCIM/Camera"
-                else -> "Set up"
+                mediaStorageAccess == MediaStorageAccess.FULL || hasPhoneStorageConnected -> "Full Access"
+                mediaStorageAccess == MediaStorageAccess.PARTIAL -> "Limited"
+                hasDefaultCameraConnected -> "Connected"
+                else -> "Allow Access"
             }
             SettingsNavigationRow(
                 icon = Icons.Filled.Radar,
                 title = stringResource(R.string.settings_scanner_title),
                 subtitle = stringResource(R.string.settings_scanner_desc),
                 badgeText = scannerStatusLabel,
-                badgeHighlighted = !hasDefaultCameraConnected,
+                badgeHighlighted = mediaStorageAccess != MediaStorageAccess.FULL && !hasDefaultCameraConnected,
                 testTag = "settings_open_scanner_row",
                 onClick = onOpenScanner
             )
@@ -1365,6 +1371,7 @@ private fun SettingsLibraryHeroCard(
     totalSizeBytes: Long,
     hasPhoneStorageConnected: Boolean,
     hasDefaultCameraConnected: Boolean,
+    mediaStorageAccess: MediaStorageAccess,
     smartQualityFilter: Boolean,
     filteredLowQualityCount: Int,
     onOpenScanner: () -> Unit
@@ -1405,9 +1412,12 @@ private fun SettingsLibraryHeroCard(
                     )
                     Text(
                         text = when {
-                            hasPhoneStorageConnected -> "Phone Storage connected • Smart indexing"
-                            hasDefaultCameraConnected -> "DCIM/Camera connected"
-                            else -> "Tap to connect Phone Storage or Camera"
+                            mediaStorageAccess == MediaStorageAccess.FULL || hasPhoneStorageConnected ->
+                                "Phone Storage access active • Smart indexing"
+                            mediaStorageAccess == MediaStorageAccess.PARTIAL ->
+                                "Limited photo access • Tap to allow all"
+                            hasDefaultCameraConnected -> "Connected folders active"
+                            else -> "Tap to allow Phone Storage scan access"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

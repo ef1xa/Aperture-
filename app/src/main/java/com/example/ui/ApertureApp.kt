@@ -1,8 +1,11 @@
 package com.example.ui
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -62,7 +65,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Radar
@@ -128,6 +130,7 @@ import com.example.data.GalleryViewMode
 import com.example.data.GooglePhotosBridge
 import com.example.data.MainDestination
 import com.example.data.MediaFilter
+import com.example.data.MediaStorageAccess
 import com.example.data.PhotoItem
 import com.example.data.SortOrder
 import com.example.viewmodel.GalleryUiState
@@ -140,7 +143,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showSortSheet by remember { mutableStateOf(false) }
-    var showCaptureSheet by remember { mutableStateOf(false) }
     var showSettingsOverlay by remember { mutableStateOf(false) }
     var showRecycleBinOverlay by remember { mutableStateOf(false) }
     var showDuplicatesOverlay by remember { mutableStateOf(false) }
@@ -232,16 +234,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         }
     }
 
-    val cameraCaptureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        viewModel.onCameraCaptureFinished(success)
-    }
-
-    val videoCaptureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CaptureVideo()
-    ) { success ->
-        viewModel.onVideoCaptureFinished(success)
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.onStoragePermissionsResult()
     }
 
     val mediaStoreDeleteLauncher = rememberLauncherForActivityResult(
@@ -269,7 +265,15 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     }
 
     val launchScanPhoneStorage = {
-        folderTreeLauncher.launch(CameraFolderScanner.PHONE_STORAGE_INITIAL_URI)
+        storagePermissionLauncher.launch(CameraFolderScanner.requiredStorageScanPermissions())
+    }
+
+    val openAppPermissionsSettings = {
+        val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+        }
+        runCatching { context.startActivity(settingsIntent) }
+        Unit
     }
 
     val launchAddCustomFolder = {
@@ -302,44 +306,11 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         null
     }
 
-    val launchTakePhoto = {
-        val outputUri = viewModel.prepareCameraCaptureUri()
-        val launched = if (outputUri != null) {
-            runCatching {
-                cameraCaptureLauncher.launch(outputUri)
-                true
-            }.getOrDefault(false)
-        } else {
-            false
+    val launchStockCamera = {
+        val opened = Formatters.openPhoneCameraApp(context)
+        if (!opened) {
+            viewModel.showBannerMessage("No camera app available on this device")
         }
-        if (!launched) {
-            val openedFallback = Formatters.openPhoneCameraApp(context, videoMode = false)
-            if (!openedFallback) {
-                viewModel.showBannerMessage("No camera app available on this device")
-            }
-        }
-    }
-
-    val launchRecordVideo = {
-        val outputUri = viewModel.prepareVideoCaptureUri()
-        val launched = if (outputUri != null) {
-            runCatching {
-                videoCaptureLauncher.launch(outputUri)
-                true
-            }.getOrDefault(false)
-        } else {
-            false
-        }
-        if (!launched) {
-            val openedFallback = Formatters.openPhoneCameraApp(context, videoMode = true)
-            if (!openedFallback) {
-                viewModel.showBannerMessage("No video camera app available on this device")
-            }
-        }
-    }
-
-    val openCaptureChooser = {
-        showCaptureSheet = true
     }
 
     val openMediaInPhoneApp: (PhotoItem) -> Unit = { photo ->
@@ -442,35 +413,19 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
                             ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.navigationBarsPadding()
+                                FloatingActionButton(
+                                    onClick = launchStockCamera,
+                                    shape = CircleShape,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier
+                                        .navigationBarsPadding()
+                                        .testTag("fab_capture_camera")
                                 ) {
-                                    FloatingActionButton(
-                                        onClick = launchTakePhoto,
-                                        shape = CircleShape,
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.testTag("fab_capture_camera")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CameraAlt,
-                                            contentDescription = stringResource(R.string.action_take_photo)
-                                        )
-                                    }
-                                    FloatingActionButton(
-                                        onClick = launchRecordVideo,
-                                        shape = CircleShape,
-                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.testTag("fab_capture_video")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Videocam,
-                                            contentDescription = stringResource(R.string.action_record_video)
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Filled.CameraAlt,
+                                        contentDescription = stringResource(R.string.action_launch_camera)
+                                    )
                                 }
                             }
                         }
@@ -499,8 +454,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                             viewModel.enterSelectionMode(photo.id)
                                         },
                                         onSharePhoto = { Formatters.sharePhoto(context, it) },
-                                        onConnectCameraFolder = launchConnectCameraFolder,
-                                        onCapturePhoto = openCaptureChooser,
+                                        onConnectCameraFolder = launchScanPhoneStorage,
+                                        onCapturePhoto = launchStockCamera,
                                         onImportPhotos = launchPhotoPicker,
                                         onImportGooglePhotos = launchGooglePhotosImport,
                                         isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
@@ -520,8 +475,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onFolderClick = { folder ->
                                             viewModel.selectFolder(folder.path, switchToGallery = true)
                                         },
-                                        onConnectCameraFolder = launchConnectCameraFolder,
-                                        onCapturePhoto = openCaptureChooser,
+                                        onConnectCameraFolder = launchScanPhoneStorage,
+                                        onCapturePhoto = launchStockCamera,
                                         onImportPhotos = launchPhotoPicker,
                                         onImportGooglePhotos = launchGooglePhotosImport,
                                         onExportToGooglePhotos = { viewModel.requestBackupPendingToGooglePhotos() },
@@ -539,8 +494,9 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onRescan = { viewModel.triggerRescan() },
                                         onConnectCameraFolder = launchConnectCameraFolder,
                                         onScanPhoneStorage = launchScanPhoneStorage,
+                                        onOpenAppPermissions = openAppPermissionsSettings,
                                         onAddCustomFolder = launchAddCustomFolder,
-                                        onCapturePhoto = openCaptureChooser,
+                                        onCapturePhoto = launchStockCamera,
                                         onImportPhotos = launchPhotoPicker,
                                         onImportGooglePhotos = launchGooglePhotosImport,
                                         onExportToGooglePhotos = { viewModel.requestBackupPendingToGooglePhotos() },
@@ -645,8 +601,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 uiState = uiState,
                                 dockDestinations = dockDestinations,
                                 onSelectDestination = { viewModel.selectDestination(it) },
-                                onTakePhoto = launchTakePhoto,
-                                onRecordVideo = launchRecordVideo,
+                                onLaunchCamera = launchStockCamera,
                                 onExportGooglePhotos = {
                                     if (uiState.selectedPhotos.isNotEmpty()) {
                                         viewModel.requestGooglePhotosExport(uiState.selectedPhotos)
@@ -715,6 +670,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 totalSizeBytes = uiState.totalSizeBytes,
                 hasPhoneStorageConnected = uiState.hasPhoneStorageConnected,
                 hasDefaultCameraConnected = uiState.hasDefaultCameraConnected,
+                mediaStorageAccess = uiState.mediaStorageAccess,
                 loggerConfig = uiState.loggerConfig,
                 isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
                 googlePhotosCount = uiState.googlePhotosCount,
@@ -768,26 +724,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 onSelectSort = {
                     viewModel.setSortOrder(it)
                     showSortSheet = false
-                }
-            )
-        }
-    }
-
-    if (showCaptureSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showCaptureSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
-        ) {
-            CaptureMediaSheet(
-                onTakePhoto = {
-                    showCaptureSheet = false
-                    launchTakePhoto()
-                },
-                onRecordVideo = {
-                    showCaptureSheet = false
-                    launchRecordVideo()
                 }
             )
         }
@@ -959,8 +895,7 @@ private fun FloatingBottomDockContainer(
     uiState: GalleryUiState,
     dockDestinations: List<MainDestination>,
     onSelectDestination: (MainDestination) -> Unit,
-    onTakePhoto: () -> Unit,
-    onRecordVideo: () -> Unit,
+    onLaunchCamera: () -> Unit,
     onExportGooglePhotos: () -> Unit,
     onShareSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
@@ -1178,54 +1113,21 @@ private fun FloatingBottomDockContainer(
 
                             if (uiState.destination == MainDestination.GALLERY) {
                                 Surface(
-                                    shape = RoundedCornerShape(28.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = BorderStroke(
-                                        width = 1.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                    ),
-                                    modifier = Modifier.testTag("floating_capture_dock")
+                                    onClick = onLaunchCamera,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("fab_capture_camera")
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Surface(
-                                            onClick = onTakePhoto,
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .testTag("fab_capture_camera")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.CameraAlt,
-                                                    contentDescription = stringResource(R.string.action_take_photo),
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                        }
-
-                                        Surface(
-                                            onClick = onRecordVideo,
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .testTag("fab_capture_video")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Videocam,
-                                                    contentDescription = stringResource(R.string.action_record_video),
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                        }
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CameraAlt,
+                                            contentDescription = stringResource(R.string.action_launch_camera),
+                                            modifier = Modifier.size(22.dp)
+                                        )
                                     }
                                 }
                             }
@@ -1695,7 +1597,7 @@ private fun ApertureEmptyState(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.action_connect_camera_folder))
+                        Text(stringResource(R.string.action_scan_phone_storage))
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -1829,90 +1731,6 @@ private fun SortOptionsSheet(
             }
         }
         Spacer(modifier = Modifier.height(16.dp))
-    }
-}
-
-@Composable
-private fun CaptureMediaSheet(
-    onTakePhoto: () -> Unit,
-    onRecordVideo: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 8.dp)
-            .testTag("capture_media_sheet")
-    ) {
-        Text(
-            text = stringResource(R.string.capture_sheet_title),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                onClick = onTakePhoto,
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(84.dp)
-                    .testTag("capture_sheet_photo_button")
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.CameraAlt,
-                        contentDescription = null,
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_take_photo),
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                }
-            }
-
-            Surface(
-                onClick = onRecordVideo,
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(84.dp)
-                    .testTag("capture_sheet_video_button")
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Videocam,
-                        contentDescription = null,
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_record_video),
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
     }
 }
 
