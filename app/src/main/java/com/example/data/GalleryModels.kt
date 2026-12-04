@@ -13,12 +13,31 @@ enum class GalleryViewMode(@StringRes val labelRes: Int) {
 }
 
 enum class SortOrder(@StringRes val labelRes: Int) {
+    DATE_TAKEN_NEWEST(R.string.sort_taken_newest),
+    DATE_TAKEN_OLDEST(R.string.sort_taken_oldest),
     NEWEST(R.string.sort_newest),
     OLDEST(R.string.sort_oldest),
     NAME_ASC(R.string.sort_name_asc),
     NAME_DESC(R.string.sort_name_desc),
     SIZE_DESC(R.string.sort_size_desc),
-    SIZE_ASC(R.string.sort_size_asc)
+    SIZE_ASC(R.string.sort_size_asc);
+
+    val isChronological: Boolean
+        get() = this == DATE_TAKEN_NEWEST || this == DATE_TAKEN_OLDEST || this == NEWEST || this == OLDEST
+
+    val usesOriginalTimestamp: Boolean
+        get() = this == DATE_TAKEN_NEWEST || this == DATE_TAKEN_OLDEST
+}
+
+enum class MediaType {
+    PHOTO,
+    VIDEO
+}
+
+enum class MediaFilter(@StringRes val labelRes: Int) {
+    ALL(R.string.filter_all_media),
+    PHOTOS(R.string.filter_photos_only),
+    VIDEOS(R.string.filter_videos_only)
 }
 
 enum class PhotoSource {
@@ -41,11 +60,20 @@ data class PhotoItem(
     val folderName: String,
     val sizeBytes: Long,
     val dateModifiedMillis: Long,
+    val dateTakenMillis: Long? = null,
     val mimeType: String,
     val width: Int = 0,
     val height: Int = 0,
+    val mediaType: MediaType = MediaType.PHOTO,
+    val durationMillis: Long = 0L,
     val source: PhotoSource
 ) {
+    val isVideo: Boolean
+        get() = mediaType == MediaType.VIDEO
+
+    val effectiveOriginalTimestampMillis: Long
+        get() = dateTakenMillis?.takeIf { it > 0L } ?: dateModifiedMillis
+
     val aspectRatioHint: Float
         get() = if (width > 0 && height > 0) {
             (width.toFloat() / height.toFloat()).coerceIn(0.62f, 1.65f)
@@ -60,8 +88,10 @@ data class ScannedFolder(
     val path: String,
     val name: String,
     val photoCount: Int,
+    val videoCount: Int = 0,
     val totalSizeBytes: Long,
     val coverUri: Uri?,
+    val coverIsVideo: Boolean = false,
     val lastModifiedMillis: Long,
     val isDefaultCameraRoot: Boolean,
     val isSubfolderOfCamera: Boolean
@@ -85,17 +115,26 @@ data class ScanProgress(
 
 data class PhotoExifDetails(
     val photoId: String = "",
+    val isVideo: Boolean = false,
     val width: Int = 0,
     val height: Int = 0,
+    val durationMillis: Long = 0L,
+    val frameRate: String? = null,
+    val bitrateKbps: Int? = null,
     val cameraMake: String? = null,
     val cameraModel: String? = null,
+    val lensModel: String? = null,
     val fNumber: String? = null,
     val exposureTime: String? = null,
     val iso: String? = null,
     val focalLength: String? = null,
     val dateTaken: String? = null,
+    val dateTakenMillis: Long? = null,
     val latitude: Double? = null,
-    val longitude: Double? = null
+    val longitude: Double? = null,
+    val locationLabel: String? = null,
+    val isUltraHdr: Boolean = false,
+    val hdrBoostLabel: String? = null
 ) {
     val hasLocation: Boolean
         get() = latitude != null && longitude != null && !latitude.isNaN() && !longitude.isNaN()
@@ -131,7 +170,7 @@ data class PhotoExifDetails(
             return when {
                 model.isBlank() && make.isBlank() -> null
                 make.isNotBlank() && model.startsWith(make, ignoreCase = true) -> model
-                make.isNotBlank() && model.isNotBlank() -> "$make $model"
+                make.isNotBlank() && model.NotBlankOrEmpty() -> "$make $model"
                 else -> model.ifBlank { make }
             }
         }
@@ -147,6 +186,8 @@ data class PhotoExifDetails(
             return parts.takeIf { it.isNotEmpty() }?.joinToString("  •  ")
         }
 }
+
+private fun String.NotBlankOrEmpty(): Boolean = isNotBlank()
 
 data class ScanResult(
     val photos: List<PhotoItem>,

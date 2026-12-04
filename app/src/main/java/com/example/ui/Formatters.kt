@@ -44,15 +44,34 @@ object Formatters {
         return formatter.format(Date(millis))
     }
 
+    fun formatDuration(durationMillis: Long): String {
+        if (durationMillis <= 0L) return "0:00"
+        val totalSeconds = (durationMillis / 1000L).coerceAtLeast(0L)
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%d:%02d", minutes, seconds)
+        }
+    }
+
     fun formatMimeShort(mimeType: String): String {
-        return mimeType.substringAfter('/', "IMG").uppercase(Locale.US)
+        return mimeType.substringAfter('/', "MEDIA").uppercase(Locale.US)
             .replace("JPEG", "JPG")
             .replace("X-ADOBE-DNG", "DNG")
+            .replace("QUICKTIME", "MOV")
+            .replace("X-MATROSKA", "MKV")
+            .replace("3GPP", "3GP")
+            .replace("X-M4V", "M4V")
+            .replace("X-MSVIDEO", "AVI")
     }
 
     fun groupPhotosByDate(
         photos: List<PhotoItem>,
-        groupByMonth: Boolean
+        groupByMonth: Boolean,
+        useOriginalTimestamp: Boolean = false
     ): List<PhotoDateGroup> {
         if (photos.isEmpty()) return emptyList()
 
@@ -70,7 +89,12 @@ object Formatters {
         val labels = HashMap<String, String>()
 
         for (photo in photos) {
-            val date = Date(photo.dateModifiedMillis.takeIf { it > 0L } ?: System.currentTimeMillis())
+            val rawMillis = if (useOriginalTimestamp) {
+                photo.effectiveOriginalTimestampMillis
+            } else {
+                photo.dateModifiedMillis
+            }
+            val date = Date(rawMillis.takeIf { it > 0L } ?: System.currentTimeMillis())
             val key = if (groupByMonth) keyMonthFormat.format(date) else keyDayFormat.format(date)
             grouped.getOrPut(key) { mutableListOf() }.add(photo)
 
@@ -108,8 +132,9 @@ object Formatters {
     }
 
     fun sharePhoto(context: Context, photo: PhotoItem) {
+        val fallbackType = if (photo.isVideo) "video/*" else "image/*"
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = photo.mimeType.ifBlank { "image/*" }
+            type = photo.mimeType.ifBlank { fallbackType }
             putExtra(Intent.EXTRA_STREAM, photo.uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -124,12 +149,19 @@ object Formatters {
             return
         }
         val uris = ArrayList(photos.map { it.uri })
+        val allVideos = photos.all { it.isVideo }
+        val allPhotos = photos.none { it.isVideo }
+        val shareMime = when {
+            allVideos -> "video/*"
+            allPhotos -> "image/*"
+            else -> "*/*"
+        }
         val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-            type = "image/*"
+            type = shareMime
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooser = Intent.createChooser(shareIntent, "Share ${photos.size} photos")
+        val chooser = Intent.createChooser(shareIntent, "Share ${photos.size} items")
         runCatching { context.startActivity(chooser) }
     }
 
@@ -164,5 +196,33 @@ object Formatters {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
             }
         }
+    }
+
+    fun navigateInGoogleMaps(
+        context: Context,
+        latitude: Double,
+        longitude: Double
+    ) {
+        val navUri = android.net.Uri.parse("google.navigation:q=$latitude,$longitude")
+        val mapsNavIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
+            setPackage("com.google.android.apps.maps")
+        }
+        val openedNav = runCatching {
+            context.startActivity(mapsNavIntent)
+            true
+        }.getOrDefault(false)
+
+        if (!openedNav) {
+            val webDirectionsUri = android.net.Uri.parse(
+                "https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude"
+            )
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webDirectionsUri)) }
+        }
+    }
+
+    fun formatFullDateTime(millis: Long): String {
+        if (millis <= 0L) return "Unknown date"
+        val formatter = SimpleDateFormat("EEEE, MMM d, yyyy • h:mm a", Locale.getDefault())
+        return formatter.format(Date(millis))
     }
 }

@@ -15,51 +15,77 @@
     <string name="view_list">List</string>
 
     <!-- Sort Modes -->
-    <string name="sort_title">Sort Photos</string>
-    <string name="sort_newest">Newest first</string>
-    <string name="sort_oldest">Oldest first</string>
+    <string name="sort_title">Sort Media</string>
+    <string name="sort_taken_newest">Original timestamp (newest)</string>
+    <string name="sort_taken_oldest">Original timestamp (oldest)</string>
+    <string name="sort_newest">Date modified (newest)</string>
+    <string name="sort_oldest">Date modified (oldest)</string>
     <string name="sort_name_asc">Name (A–Z)</string>
     <string name="sort_name_desc">Name (Z–A)</string>
     <string name="sort_size_desc">Largest first</string>
     <string name="sort_size_asc">Smallest first</string>
 
+    <!-- Media Filters -->
+    <string name="filter_all_media">All</string>
+    <string name="filter_photos_only">Photos</string>
+    <string name="filter_videos_only">Videos</string>
+
     <!-- Actions & Controls -->
     <string name="action_rescan">Scan DCIM/Camera</string>
     <string name="action_connect_camera_folder">Connect DCIM/Camera Folder</string>
     <string name="action_add_folder">Add Another Folder</string>
-    <string name="action_pick_photos">Import Photos</string>
-    <string name="action_take_photo">Capture to Camera Folder</string>
-    <string name="action_search">Search photos or folders…</string>
+    <string name="action_pick_photos">Import Photos &amp; Videos</string>
+    <string name="action_take_photo">Take Photo</string>
+    <string name="action_record_video">Record Video</string>
+    <string name="action_capture_media">Capture to Camera Folder</string>
+    <string name="capture_sheet_title">Capture to DCIM/Camera</string>
+    <string name="action_search">Search photos, videos, or folders…</string>
     <string name="action_clear_search">Clear search</string>
     <string name="action_close">Close</string>
     <string name="action_back">Back</string>
-    <string name="action_share">Share photo</string>
-    <string name="action_details">Photo details</string>
+    <string name="action_share">Share</string>
+    <string name="action_details">Details</string>
     <string name="action_toggle_theme">Switch light/dark theme</string>
     <string name="action_remove_folder">Disconnect folder</string>
-    <string name="action_select">Select photos</string>
+    <string name="action_select">Select items</string>
     <string name="action_select_all">Select all</string>
     <string name="action_delete">Delete</string>
     <string name="action_cancel">Cancel</string>
-    <string name="action_open_maps">Open in Google Maps</string>
+    <string name="action_open_maps">View on Map</string>
+    <string name="action_navigate_maps">Navigate in Google Maps</string>
     <string name="action_maps_short">Maps</string>
-    <string name="delete_dialog_title">Delete %1$d photo(s)?</string>
-    <string name="delete_dialog_body">Selected photos in connected folders will be permanently removed from device storage. Imported items will be removed from Aperture.</string>
+    <string name="viewer_pull_up_hint">Swipe up for location &amp; details</string>
+    <string name="details_taken_on">Date &amp; time taken</string>
+    <string name="details_recorded_on">Date &amp; time recorded</string>
+    <string name="details_device_taken">Captured on device</string>
+    <string name="details_video_specs">Video specifications</string>
+    <string name="details_unknown_device">Device info not embedded</string>
+    <string name="delete_dialog_title">Delete %1$d item(s)?</string>
+    <string name="delete_dialog_body">Selected photos and videos in connected folders will be permanently removed from device storage. Imported items will be removed from Aperture.</string>
     <string name="details_location">Location</string>
+
+    <!-- Video Player -->
+    <string name="video_play">Play video</string>
+    <string name="video_pause">Pause video</string>
+    <string name="video_replay">Replay video</string>
+    <string name="video_mute">Mute audio</string>
+    <string name="video_unmute">Unmute audio</string>
+    <string name="video_rewind">Rewind 10 seconds</string>
+    <string name="video_forward">Forward 10 seconds</string>
 
     <!-- Scanner & Folders -->
     <string name="default_camera_path">DCIM/Camera</string>
     <string name="all_camera_folder">All Camera</string>
     <string name="scanner_title">Camera Folder Scanner</string>
-    <string name="scanner_subtitle">Monitors DCIM/Camera and recursively discovers nested photo folders.</string>
+    <string name="scanner_subtitle">Monitors DCIM/Camera and recursively discovers nested photo and video folders.</string>
     <string name="scanner_include_subfolders">Scan nested subfolders</string>
     <string name="scanner_include_subfolders_desc">Recursively traverse directories inside DCIM/Camera</string>
     <string name="scanner_connected_sources">Connected Scan Roots</string>
     <string name="scanner_discovered_folders">Discovered Subfolders</string>
     <string name="scanner_no_root_title">Connect Default Camera Folder</string>
-    <string name="scanner_no_root_body">Grant one-time folder access to DCIM/Camera to scan all camera photos and nested subfolders automatically—no broad storage permissions needed.</string>
-    <string name="empty_folder_title">No photos found here</string>
-    <string name="empty_folder_body">Capture a new photo directly into DCIM/Camera, connect your Camera folder, or import images via the Android Photo Picker.</string>
+    <string name="scanner_no_root_body">Grant one-time folder access to DCIM/Camera to scan all camera photos, videos, and nested subfolders automatically—no broad storage permissions needed.</string>
+    <string name="empty_folder_title">No media found here</string>
+    <string name="empty_folder_body">Capture a new photo or video directly into DCIM/Camera, connect your Camera folder, or import media via the Android Photo Picker.</string>
     <string name="scanning_in_progress">Scanning %1$s…</string>
 
     <!-- Details Sheet -->
@@ -75,6 +101,32 @@
     <string name="details_camera">Camera</string>
     <string name="details_lens_settings">Exposure</string>
     <string name="details_no_exif">No EXIF camera data embedded in this file.</string>
+
+    <!-- AI Photo Editor -->
+    <string name="action_ai_edit">AI Edit</string>
+    <string name="ai_editor_title">AI Photo Editor</string>
+    <string name="ai_editor_prompt_placeholder">Describe an edit (e.g. warm sunset light)…</string>
+    <string name="ai_editor_apply">Apply Edit</string>
+    <string name="ai_editor_save_copy">Save Copy</string>
+    <string name="ai_editor_saving">Saving…</string>
+    <string name="ai_editor_undo">Undo</string>
+    <string name="ai_editor_reset">Reset</string>
+    <string name="ai_editor_compare">Compare</string>
+    <string name="ai_editor_original_badge">Original</string>
+    <string name="ai_editor_edited_badge">AI Edited</string>
+    <string name="ai_editor_processing">Applying AI edit (may take 30–60s)…</string>
+    <string name="ai_editor_retry">Retry</string>
+    <string name="ai_editor_hold_to_compare">Hold photo to compare original</string>
+
+    <!-- Ultra HDR Viewing -->
+    <string name="hdr_badge_ultra">Ultra HDR</string>
+    <string name="hdr_badge_on">HDR On</string>
+    <string name="hdr_badge_off">HDR Off</string>
+    <string name="hdr_toggle_cd">Toggle Ultra HDR viewing</string>
+    <string name="details_dynamic_range">Dynamic Range</string>
+    <string name="details_ultra_hdr_active">Ultra HDR (Gain map active)</string>
+    <string name="details_ultra_hdr_sdr_mode">Ultra HDR (Viewing in SDR)</string>
+    <string name="details_sdr_format">Standard Dynamic Range (SDR)</string>
 
     <!-- Content Descriptions -->
     <string name="cd_hero_banner">Editorial camera lens and contact sheet artwork</string>

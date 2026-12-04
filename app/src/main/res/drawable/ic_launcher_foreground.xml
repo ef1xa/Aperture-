@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_aperture_logo_1796348384745"
+        android:drawable="@drawable/ic_material_aperture_1796352852445"
         android:gravity="center" />
 </layer-list>

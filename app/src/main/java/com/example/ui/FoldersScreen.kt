@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -400,6 +401,24 @@ private fun FolderGridCard(
                     )
                 }
             }
+            if (folder.coverIsVideo) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.62f),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Videocam,
+                        contentDescription = "Contains videos",
+                        tint = androidx.compose.ui.graphics.Color.White,
+                        modifier = Modifier
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                            .size(16.dp)
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -412,7 +431,13 @@ private fun FolderGridCard(
             modifier = Modifier.padding(horizontal = 2.dp)
         )
         Text(
-            text = "${folder.photoCount} item${if (folder.photoCount == 1) "" else "s"}  •  ${folder.path}",
+            text = buildString {
+                append("${folder.photoCount} item${if (folder.photoCount == 1) "" else "s"}")
+                if (folder.videoCount > 0) {
+                    append(" (${folder.videoCount} video${if (folder.videoCount == 1) "" else "s"})")
+                }
+                append("  •  ${folder.path}")
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

@@ -10,6 +10,10 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.Coil
+import coil.ImageLoader
+import coil.decode.VideoFrameDecoder
+import com.example.ai.configureAppCheck
 import com.example.ui.ApertureApp
 import com.example.ui.theme.ApertureTheme
 import com.example.viewmodel.GalleryViewModel
@@ -22,6 +26,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
+        Coil.setImageLoader {
+            ImageLoader.Builder(applicationContext)
+                .components {
+                    add(VideoFrameDecoder.Factory())
+                }
+                .crossfade(true)
+                .build()
+        }
         enableEdgeToEdge()
         setContent {
             val uiState by galleryViewModel.uiState.collectAsStateWithLifecycle()

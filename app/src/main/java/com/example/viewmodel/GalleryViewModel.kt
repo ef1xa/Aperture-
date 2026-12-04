@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.app.Application
 import android.content.Intent
 import android.database.ContentObserver
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -11,17 +12,20 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiPhotoEditorService
 import com.example.data.CameraFolderScanner
 import com.example.data.ConnectedTreeRoot
 import com.example.data.GalleryPreferences
 import com.example.data.GalleryPreferencesRepository
 import com.example.data.GalleryViewMode
 import com.example.data.MainDestination
+import com.example.data.MediaFilter
 import com.example.data.PhotoExifDetails
 import com.example.data.PhotoItem
 import com.example.data.ScanProgress
 import com.example.data.ScannedFolder
 import com.example.data.SortOrder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,17 +36,26 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+sealed interface AiEditorUiState {
+    data object Idle : AiEditorUiState
+    data class Processing(val activeLabel: String) : AiEditorUiState
+    data class Success(val editedBitmap: Bitmap, val summary: String? = null) : AiEditorUiState
+    data class Error(val message: String) : AiEditorUiState
+}
+
 data class GalleryUiState(
     val destination: MainDestination = MainDestination.GALLERY,
     val viewMode: GalleryViewMode = GalleryViewMode.GRID_STANDARD,
     val sortOrder: SortOrder = SortOrder.NEWEST,
     val includeSubfolders: Boolean = true,
     val darkTheme: Boolean = false,
+    val hdrViewingEnabled: Boolean = true,
     val allPhotos: List<PhotoItem> = emptyList(),
     val visiblePhotos: List<PhotoItem> = emptyList(),
     val scannedFolders: List<ScannedFolder> = emptyList(),
     val connectedRoots: List<ConnectedTreeRoot> = emptyList(),
     val selectedFolderPath: String? = null,
+    val mediaFilter: MediaFilter = MediaFilter.ALL,
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
     val isSelectionMode: Boolean = false,
@@ -52,6 +65,11 @@ data class GalleryUiState(
     val activeViewerPhotoId: String? = null,
     val inspectedExif: PhotoExifDetails? = null,
     val isLoadingExif: Boolean = false,
+    val aiEditorPhoto: PhotoItem? = null,
+    val aiEditorState: AiEditorUiState = AiEditorUiState.Idle,
+    val aiEditHistory: List<Bitmap> = emptyList(),
+    val aiLastInstruction: String = "",
+    val aiIsSaving: Boolean = false,
     val statusBannerMessage: String? = null
 ) {
     val hasDefaultCameraConnected: Boolean
@@ -63,6 +81,12 @@ data class GalleryUiState(
     val totalSizeBytes: Long
         get() = allPhotos.sumOf { it.sizeBytes }
 
+    val videoCount: Int
+        get() = allPhotos.count { it.isVideo }
+
+    val photoOnlyCount: Int
+        get() = allPhotos.count { !it.isVideo }
+
     val selectedPhotos: List<PhotoItem>
         get() = visiblePhotos.filter { it.id in selectedPhotoIds }
 }
@@ -73,6 +97,7 @@ private data class InternalState(
     val scannedFolders: List<ScannedFolder> = emptyList(),
     val connectedRoots: List<ConnectedTreeRoot> = emptyList(),
     val selectedFolderPath: String? = null,
+    val mediaFilter: MediaFilter = MediaFilter.ALL,
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
     val isSelectionMode: Boolean = false,
@@ -82,20 +107,29 @@ private data class InternalState(
     val activeViewerPhotoId: String? = null,
     val inspectedExif: PhotoExifDetails? = null,
     val isLoadingExif: Boolean = false,
+    val aiEditorPhoto: PhotoItem? = null,
+    val aiEditorState: AiEditorUiState = AiEditorUiState.Idle,
+    val aiEditHistory: List<Bitmap> = emptyList(),
+    val aiLastInstruction: String = "",
+    val aiIsSaving: Boolean = false,
     val statusBannerMessage: String? = null
 )
 
 class GalleryViewModel(
     application: Application,
     private val preferencesRepository: GalleryPreferencesRepository,
-    private val scanner: CameraFolderScanner
+    private val scanner: CameraFolderScanner,
+    private val aiPhotoEditorService: AiPhotoEditorService
 ) : AndroidViewModel(application) {
 
     private val internalState = MutableStateFlow(InternalState())
     private var latestPreferences = GalleryPreferences()
     private var scanJob: Job? = null
     private var exifJob: Job? = null
+    private var timestampJob: Job? = null
+    private var aiEditJob: Job? = null
     private var pendingCaptureUri: Uri? = null
+    private var pendingVideoCaptureUri: Uri? = null
 
     private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
@@ -110,6 +144,7 @@ class GalleryViewModel(
         val filtered = filterAndSortPhotos(
             photos = state.allPhotos,
             selectedFolder = state.selectedFolderPath,
+            mediaFilter = state.mediaFilter,
             searchQuery = state.searchQuery,
             sortOrder = prefs.sortOrder
         )
@@ -122,11 +157,13 @@ class GalleryViewModel(
             sortOrder = prefs.sortOrder,
             includeSubfolders = prefs.includeSubfolders,
             darkTheme = prefs.darkTheme,
+            hdrViewingEnabled = prefs.hdrViewingEnabled,
             allPhotos = state.allPhotos,
             visiblePhotos = filtered,
             scannedFolders = state.scannedFolders,
             connectedRoots = state.connectedRoots,
             selectedFolderPath = state.selectedFolderPath,
+            mediaFilter = state.mediaFilter,
             searchQuery = state.searchQuery,
             isSearchActive = state.isSearchActive,
             isSelectionMode = state.isSelectionMode,
@@ -136,6 +173,11 @@ class GalleryViewModel(
             activeViewerPhotoId = state.activeViewerPhotoId,
             inspectedExif = state.inspectedExif,
             isLoadingExif = state.isLoadingExif,
+            aiEditorPhoto = state.aiEditorPhoto,
+            aiEditorState = state.aiEditorState,
+            aiEditHistory = state.aiEditHistory,
+            aiLastInstruction = state.aiLastInstruction,
+            aiIsSaving = state.aiIsSaving,
             statusBannerMessage = state.statusBannerMessage
         )
     }.stateIn(
@@ -148,6 +190,11 @@ class GalleryViewModel(
         runCatching {
             application.contentResolver.registerContentObserver(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                true,
+                mediaObserver
+            )
+            application.contentResolver.registerContentObserver(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 true,
                 mediaObserver
             )
@@ -193,6 +240,9 @@ class GalleryViewModel(
     fun setSortOrder(order: SortOrder) {
         viewModelScope.launch {
             preferencesRepository.setSortOrder(order)
+            if (order.usesOriginalTimestamp) {
+                hydrateOriginalTimestamps(internalState.value.allPhotos)
+            }
         }
     }
 
@@ -208,11 +258,27 @@ class GalleryViewModel(
         }
     }
 
+    fun toggleHdrViewing() {
+        viewModelScope.launch {
+            preferencesRepository.setHdrViewingEnabled(!uiState.value.hdrViewingEnabled)
+        }
+    }
+
     fun selectFolder(folderPath: String?, switchToGallery: Boolean = false) {
         internalState.update { state ->
             state.copy(
                 selectedFolderPath = folderPath,
                 destination = if (switchToGallery) MainDestination.GALLERY else state.destination,
+                isSelectionMode = false,
+                selectedPhotoIds = emptySet()
+            )
+        }
+    }
+
+    fun setMediaFilter(filter: MediaFilter) {
+        internalState.update { state ->
+            state.copy(
+                mediaFilter = filter,
                 isSelectionMode = false,
                 selectedPhotoIds = emptySet()
             )
@@ -320,9 +386,9 @@ class GalleryViewModel(
                 val deletedCount = outcome.deletedIds.size
                 val message = when {
                     deletedCount > 0 && outcome.failedCount > 0 ->
-                        "Deleted $deletedCount photo${if (deletedCount == 1) "" else "s"}; ${outcome.failedCount} could not be deleted"
+                        "Deleted $deletedCount item${if (deletedCount == 1) "" else "s"}; ${outcome.failedCount} could not be deleted"
                     deletedCount > 0 ->
-                        "Deleted $deletedCount photo${if (deletedCount == 1) "" else "s"}"
+                        "Deleted $deletedCount item${if (deletedCount == 1) "" else "s"}"
                     outcome.failedCount > 0 ->
                         "Unable to delete. Reconnect folder with write permission in Scanner."
                     else -> null
@@ -342,7 +408,7 @@ class GalleryViewModel(
                 isSelectionMode = if (approved) false else it.isSelectionMode,
                 selectedPhotoIds = if (approved) emptySet() else it.selectedPhotoIds,
                 statusBannerMessage = if (approved && pendingCount > 0) {
-                    "Deleted $pendingCount photo${if (pendingCount == 1) "" else "s"}"
+                    "Deleted $pendingCount item${if (pendingCount == 1) "" else "s"}"
                 } else {
                     it.statusBannerMessage
                 }
@@ -365,12 +431,162 @@ class GalleryViewModel(
 
     fun closePhotoViewer() {
         exifJob?.cancel()
+        aiEditJob?.cancel()
         internalState.update {
             it.copy(
                 activeViewerPhotoId = null,
                 inspectedExif = null,
-                isLoadingExif = false
+                isLoadingExif = false,
+                aiEditorPhoto = null,
+                aiEditorState = AiEditorUiState.Idle,
+                aiEditHistory = emptyList(),
+                aiLastInstruction = "",
+                aiIsSaving = false
             )
+        }
+    }
+
+    fun openAiPhotoEditor(photo: PhotoItem) {
+        if (photo.isVideo) return
+        aiEditJob?.cancel()
+        internalState.update {
+            it.copy(
+                aiEditorPhoto = photo,
+                aiEditorState = AiEditorUiState.Idle,
+                aiEditHistory = emptyList(),
+                aiLastInstruction = "",
+                aiIsSaving = false
+            )
+        }
+    }
+
+    fun closeAiPhotoEditor() {
+        aiEditJob?.cancel()
+        internalState.update {
+            it.copy(
+                aiEditorPhoto = null,
+                aiEditorState = AiEditorUiState.Idle,
+                aiEditHistory = emptyList(),
+                aiLastInstruction = "",
+                aiIsSaving = false
+            )
+        }
+    }
+
+    fun applyAiPhotoEdit(instruction: String, label: String? = null) {
+        val targetPhoto = internalState.value.aiEditorPhoto ?: return
+        val trimmed = instruction.trim()
+        if (trimmed.isEmpty()) return
+
+        val baseBitmap = internalState.value.aiEditHistory.lastOrNull()
+        aiEditJob?.cancel()
+        aiEditJob = viewModelScope.launch {
+            internalState.update {
+                it.copy(
+                    aiEditorState = AiEditorUiState.Processing(label ?: "Custom AI edit"),
+                    aiLastInstruction = trimmed
+                )
+            }
+            try {
+                val result = aiPhotoEditorService.editPhoto(
+                    sourceUri = targetPhoto.uri,
+                    baseBitmapOverride = baseBitmap,
+                    instruction = trimmed
+                )
+                internalState.update { state ->
+                    val updatedHistory = (state.aiEditHistory + result.editedBitmap).takeLast(5)
+                    state.copy(
+                        aiEditorState = AiEditorUiState.Success(
+                            editedBitmap = result.editedBitmap,
+                            summary = result.summary
+                        ),
+                        aiEditHistory = updatedHistory
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                internalState.update { state ->
+                    state.copy(
+                        aiEditorState = AiEditorUiState.Error(
+                            e.message?.takeIf { it.isNotBlank() }
+                                ?: "AI photo editing failed. Please try again."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelAiPhotoEdit() {
+        aiEditJob?.cancel()
+        internalState.update { state ->
+            val previous = state.aiEditHistory.lastOrNull()
+            state.copy(
+                aiEditorState = if (previous != null) {
+                    AiEditorUiState.Success(previous)
+                } else {
+                    AiEditorUiState.Idle
+                }
+            )
+        }
+    }
+
+    fun undoAiPhotoEdit() {
+        aiEditJob?.cancel()
+        internalState.update { state ->
+            val trimmed = state.aiEditHistory.dropLast(1)
+            val prev = trimmed.lastOrNull()
+            state.copy(
+                aiEditHistory = trimmed,
+                aiEditorState = if (prev != null) {
+                    AiEditorUiState.Success(prev)
+                } else {
+                    AiEditorUiState.Idle
+                }
+            )
+        }
+    }
+
+    fun resetAiPhotoEdit() {
+        aiEditJob?.cancel()
+        internalState.update { state ->
+            state.copy(
+                aiEditHistory = emptyList(),
+                aiEditorState = AiEditorUiState.Idle
+            )
+        }
+    }
+
+    fun saveAiEditedPhoto() {
+        val currentState = internalState.value
+        val sourcePhoto = currentState.aiEditorPhoto ?: return
+        val bitmapToSave = currentState.aiEditHistory.lastOrNull() ?: return
+        if (currentState.aiIsSaving) return
+
+        viewModelScope.launch {
+            internalState.update { it.copy(aiIsSaving = true) }
+            val savedUri = scanner.saveEditedPhoto(bitmapToSave, sourcePhoto.displayName)
+            if (savedUri != null) {
+                internalState.update {
+                    it.copy(
+                        aiIsSaving = false,
+                        aiEditorPhoto = null,
+                        aiEditorState = AiEditorUiState.Idle,
+                        aiEditHistory = emptyList(),
+                        aiLastInstruction = "",
+                        statusBannerMessage = "Saved AI edited copy to DCIM/Camera"
+                    )
+                }
+                triggerRescan()
+            } else {
+                internalState.update {
+                    it.copy(
+                        aiIsSaving = false,
+                        aiEditorState = AiEditorUiState.Error("Could not save edited photo to DCIM/Camera.")
+                    )
+                }
+            }
         }
     }
 
@@ -449,7 +665,7 @@ class GalleryViewModel(
         viewModelScope.launch {
             preferencesRepository.addImportedPhotoUris(uris.map { it.toString() })
             internalState.update {
-                it.copy(statusBannerMessage = "Imported ${uris.size} photo${if (uris.size == 1) "" else "s"}")
+                it.copy(statusBannerMessage = "Imported ${uris.size} item${if (uris.size == 1) "" else "s"}")
             }
         }
     }
@@ -466,6 +682,25 @@ class GalleryViewModel(
         if (success) {
             internalState.update {
                 it.copy(statusBannerMessage = "Saved new photo to DCIM/Camera")
+            }
+            triggerRescan()
+        } else if (uri != null) {
+            scanner.deletePendingUriIfEmpty(uri)
+        }
+    }
+
+    fun prepareVideoCaptureUri(): Uri? {
+        val uri = scanner.createVideoCaptureUri()
+        pendingVideoCaptureUri = uri
+        return uri
+    }
+
+    fun onVideoCaptureFinished(success: Boolean) {
+        val uri = pendingVideoCaptureUri
+        pendingVideoCaptureUri = null
+        if (success) {
+            internalState.update {
+                it.copy(statusBannerMessage = "Saved new video to DCIM/Camera")
             }
             triggerRescan()
         } else if (uri != null) {
@@ -525,25 +760,64 @@ class GalleryViewModel(
                     )
                 )
             }
+
+            hydrateOriginalTimestamps(result.photos)
+        }
+    }
+
+    private fun hydrateOriginalTimestamps(photos: List<PhotoItem>) {
+        val needsHydration = photos.any {
+            it.dateTakenMillis == null || it.dateTakenMillis <= 0L || (it.isVideo && it.durationMillis <= 0L)
+        }
+        if (!needsHydration) return
+        timestampJob?.cancel()
+        timestampJob = viewModelScope.launch {
+            val resolvedMap = scanner.resolveMediaMetadata(photos)
+            if (resolvedMap.isEmpty()) return@launch
+            internalState.update { state ->
+                val updatedPhotos = state.allPhotos.map { item ->
+                    val meta = resolvedMap[item.id]
+                    if (meta != null) {
+                        item.copy(
+                            dateTakenMillis = meta.dateTakenMillis?.takeIf { it > 0L } ?: item.dateTakenMillis,
+                            durationMillis = meta.durationMillis?.takeIf { it > 0L } ?: item.durationMillis,
+                            width = if (item.width <= 0 && meta.width > 0) meta.width else item.width,
+                            height = if (item.height <= 0 && meta.height > 0) meta.height else item.height
+                        )
+                    } else {
+                        item
+                    }
+                }
+                state.copy(allPhotos = updatedPhotos)
+            }
         }
     }
 
     private fun filterAndSortPhotos(
         photos: List<PhotoItem>,
         selectedFolder: String?,
+        mediaFilter: MediaFilter,
         searchQuery: String,
         sortOrder: SortOrder
     ): List<PhotoItem> {
         val query = searchQuery.trim().lowercase()
         val filtered = photos.filter { photo ->
             val matchesFolder = selectedFolder == null || photo.folderPath == selectedFolder
+            val matchesType = when (mediaFilter) {
+                MediaFilter.ALL -> true
+                MediaFilter.PHOTOS -> !photo.isVideo
+                MediaFilter.VIDEOS -> photo.isVideo
+            }
             val matchesQuery = query.isEmpty() ||
                 photo.displayName.lowercase().contains(query) ||
-                photo.folderPath.lowercase().contains(query)
-            matchesFolder && matchesQuery
+                photo.folderPath.lowercase().contains(query) ||
+                (photo.isVideo && "video".contains(query))
+            matchesFolder && matchesType && matchesQuery
         }
 
         return when (sortOrder) {
+            SortOrder.DATE_TAKEN_NEWEST -> filtered.sortedByDescending { it.effectiveOriginalTimestampMillis }
+            SortOrder.DATE_TAKEN_OLDEST -> filtered.sortedBy { it.effectiveOriginalTimestampMillis }
             SortOrder.NEWEST -> filtered.sortedByDescending { it.dateModifiedMillis }
             SortOrder.OLDEST -> filtered.sortedBy { it.dateModifiedMillis }
             SortOrder.NAME_ASC -> filtered.sortedBy { it.displayName.lowercase() }
@@ -558,7 +832,8 @@ class GalleryViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             val prefsRepo = GalleryPreferencesRepository(application)
             val scanner = CameraFolderScanner(application)
-            return GalleryViewModel(application, prefsRepo, scanner) as T
+            val aiEditorService = AiPhotoEditorService(application)
+            return GalleryViewModel(application, prefsRepo, scanner, aiEditorService) as T
         }
     }
 }

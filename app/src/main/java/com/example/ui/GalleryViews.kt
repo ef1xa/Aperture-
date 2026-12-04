@@ -42,7 +42,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.FilterChip
@@ -68,11 +71,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.GalleryViewMode
+import com.example.data.MediaFilter
 import com.example.data.PhotoItem
 import com.example.data.ScannedFolder
 import com.example.data.SortOrder
@@ -132,6 +137,104 @@ fun ViewModeRibbon(
                     selectedBorderColor = Color.Transparent
                 ),
                 modifier = Modifier.testTag("view_mode_chip_${mode.name.lowercase()}")
+            )
+        }
+    }
+}
+
+@Composable
+fun MediaFilterStrip(
+    currentFilter: MediaFilter,
+    totalCount: Int,
+    photoCount: Int,
+    videoCount: Int,
+    onSelectFilter: (MediaFilter) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("media_filter_strip"),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(MediaFilter.entries, key = { it.name }) { filter ->
+            val selected = filter == currentFilter
+            val count = when (filter) {
+                MediaFilter.ALL -> totalCount
+                MediaFilter.PHOTOS -> photoCount
+                MediaFilter.VIDEOS -> videoCount
+            }
+            val icon = when (filter) {
+                MediaFilter.ALL -> null
+                MediaFilter.PHOTOS -> Icons.Filled.Photo
+                MediaFilter.VIDEOS -> Icons.Filled.Videocam
+            }
+            Surface(
+                onClick = { onSelectFilter(filter) },
+                shape = RoundedCornerShape(50),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+                contentColor = if (selected) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.testTag("media_filter_chip_${filter.name.lowercase()}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (icon != null) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    Text(
+                        text = "${stringResource(filter.labelRes)} ($count)",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun VideoDurationBadge(
+    durationMillis: Long,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Color.Black.copy(alpha = 0.66f),
+        contentColor = Color.White,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (durationMillis > 0L) {
+                Text(
+                    text = Formatters.formatDuration(durationMillis),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = Color.White
+                )
+            }
+            Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = "Video",
+                tint = Color.White,
+                modifier = Modifier.size(14.dp)
             )
         }
     }
@@ -336,9 +439,11 @@ fun GalleryPhotosContent(
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit,
+    topContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
-    val isDateSorted = sortOrder == SortOrder.NEWEST || sortOrder == SortOrder.OLDEST
+    val isDateSorted = sortOrder.isChronological
+    val useOriginalTimestamp = sortOrder.usesOriginalTimestamp
     val showCarousel = folders.isNotEmpty() && selectedFolderPath == null && !isSelectionMode
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -359,9 +464,11 @@ fun GalleryPhotosContent(
                     columns = cols,
                     groupByDate = isDateSorted,
                     groupByMonth = false,
+                    useOriginalTimestamp = useOriginalTimestamp,
                     showCarousel = showCarousel,
                     isSelectionMode = isSelectionMode,
                     selectedPhotoIds = selectedPhotoIds,
+                    topContentPadding = topContentPadding,
                     onSelectFolder = onSelectFolder,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
@@ -381,9 +488,11 @@ fun GalleryPhotosContent(
                     columns = cols,
                     groupByDate = isDateSorted,
                     groupByMonth = true,
+                    useOriginalTimestamp = useOriginalTimestamp,
                     showCarousel = showCarousel,
                     isSelectionMode = isSelectionMode,
                     selectedPhotoIds = selectedPhotoIds,
+                    topContentPadding = topContentPadding,
                     onSelectFolder = onSelectFolder,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
@@ -402,9 +511,11 @@ fun GalleryPhotosContent(
                     selectedFolderPath = selectedFolderPath,
                     columns = cols,
                     groupByDate = isDateSorted,
+                    useOriginalTimestamp = useOriginalTimestamp,
                     showCarousel = showCarousel,
                     isSelectionMode = isSelectionMode,
                     selectedPhotoIds = selectedPhotoIds,
+                    topContentPadding = topContentPadding,
                     onSelectFolder = onSelectFolder,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
@@ -420,8 +531,10 @@ fun GalleryPhotosContent(
                 MasonryPhotoWall(
                     photos = photos,
                     columns = cols,
+                    useOriginalTimestamp = useOriginalTimestamp,
                     isSelectionMode = isSelectionMode,
                     selectedPhotoIds = selectedPhotoIds,
+                    topContentPadding = topContentPadding,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
                 )
@@ -431,8 +544,10 @@ fun GalleryPhotosContent(
                 DetailedPhotoList(
                     photos = photos,
                     groupByDate = isDateSorted,
+                    useOriginalTimestamp = useOriginalTimestamp,
                     isSelectionMode = isSelectionMode,
                     selectedPhotoIds = selectedPhotoIds,
+                    topContentPadding = topContentPadding,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick,
                     onSharePhoto = onSharePhoto
@@ -505,16 +620,18 @@ private fun TimelinePhotoGrid(
     columns: Int,
     groupByDate: Boolean,
     groupByMonth: Boolean,
+    useOriginalTimestamp: Boolean,
     showCarousel: Boolean,
     isSelectionMode: Boolean,
     selectedPhotoIds: Set<String>,
+    topContentPadding: Dp,
     onSelectFolder: (String?) -> Unit,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit
 ) {
     val context = LocalContext.current
-    val dateGroups = remember(photos, groupByDate, groupByMonth) {
-        if (groupByDate) Formatters.groupPhotosByDate(photos, groupByMonth) else emptyList()
+    val dateGroups = remember(photos, groupByDate, groupByMonth, useOriginalTimestamp) {
+        if (groupByDate) Formatters.groupPhotosByDate(photos, groupByMonth, useOriginalTimestamp) else emptyList()
     }
 
     LazyVerticalGrid(
@@ -522,7 +639,7 @@ private fun TimelinePhotoGrid(
         modifier = Modifier
             .fillMaxSize()
             .testTag("photo_grid_${columns}col"),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(top = topContentPadding, bottom = 120.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -636,6 +753,15 @@ private fun SelectableSquareTile(
                 )
         )
 
+        if (photo.isVideo) {
+            VideoDurationBadge(
+                durationMillis = photo.durationMillis,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(5.dp)
+            )
+        }
+
         if (isSelectionMode) {
             SelectionCheckBadge(
                 isSelected = isSelected,
@@ -654,16 +780,18 @@ private fun ComfortablePhotoGrid(
     selectedFolderPath: String?,
     columns: Int,
     groupByDate: Boolean,
+    useOriginalTimestamp: Boolean,
     showCarousel: Boolean,
     isSelectionMode: Boolean,
     selectedPhotoIds: Set<String>,
+    topContentPadding: Dp,
     onSelectFolder: (String?) -> Unit,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit
 ) {
     val context = LocalContext.current
-    val dateGroups = remember(photos, groupByDate) {
-        if (groupByDate) Formatters.groupPhotosByDate(photos, groupByMonth = false) else emptyList()
+    val dateGroups = remember(photos, groupByDate, useOriginalTimestamp) {
+        if (groupByDate) Formatters.groupPhotosByDate(photos, groupByMonth = false, useOriginalTimestamp = useOriginalTimestamp) else emptyList()
     }
 
     LazyVerticalGrid(
@@ -671,7 +799,7 @@ private fun ComfortablePhotoGrid(
         modifier = Modifier
             .fillMaxSize()
             .testTag("photo_editorial_grid"),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topContentPadding + 4.dp, bottom = 120.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -776,6 +904,14 @@ private fun ComfortablePhotoCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            if (photo.isVideo) {
+                VideoDurationBadge(
+                    durationMillis = photo.durationMillis,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                )
+            }
             if (isSelectionMode) {
                 SelectionCheckBadge(
                     isSelected = isSelected,
@@ -795,7 +931,15 @@ private fun ComfortablePhotoCard(
             modifier = Modifier.padding(horizontal = 2.dp)
         )
         Text(
-            text = "${photo.folderName} • ${Formatters.formatFileSize(photo.sizeBytes)}",
+            text = buildString {
+                append(photo.folderName)
+                if (photo.isVideo && photo.durationMillis > 0L) {
+                    append(" • ")
+                    append(Formatters.formatDuration(photo.durationMillis))
+                }
+                append(" • ")
+                append(Formatters.formatFileSize(photo.sizeBytes))
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -810,8 +954,10 @@ private fun ComfortablePhotoCard(
 private fun MasonryPhotoWall(
     photos: List<PhotoItem>,
     columns: Int,
+    useOriginalTimestamp: Boolean,
     isSelectionMode: Boolean,
     selectedPhotoIds: Set<String>,
+    topContentPadding: Dp,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit
 ) {
@@ -821,12 +967,17 @@ private fun MasonryPhotoWall(
         modifier = Modifier
             .fillMaxSize()
             .testTag("photo_masonry_grid"),
-        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = topContentPadding + 8.dp, bottom = 120.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalItemSpacing = 8.dp
     ) {
         items(photos, key = { it.id }) { photo ->
             val isSelected = photo.id in selectedPhotoIds
+            val displayMillis = if (useOriginalTimestamp) {
+                photo.effectiveOriginalTimestampMillis
+            } else {
+                photo.dateModifiedMillis
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -860,6 +1011,14 @@ private fun MasonryPhotoWall(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (photo.isVideo) {
+                    VideoDurationBadge(
+                        durationMillis = photo.durationMillis,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                    )
+                }
                 if (isSelectionMode) {
                     SelectionCheckBadge(
                         isSelected = isSelected,
@@ -880,7 +1039,7 @@ private fun MasonryPhotoWall(
                         .padding(horizontal = 10.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        text = Formatters.formatShortDate(photo.dateModifiedMillis),
+                        text = Formatters.formatShortDate(displayMillis),
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
                         maxLines = 1,
@@ -896,22 +1055,24 @@ private fun MasonryPhotoWall(
 private fun DetailedPhotoList(
     photos: List<PhotoItem>,
     groupByDate: Boolean,
+    useOriginalTimestamp: Boolean,
     isSelectionMode: Boolean,
     selectedPhotoIds: Set<String>,
+    topContentPadding: Dp,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit
 ) {
     val context = LocalContext.current
-    val dateGroups = remember(photos, groupByDate) {
-        if (groupByDate) Formatters.groupPhotosByDate(photos, groupByMonth = false) else emptyList()
+    val dateGroups = remember(photos, groupByDate, useOriginalTimestamp) {
+        if (groupByDate) Formatters.groupPhotosByDate(photos, groupByMonth = false, useOriginalTimestamp = useOriginalTimestamp) else emptyList()
     }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .testTag("photo_detailed_list"),
-        contentPadding = PaddingValues(bottom = 120.dp),
+        contentPadding = PaddingValues(top = topContentPadding, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (groupByDate) {
@@ -923,6 +1084,7 @@ private fun DetailedPhotoList(
                     SelectableListRow(
                         photo = photo,
                         context = context,
+                        useOriginalTimestamp = useOriginalTimestamp,
                         isSelectionMode = isSelectionMode,
                         isSelected = photo.id in selectedPhotoIds,
                         onPhotoClick = onPhotoClick,
@@ -936,6 +1098,7 @@ private fun DetailedPhotoList(
                 SelectableListRow(
                     photo = photo,
                     context = context,
+                    useOriginalTimestamp = useOriginalTimestamp,
                     isSelectionMode = isSelectionMode,
                     isSelected = photo.id in selectedPhotoIds,
                     onPhotoClick = onPhotoClick,
@@ -952,12 +1115,18 @@ private fun DetailedPhotoList(
 private fun SelectableListRow(
     photo: PhotoItem,
     context: android.content.Context,
+    useOriginalTimestamp: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit
 ) {
+    val displayMillis = if (useOriginalTimestamp) {
+        photo.effectiveOriginalTimestampMillis
+    } else {
+        photo.dateModifiedMillis
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -992,6 +1161,23 @@ private fun SelectableListRow(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            if (photo.isVideo) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.62f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Video",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
             if (isSelectionMode) {
                 SelectionCheckBadge(
                     isSelected = isSelected,
@@ -1036,11 +1222,18 @@ private fun SelectableListRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (photo.isVideo && photo.durationMillis > 0L) {
+                    Text(
+                        text = "• ${Formatters.formatDuration(photo.durationMillis)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = buildString {
-                    append(Formatters.formatDateTime(photo.dateModifiedMillis))
+                    append(Formatters.formatDateTime(displayMillis))
                     if (photo.sizeBytes > 0L) {
                         append("  •  ")
                         append(Formatters.formatFileSize(photo.sizeBytes))

@@ -1,10 +1,15 @@
 package com.example.ui
 
+import android.os.Build
+import android.widget.ImageView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -34,30 +39,39 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.HdrOff
+import androidx.compose.material.icons.filled.HdrOn
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -72,15 +86,21 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.data.DecodedViewerPhoto
+import com.example.data.HdrImageUtils
 import com.example.data.PhotoExifDetails
 import com.example.data.PhotoItem
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,10 +109,14 @@ fun PhotoViewerOverlay(
     initialPhotoId: String,
     inspectedExif: PhotoExifDetails?,
     isLoadingExif: Boolean,
+    hdrViewingEnabled: Boolean,
+    onToggleHdrViewing: () -> Unit,
+    onOpenAiEditor: (PhotoItem) -> Unit,
     onClose: () -> Unit,
     onShare: (PhotoItem) -> Unit,
     onRequestDelete: (PhotoItem) -> Unit,
     onOpenMaps: (latitude: Double, longitude: Double, label: String) -> Unit,
+    onNavigateMaps: (latitude: Double, longitude: Double) -> Unit,
     onRequestExif: (PhotoItem) -> Unit
 ) {
     if (photos.isEmpty()) {
@@ -100,12 +124,18 @@ fun PhotoViewerOverlay(
         return
     }
 
+    val context = LocalContext.current
+    val activity = remember(context) { HdrImageUtils.findActivity(context) }
+    val displayHdrCaps = remember(context) { HdrImageUtils.queryDisplayHdrCapabilities(context) }
+
     val initialIndex = remember(photos, initialPhotoId) {
         photos.indexOfFirst { it.id == initialPhotoId }.coerceAtLeast(0)
     }
     val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { photos.size })
     var showChrome by remember { mutableStateOf(true) }
     var showDetailsSheet by remember { mutableStateOf(false) }
+    val gainmapDetectedById = remember { mutableStateMapOf<String, Boolean>() }
+    val gainmapBoostById = remember { mutableStateMapOf<String, String?>() }
 
     BackHandler {
         if (showDetailsSheet) {
@@ -117,8 +147,20 @@ fun PhotoViewerOverlay(
 
     val currentPhoto = photos.getOrElse(pagerState.currentPage) { photos.first() }
     val activeExif = inspectedExif?.takeIf { it.photoId == currentPhoto.id }
+    val currentHasUltraHdr = !currentPhoto.isVideo && (
+        gainmapDetectedById[currentPhoto.id] == true || activeExif?.isUltraHdr == true
+    )
+    val currentHdrBoostLabel = gainmapBoostById[currentPhoto.id] ?: activeExif?.hdrBoostLabel
 
-    // Automatically inspect EXIF for the current photo so GPS location / Maps button appears immediately
+    // Dynamically enable Android 14+ COLOR_MODE_HDR only when viewing an Ultra HDR image with HDR enabled
+    DisposableEffect(activity, hdrViewingEnabled, currentPhoto.id, currentHasUltraHdr, currentPhoto.isVideo) {
+        val enableHdr = hdrViewingEnabled && !currentPhoto.isVideo && currentHasUltraHdr
+        HdrImageUtils.applyWindowHdrMode(activity, enableHdr)
+        onDispose {
+            HdrImageUtils.applyWindowHdrMode(activity, false)
+        }
+    }
+
     LaunchedEffect(currentPhoto.id) {
         onRequestExif(currentPhoto)
     }
@@ -134,11 +176,30 @@ fun PhotoViewerOverlay(
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val photo = photos[page]
-            ZoomablePhotoPage(
-                photo = photo,
-                isCurrentPage = page == pagerState.currentPage,
-                onTapToggleChrome = { showChrome = !showChrome }
-            )
+            if (photo.isVideo) {
+                VideoPlayerPage(
+                    video = photo,
+                    isCurrentPage = page == pagerState.currentPage,
+                    showChrome = showChrome,
+                    pausePlayback = showDetailsSheet,
+                    onTapToggleChrome = { showChrome = !showChrome },
+                    onPullUpDetails = { showDetailsSheet = true }
+                )
+            } else {
+                ZoomablePhotoPage(
+                    photo = photo,
+                    isCurrentPage = page == pagerState.currentPage,
+                    hdrViewingEnabled = hdrViewingEnabled,
+                    onGainmapDetected = { id, hasGainmap, boostLabel ->
+                        gainmapDetectedById[id] = hasGainmap
+                        if (boostLabel != null) {
+                            gainmapBoostById[id] = boostLabel
+                        }
+                    },
+                    onTapToggleChrome = { showChrome = !showChrome },
+                    onPullUpDetails = { showDetailsSheet = true }
+                )
+            }
         }
 
         // Top translucent bar
@@ -177,7 +238,9 @@ fun PhotoViewerOverlay(
                         .padding(horizontal = 4.dp)
                 ) {
                     Text(
-                        text = Formatters.formatDateTime(currentPhoto.dateModifiedMillis),
+                        text = Formatters.formatDateTime(
+                            activeExif?.dateTakenMillis ?: currentPhoto.effectiveOriginalTimestampMillis
+                        ),
                         style = MaterialTheme.typography.titleSmall,
                         color = Color.White,
                         maxLines = 1,
@@ -190,6 +253,54 @@ fun PhotoViewerOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                if (!currentPhoto.isVideo) {
+                    val hdrBadgeContainer = when {
+                        currentHasUltraHdr && hdrViewingEnabled -> Color(0xFFFFB300).copy(alpha = 0.24f)
+                        hdrViewingEnabled -> Color.White.copy(alpha = 0.16f)
+                        else -> Color.White.copy(alpha = 0.08f)
+                    }
+                    val hdrBadgeContent = when {
+                        currentHasUltraHdr && hdrViewingEnabled -> Color(0xFFFFD54F)
+                        hdrViewingEnabled -> Color.White
+                        else -> Color.White.copy(alpha = 0.6f)
+                    }
+                    val hdrBadgeBorder = when {
+                        currentHasUltraHdr && hdrViewingEnabled -> Color(0xFFFFD54F).copy(alpha = 0.7f)
+                        else -> Color.White.copy(alpha = 0.24f)
+                    }
+
+                    Surface(
+                        onClick = onToggleHdrViewing,
+                        shape = RoundedCornerShape(50),
+                        color = hdrBadgeContainer,
+                        contentColor = hdrBadgeContent,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .border(1.dp, hdrBadgeBorder, RoundedCornerShape(50))
+                            .testTag("viewer_hdr_toggle_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (hdrViewingEnabled) Icons.Filled.HdrOn else Icons.Filled.HdrOff,
+                                contentDescription = stringResource(R.string.hdr_toggle_cd),
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = when {
+                                    currentHasUltraHdr && hdrViewingEnabled -> stringResource(R.string.hdr_badge_ultra)
+                                    hdrViewingEnabled -> stringResource(R.string.hdr_badge_on)
+                                    else -> stringResource(R.string.hdr_badge_off)
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                    }
                 }
 
                 IconButton(
@@ -205,61 +316,108 @@ fun PhotoViewerOverlay(
             }
         }
 
-        // Bottom labeled action bar (Share, optional Maps if GPS exists, About, Delete)
+        // Bottom pull-up handle + labeled action bar
         AnimatedVisibility(
             visible = showChrome,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))
                         )
                     )
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                LightboxActionItem(
-                    icon = Icons.Filled.Share,
-                    label = "Share",
-                    testTag = "viewer_share_button",
-                    onClick = { onShare(currentPhoto) }
-                )
-
-                if (activeExif != null && activeExif.hasLocation) {
-                    LightboxActionItem(
-                        icon = Icons.Filled.LocationOn,
-                        label = stringResource(R.string.action_maps_short),
-                        testTag = "viewer_maps_button",
-                        onClick = {
-                            onOpenMaps(
-                                activeExif.latitude!!,
-                                activeExif.longitude!!,
-                                currentPhoto.displayName
-                            )
-                        }
-                    )
+                // Interactive pull-up cue pill
+                Surface(
+                    onClick = { showDetailsSheet = true },
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.14f),
+                    contentColor = Color.White,
+                    modifier = Modifier.testTag("viewer_pull_up_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (activeExif?.hasLocation == true) {
+                                activeExif.locationLabel ?: stringResource(R.string.viewer_pull_up_hint)
+                            } else {
+                                stringResource(R.string.viewer_pull_up_hint)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
-                LightboxActionItem(
-                    icon = Icons.Filled.Info,
-                    label = "About",
-                    testTag = "viewer_info_button",
-                    onClick = { showDetailsSheet = true }
-                )
+                Spacer(modifier = Modifier.height(8.dp))
 
-                LightboxActionItem(
-                    icon = Icons.Filled.DeleteOutline,
-                    label = stringResource(R.string.action_delete),
-                    testTag = "viewer_delete_button",
-                    onClick = { onRequestDelete(currentPhoto) }
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LightboxActionItem(
+                        icon = Icons.Filled.Share,
+                        label = "Share",
+                        testTag = "viewer_share_button",
+                        onClick = { onShare(currentPhoto) }
+                    )
+
+                    if (!currentPhoto.isVideo) {
+                        LightboxActionItem(
+                            icon = Icons.Filled.AutoFixHigh,
+                            label = stringResource(R.string.action_ai_edit),
+                            testTag = "viewer_ai_edit_button",
+                            onClick = { onOpenAiEditor(currentPhoto) }
+                        )
+                    }
+
+                    if (activeExif != null && activeExif.hasLocation) {
+                        LightboxActionItem(
+                            icon = Icons.Filled.LocationOn,
+                            label = stringResource(R.string.action_maps_short),
+                            testTag = "viewer_maps_button",
+                            onClick = {
+                                onOpenMaps(
+                                    activeExif.latitude!!,
+                                    activeExif.longitude!!,
+                                    activeExif.locationLabel ?: currentPhoto.displayName
+                                )
+                            }
+                        )
+                    }
+
+                    LightboxActionItem(
+                        icon = Icons.Filled.Info,
+                        label = "About",
+                        testTag = "viewer_info_button",
+                        onClick = { showDetailsSheet = true }
+                    )
+
+                    LightboxActionItem(
+                        icon = Icons.Filled.DeleteOutline,
+                        label = stringResource(R.string.action_delete),
+                        testTag = "viewer_delete_button",
+                        onClick = { onRequestDelete(currentPhoto) }
+                    )
+                }
             }
         }
     }
@@ -275,8 +433,15 @@ fun PhotoViewerOverlay(
                 photo = currentPhoto,
                 exif = activeExif,
                 isLoading = isLoadingExif,
+                isUltraHdr = currentHasUltraHdr,
+                hdrBoostLabel = currentHdrBoostLabel,
+                hdrViewingEnabled = hdrViewingEnabled,
+                displaySupportsHdr = displayHdrCaps.displaySupportsHdr,
                 onOpenMaps = { lat, lng ->
-                    onOpenMaps(lat, lng, currentPhoto.displayName)
+                    onOpenMaps(lat, lng, activeExif?.locationLabel ?: currentPhoto.displayName)
+                },
+                onNavigateMaps = { lat, lng ->
+                    onNavigateMaps(lat, lng)
                 }
             )
         }
@@ -287,16 +452,42 @@ fun PhotoViewerOverlay(
 private fun ZoomablePhotoPage(
     photo: PhotoItem,
     isCurrentPage: Boolean,
-    onTapToggleChrome: () -> Unit
+    hdrViewingEnabled: Boolean,
+    onGainmapDetected: (photoId: String, hasGainmap: Boolean, boostLabel: String?) -> Unit,
+    onTapToggleChrome: () -> Unit,
+    onPullUpDetails: () -> Unit
 ) {
     val context = LocalContext.current
+    val pullUpThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
     var scale by remember(photo.id) { mutableFloatStateOf(1f) }
     var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
+    var pullUpOffsetY by remember(photo.id) { mutableFloatStateOf(0f) }
+    var decodedHdrPhoto by remember(photo.id) { mutableStateOf<DecodedViewerPhoto?>(null) }
+
+    val animatedPullUpY by animateFloatAsState(
+        targetValue = pullUpOffsetY,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 450f),
+        label = "pullUpRubberBand"
+    )
 
     LaunchedEffect(isCurrentPage) {
-        if (!isCurrentPage && scale != 1f) {
+        if (!isCurrentPage && (scale != 1f || pullUpOffsetY != 0f)) {
             scale = 1f
             offset = Offset.Zero
+            pullUpOffsetY = 0f
+        }
+    }
+
+    // On Android 14+, decode with ImageDecoder to preserve Ultra HDR gainmaps for native HDR display
+    LaunchedEffect(photo.id, isCurrentPage) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && isCurrentPage) {
+            val decoded = HdrImageUtils.decodeUltraHdrAwareBitmap(context, photo.uri)
+            decodedHdrPhoto = decoded
+            if (decoded != null) {
+                onGainmapDetected(photo.id, decoded.hasGainmap, decoded.gainmapBoostLabel)
+            }
+        } else if (!isCurrentPage) {
+            decodedHdrPhoto = null
         }
     }
 
@@ -319,6 +510,11 @@ private fun ZoomablePhotoPage(
             .pointerInput(photo.id) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var isVerticalPullUp = false
+                    var triggeredPullUp = false
+
                     do {
                         val event = awaitPointerEvent()
                         val pointerCount = event.changes.count { it.pressed }
@@ -326,6 +522,7 @@ private fun ZoomablePhotoPage(
                         val panChange = event.calculatePan()
 
                         if (pointerCount >= 2 || scale > 1.02f) {
+                            pullUpOffsetY = 0f
                             val newScale = (scale * zoomChange).coerceIn(1f, 5f)
                             scale = newScale
                             if (newScale > 1.02f) {
@@ -341,28 +538,67 @@ private fun ZoomablePhotoPage(
                             if (pointerCount >= 2 || scale > 1.02f) {
                                 event.changes.forEach { it.consume() }
                             }
+                        } else if (pointerCount == 1) {
+                            totalDx += panChange.x
+                            totalDy += panChange.y
+
+                            // Lock into vertical pull-up only when gesture is clearly upward (never blocking HorizontalPager)
+                            if (!isVerticalPullUp && totalDy < -18f && abs(totalDy) > abs(totalDx) * 1.35f) {
+                                isVerticalPullUp = true
+                            }
+
+                            if (isVerticalPullUp) {
+                                pullUpOffsetY = (totalDy * 0.35f).coerceIn(-110f, 0f)
+                                event.changes.forEach { it.consume() }
+                                if (!triggeredPullUp && totalDy < -pullUpThresholdPx) {
+                                    triggeredPullUp = true
+                                    onPullUpDetails()
+                                }
+                            }
                         }
                     } while (event.changes.any { it.pressed })
+
+                    pullUpOffsetY = 0f
                 }
             },
         contentAlignment = Alignment.Center
     ) {
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(photo.uri)
-                .crossfade(true)
-                .build(),
-            contentDescription = photo.displayName,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
-                }
-        )
+        val transformModifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationX = offset.x
+                translationY = offset.y + animatedPullUpY
+            }
+
+        val activeHdrBitmap = decodedHdrPhoto?.takeIf { it.hasGainmap && hdrViewingEnabled }?.bitmap
+        if (activeHdrBitmap != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // Native hardware-accelerated ImageView renders Android 14+ Ultra HDR gainmaps at full dynamic range
+            AndroidView(
+                factory = { viewContext ->
+                    ImageView(viewContext).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        adjustViewBounds = false
+                    }
+                },
+                update = { imageView ->
+                    imageView.setImageBitmap(activeHdrBitmap)
+                    imageView.contentDescription = photo.displayName
+                },
+                modifier = transformModifier
+            )
+        } else {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(photo.uri)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = photo.displayName,
+                contentScale = ContentScale.Fit,
+                modifier = transformModifier
+            )
+        }
     }
 }
 
@@ -402,31 +638,72 @@ private fun PhotoDetailsSheet(
     photo: PhotoItem,
     exif: PhotoExifDetails?,
     isLoading: Boolean,
-    onOpenMaps: (latitude: Double, longitude: Double) -> Unit
+    isUltraHdr: Boolean,
+    hdrBoostLabel: String?,
+    hdrViewingEnabled: Boolean,
+    displaySupportsHdr: Boolean,
+    onOpenMaps: (latitude: Double, longitude: Double) -> Unit,
+    onNavigateMaps: (latitude: Double, longitude: Double) -> Unit
 ) {
+    val effectiveTakenMillis = exif?.dateTakenMillis?.takeIf { it > 0L }
+        ?: photo.effectiveOriginalTimestampMillis
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 6.dp)
+            .testTag("photo_details_sheet")
     ) {
+        // 1. Prominent Date & Time Taken Header
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.CalendarToday,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = stringResource(
+                    if (photo.isVideo) R.string.details_recorded_on else R.string.details_taken_on
+                ),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = Formatters.formatDateTime(photo.dateModifiedMillis),
-            style = MaterialTheme.typography.titleLarge,
+            text = Formatters.formatFullDateTime(effectiveTakenMillis),
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurface
         )
+
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Location section when EXIF GPS coordinates are present
+        // 2. Mini-Map & Navigate in Google Maps (shown whenever GPS coordinates are present)
         if (exif != null && exif.hasLocation) {
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    LocationMiniMap(
+                        latitude = exif.latitude!!,
+                        longitude = exif.longitude!!,
+                        placeLabel = exif.locationLabel,
+                        coordinatesText = exif.formattedCoordinates.orEmpty(),
+                        onClickMap = { onOpenMaps(exif.latitude, exif.longitude) }
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
                     Row(
+                        modifier = Modifier.padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -434,13 +711,16 @@ private fun PhotoDetailsSheet(
                             imageVector = Icons.Filled.LocationOn,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.details_location),
+                                text = exif.locationLabel?.takeIf { it.isNotBlank() }
+                                    ?: stringResource(R.string.details_location),
                                 style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = exif.formattedCoordinates.orEmpty(),
@@ -449,130 +729,225 @@ private fun PhotoDetailsSheet(
                             )
                         }
                     }
+
                     Spacer(modifier = Modifier.height(12.dp))
-                    FilledTonalButton(
-                        onClick = { onOpenMaps(exif.latitude!!, exif.longitude!!) },
+
+                    Button(
+                        onClick = { onNavigateMaps(exif.latitude, exif.longitude) },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("details_navigate_google_maps_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Navigation,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_navigate_maps))
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    OutlinedButton(
+                        onClick = { onOpenMaps(exif.latitude, exif.longitude) },
                         shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("details_open_google_maps_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.LocationOn,
+                            imageVector = Icons.Filled.Map,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(stringResource(R.string.action_open_maps))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
                     }
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        Text(
-            text = "Details",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(10.dp))
+        // 3. Device Taken On + Camera Exposure Card
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                if (isLoading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = if (photo.isVideo) "Reading video & location metadata…" else "Reading device & location EXIF…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (photo.isVideo) Icons.Filled.Videocam else Icons.Filled.PhoneAndroid,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(
+                                    if (photo.isVideo && exif?.formattedCamera == null) {
+                                        R.string.details_video_specs
+                                    } else {
+                                        R.string.details_device_taken
+                                    }
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = exif?.formattedCamera
+                                    ?: if (photo.isVideo) {
+                                        val dur = exif?.durationMillis?.takeIf { it > 0L } ?: photo.durationMillis
+                                        if (dur > 0L) {
+                                            "Video • ${Formatters.formatDuration(dur)}"
+                                        } else {
+                                            "Video"
+                                        }
+                                    } else {
+                                        stringResource(R.string.details_unknown_device)
+                                    },
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            exif?.lensModel?.let { lens ->
+                                Text(
+                                    text = lens,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
 
+                    val badges = buildList {
+                        if (photo.isVideo) {
+                            val dur = exif?.durationMillis?.takeIf { it > 0L } ?: photo.durationMillis
+                            if (dur > 0L) add(Formatters.formatDuration(dur))
+                            exif?.frameRate?.let { add(it) }
+                            exif?.bitrateKbps?.takeIf { it > 0 }?.let { kbps ->
+                                if (kbps >= 1000) {
+                                    add(String.format(java.util.Locale.US, "%.1f Mbps", kbps / 1000.0))
+                                } else {
+                                    add("$kbps kbps")
+                                }
+                            }
+                        } else {
+                            exif?.fNumber?.let { add(it) }
+                            exif?.exposureTime?.let { add(it) }
+                            exif?.focalLength?.let { add(it) }
+                            exif?.iso?.let { add("ISO $it") }
+                        }
+                    }
+                    if (badges.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            badges.forEach { badge ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                ) {
+                                    Text(
+                                        text = badge,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 4. File & On-Device Folder Info
         DetailInfoRow(
-            icon = Icons.Filled.Image,
+            icon = if (photo.isVideo) Icons.Filled.Videocam else Icons.Filled.Image,
             title = photo.displayName,
             subtitle = buildString {
                 val w = exif?.width?.takeIf { it > 0 } ?: photo.width
                 val h = exif?.height?.takeIf { it > 0 } ?: photo.height
                 if (w > 0 && h > 0) {
-                    val mp = (w.toLong() * h.toLong()) / 1_000_000.0
-                    if (mp >= 0.5) {
-                        append(String.format("%.1f MP  •  ", mp))
+                    if (!photo.isVideo) {
+                        val mp = (w.toLong() * h.toLong()) / 1_000_000.0
+                        if (mp >= 0.5) {
+                            append(String.format("%.1f MP  •  ", mp))
+                        }
                     }
                     append("$w × $h  •  ")
+                }
+                if (photo.isVideo) {
+                    val dur = exif?.durationMillis?.takeIf { it > 0L } ?: photo.durationMillis
+                    if (dur > 0L) {
+                        append("${Formatters.formatDuration(dur)}  •  ")
+                    }
                 }
                 append(Formatters.formatFileSize(photo.sizeBytes))
                 append("  •  ${Formatters.formatMimeShort(photo.mimeType)}")
             }
         )
 
+        if (!photo.isVideo) {
+            DetailInfoRow(
+                icon = if (isUltraHdr && hdrViewingEnabled) Icons.Filled.HdrOn else Icons.Filled.HdrOff,
+                title = stringResource(R.string.details_dynamic_range),
+                subtitle = buildString {
+                    when {
+                        isUltraHdr && hdrViewingEnabled -> append(stringResource(R.string.details_ultra_hdr_active))
+                        isUltraHdr -> append(stringResource(R.string.details_ultra_hdr_sdr_mode))
+                        else -> append(stringResource(R.string.details_sdr_format))
+                    }
+                    if (isUltraHdr && !hdrBoostLabel.isNullOrBlank()) {
+                        append("  •  Peak $hdrBoostLabel")
+                    }
+                    if (displaySupportsHdr) {
+                        append("  •  HDR display ready")
+                    }
+                }
+            )
+        }
+
         DetailInfoRow(
             icon = Icons.Filled.FolderOpen,
             title = "On device",
             subtitle = photo.folderPath
         )
-
-        exif?.dateTaken?.takeIf { it.isNotBlank() }?.let { taken ->
-            DetailInfoRow(
-                icon = Icons.Filled.CalendarToday,
-                title = "Original capture timestamp",
-                subtitle = taken
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(modifier = Modifier.height(14.dp))
-
-        if (isLoading) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(vertical = 8.dp)
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                Text(
-                    text = "Reading camera EXIF…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else if (exif != null && exif.hasCameraData) {
-            DetailInfoRow(
-                icon = Icons.Filled.CameraAlt,
-                title = exif.formattedCamera ?: "Camera",
-                subtitle = "EXIF Exposure Metadata"
-            )
-            val badges = buildList {
-                exif.fNumber?.let { add(it) }
-                exif.exposureTime?.let { add(it) }
-                exif.focalLength?.let { add(it) }
-                exif.iso?.let { add("ISO $it") }
-            }
-            if (badges.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(start = 38.dp)
-                ) {
-                    badges.forEach { badge ->
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh
-                        ) {
-                            Text(
-                                text = badge,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            DetailInfoRow(
-                icon = Icons.Filled.CameraAlt,
-                title = "Camera details",
-                subtitle = stringResource(R.string.details_no_exif)
-            )
-        }
 
         Spacer(modifier = Modifier.height(24.dp))
     }

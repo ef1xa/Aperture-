@@ -123,12 +123,17 @@ fun ScannerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 ScannerStat(
-                                    value = "${uiState.allPhotos.size}",
+                                    value = "${uiState.photoOnlyCount}",
                                     label = "Photos",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ScannerStat(
+                                    value = "${uiState.videoCount}",
+                                    label = "Videos",
                                     modifier = Modifier.weight(1f)
                                 )
                                 ScannerStat(
@@ -138,7 +143,7 @@ fun ScannerScreen(
                                 )
                                 ScannerStat(
                                     value = Formatters.formatFileSize(uiState.totalSizeBytes),
-                                    label = "On device",
+                                    label = "Storage",
                                     modifier = Modifier.weight(1f)
                                 )
                             }

@@ -12,6 +12,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Radar
@@ -87,27 +90,37 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.CameraFolderScanner
+import com.example.data.GalleryViewMode
 import com.example.data.MainDestination
+import com.example.data.MediaFilter
 import com.example.data.PhotoItem
 import com.example.data.SortOrder
 import com.example.viewmodel.GalleryUiState
@@ -120,7 +133,67 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showSortSheet by remember { mutableStateOf(false) }
+    var showCaptureSheet by remember { mutableStateOf(false) }
     var photosPendingDeleteConfirm by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
+    var isGalleryChromeVisible by remember { mutableStateOf(true) }
+    var topChromeHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+
+    val forceChromeVisible = uiState.destination != MainDestination.GALLERY ||
+        uiState.isSelectionMode ||
+        uiState.isSearchActive ||
+        uiState.visiblePhotos.isEmpty()
+    val showChromeBars = forceChromeVisible || isGalleryChromeVisible
+
+    LaunchedEffect(
+        uiState.destination,
+        uiState.selectedFolderPath,
+        uiState.mediaFilter,
+        uiState.isSelectionMode,
+        uiState.isSearchActive
+    ) {
+        isGalleryChromeVisible = true
+    }
+
+    val galleryNestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            private var downScrollAccum = 0f
+            private var upScrollAccum = 0f
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = available.y
+                if (dy < -1f) {
+                    upScrollAccum = 0f
+                    downScrollAccum += -dy
+                    if (downScrollAccum >= 28f && isGalleryChromeVisible) {
+                        isGalleryChromeVisible = false
+                        downScrollAccum = 0f
+                    }
+                } else if (dy > 1f) {
+                    downScrollAccum = 0f
+                    upScrollAccum += dy
+                    if (upScrollAccum >= 20f && !isGalleryChromeVisible) {
+                        isGalleryChromeVisible = true
+                        upScrollAccum = 0f
+                    }
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (available.y > 0f && !isGalleryChromeVisible) {
+                    isGalleryChromeVisible = true
+                    downScrollAccum = 0f
+                    upScrollAccum = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     val folderTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -140,6 +213,12 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         viewModel.onCameraCaptureFinished(success)
+    }
+
+    val videoCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { success ->
+        viewModel.onVideoCaptureFinished(success)
     }
 
     val mediaStoreDeleteLauncher = rememberLauncherForActivityResult(
@@ -172,15 +251,26 @@ fun ApertureApp(viewModel: GalleryViewModel) {
 
     val launchPhotoPicker = {
         photoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
         )
     }
 
-    val launchCameraCapture = {
+    val launchTakePhoto = {
         val outputUri = viewModel.prepareCameraCaptureUri()
         if (outputUri != null) {
             cameraCaptureLauncher.launch(outputUri)
         }
+    }
+
+    val launchRecordVideo = {
+        val outputUri = viewModel.prepareVideoCaptureUri()
+        if (outputUri != null) {
+            videoCaptureLauncher.launch(outputUri)
+        }
+    }
+
+    val openCaptureChooser = {
+        showCaptureSheet = true
     }
 
     LaunchedEffect(uiState.statusBannerMessage) {
@@ -195,6 +285,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         enabled = uiState.activeViewerPhotoId == null && (
             uiState.isSelectionMode ||
                 uiState.isSearchActive ||
+                uiState.mediaFilter != MediaFilter.ALL ||
                 uiState.selectedFolderPath != null ||
                 uiState.destination != MainDestination.GALLERY
             )
@@ -202,6 +293,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         when {
             uiState.isSelectionMode -> viewModel.clearSelection()
             uiState.isSearchActive -> viewModel.setSearchActive(false)
+            uiState.mediaFilter != MediaFilter.ALL -> viewModel.setMediaFilter(MediaFilter.ALL)
             uiState.selectedFolderPath != null -> viewModel.selectFolder(null)
             uiState.destination != MainDestination.GALLERY -> viewModel.selectDestination(MainDestination.GALLERY)
         }
@@ -246,85 +338,58 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    val topChromePadding = with(density) { topChromeHeightPx.toDp() }
+
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
                         containerColor = MaterialTheme.colorScheme.background,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         snackbarHost = {
                             SnackbarHost(
                                 hostState = snackbarHostState,
                                 modifier = Modifier
                                     .navigationBarsPadding()
-                                    .padding(bottom = if (useNavigationRail) 12.dp else 88.dp)
+                                    .padding(bottom = if (useNavigationRail || !showChromeBars) 12.dp else 88.dp)
                             )
                         },
-                        topBar = {
-                            if (uiState.isSelectionMode && uiState.destination == MainDestination.GALLERY) {
-                                SelectionTopBar(
-                                    selectedCount = uiState.selectedPhotoIds.size,
-                                    totalCount = uiState.visiblePhotos.size,
-                                    onClearSelection = { viewModel.clearSelection() },
-                                    onToggleSelectAll = { viewModel.toggleSelectAllVisible() },
-                                    onShareSelected = {
-                                        Formatters.sharePhotos(context, uiState.selectedPhotos)
-                                    },
-                                    onDeleteSelected = {
-                                        if (uiState.selectedPhotos.isNotEmpty()) {
-                                            photosPendingDeleteConfirm = uiState.selectedPhotos
-                                        }
-                                    }
-                                )
-                            } else {
-                                ApertureTopBar(
-                                    uiState = uiState,
-                                    onClearFolder = { viewModel.selectFolder(null) },
-                                    onEnterSelection = { viewModel.enterSelectionMode() },
-                                    onToggleSearch = { viewModel.setSearchActive(!uiState.isSearchActive) },
-                                    onSearchChange = { viewModel.updateSearchQuery(it) },
-                                    onOpenSort = { showSortSheet = true },
-                                    onRescan = { viewModel.triggerRescan() },
-                                    onToggleTheme = { viewModel.toggleDarkTheme() }
-                                )
-                            }
-                        },
                         floatingActionButton = {
-                            if (useNavigationRail &&
-                                uiState.destination == MainDestination.GALLERY &&
-                                uiState.allPhotos.isNotEmpty() &&
-                                !uiState.isSelectionMode
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = useNavigationRail &&
+                                    showChromeBars &&
+                                    uiState.destination == MainDestination.GALLERY &&
+                                    uiState.allPhotos.isNotEmpty() &&
+                                    !uiState.isSelectionMode,
+                                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
                             ) {
                                 FloatingActionButton(
-                                    onClick = launchCameraCapture,
+                                    onClick = openCaptureChooser,
                                     shape = RoundedCornerShape(18.dp),
                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.testTag("fab_capture_camera")
+                                    modifier = Modifier
+                                        .navigationBarsPadding()
+                                        .testTag("fab_capture_camera")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.CameraAlt,
-                                        contentDescription = stringResource(R.string.action_take_photo)
+                                        contentDescription = stringResource(R.string.action_capture_media)
                                     )
                                 }
                             }
                         }
                     ) { innerPadding ->
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(innerPadding)
                         ) {
-                            AnimatedVisibility(visible = uiState.scanProgress.isScanning) {
-                                LinearProgressIndicator(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(2.5.dp)
-                                )
-                            }
-
                             when (uiState.destination) {
                                 MainDestination.GALLERY -> {
                                     GalleryTabContent(
                                         uiState = uiState,
-                                        onSelectViewMode = { viewModel.setViewMode(it) },
+                                        topContentPadding = topChromePadding,
+                                        onSelectMediaFilter = { viewModel.setMediaFilter(it) },
                                         onSelectFolder = { viewModel.selectFolder(it) },
                                         onPhotoClick = { photo ->
                                             if (uiState.isSelectionMode) {
@@ -338,8 +403,9 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         },
                                         onSharePhoto = { Formatters.sharePhoto(context, it) },
                                         onConnectCameraFolder = launchConnectCameraFolder,
-                                        onCapturePhoto = launchCameraCapture,
-                                        onImportPhotos = launchPhotoPicker
+                                        onCapturePhoto = openCaptureChooser,
+                                        onImportPhotos = launchPhotoPicker,
+                                        modifier = Modifier.nestedScroll(galleryNestedScrollConnection)
                                     )
                                 }
 
@@ -351,9 +417,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                             viewModel.selectFolder(folder.path, switchToGallery = true)
                                         },
                                         onConnectCameraFolder = launchConnectCameraFolder,
-                                        onCapturePhoto = launchCameraCapture,
+                                        onCapturePhoto = openCaptureChooser,
                                         onImportPhotos = launchPhotoPicker,
-                                        onRescan = { viewModel.triggerRescan() }
+                                        onRescan = { viewModel.triggerRescan() },
+                                        modifier = Modifier.padding(top = topChromePadding)
                                     )
                                 }
 
@@ -363,35 +430,122 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onRescan = { viewModel.triggerRescan() },
                                         onConnectCameraFolder = launchConnectCameraFolder,
                                         onAddCustomFolder = launchAddCustomFolder,
-                                        onCapturePhoto = launchCameraCapture,
+                                        onCapturePhoto = openCaptureChooser,
                                         onImportPhotos = launchPhotoPicker,
                                         onToggleSubfolders = { viewModel.toggleIncludeSubfolders(it) },
                                         onDisconnectRoot = { viewModel.disconnectTreeFolder(it) },
                                         onOpenFolder = { folder ->
                                             viewModel.selectFolder(folder.path, switchToGallery = true)
-                                        }
+                                        },
+                                        modifier = Modifier.padding(top = topChromePadding)
                                     )
                                 }
                             }
                         }
                     }
 
-                    // Floatable Material 3 Bottom Dock on compact screens
-                    if (!useNavigationRail) {
-                        FloatingBottomDockContainer(
-                            uiState = uiState,
-                            onSelectDestination = { viewModel.selectDestination(it) },
-                            onCapturePhoto = launchCameraCapture,
-                            onShareSelected = {
-                                Formatters.sharePhotos(context, uiState.selectedPhotos)
-                            },
-                            onDeleteSelected = {
-                                if (uiState.selectedPhotos.isNotEmpty()) {
-                                    photosPendingDeleteConfirm = uiState.selectedPhotos
+                    // All top bars grouped cleanly so they slide completely away on scroll
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showChromeBars,
+                        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+                        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { size ->
+                                    if (size.height > 0) {
+                                        topChromeHeightPx = size.height
+                                    }
                                 }
-                            },
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (uiState.isSelectionMode && uiState.destination == MainDestination.GALLERY) {
+                                    SelectionTopBar(
+                                        selectedCount = uiState.selectedPhotoIds.size,
+                                        totalCount = uiState.visiblePhotos.size,
+                                        onClearSelection = { viewModel.clearSelection() },
+                                        onToggleSelectAll = { viewModel.toggleSelectAllVisible() },
+                                        onShareSelected = {
+                                            Formatters.sharePhotos(context, uiState.selectedPhotos)
+                                        },
+                                        onDeleteSelected = {
+                                            if (uiState.selectedPhotos.isNotEmpty()) {
+                                                photosPendingDeleteConfirm = uiState.selectedPhotos
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    ApertureTopBar(
+                                        uiState = uiState,
+                                        onClearFolder = { viewModel.selectFolder(null) },
+                                        onEnterSelection = { viewModel.enterSelectionMode() },
+                                        onToggleSearch = { viewModel.setSearchActive(!uiState.isSearchActive) },
+                                        onSearchChange = { viewModel.updateSearchQuery(it) },
+                                        onOpenSort = { showSortSheet = true },
+                                        onRescan = { viewModel.triggerRescan() },
+                                        onToggleTheme = { viewModel.toggleDarkTheme() }
+                                    )
+                                }
+
+                                AnimatedVisibility(visible = uiState.scanProgress.isScanning) {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(2.5.dp)
+                                    )
+                                }
+
+                                if (uiState.destination == MainDestination.GALLERY) {
+                                    if (uiState.videoCount > 0 || uiState.mediaFilter != MediaFilter.ALL) {
+                                        MediaFilterStrip(
+                                            currentFilter = uiState.mediaFilter,
+                                            totalCount = uiState.allPhotos.size,
+                                            photoCount = uiState.photoOnlyCount,
+                                            videoCount = uiState.videoCount,
+                                            onSelectFilter = { viewModel.setMediaFilter(it) },
+                                            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
+                                        )
+                                    }
+
+                                    if (uiState.scannedFolders.size > 1 || uiState.selectedFolderPath != null) {
+                                        SubfolderFilterStrip(
+                                            folders = uiState.scannedFolders,
+                                            selectedFolderPath = uiState.selectedFolderPath,
+                                            totalPhotosCount = uiState.allPhotos.size,
+                                            onSelectFolder = { viewModel.selectFolder(it) },
+                                            modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Floatable Material 3 Bottom Dock on compact screens — hides smoothly on scroll
+                    if (!useNavigationRail) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showChromeBars,
+                            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
                             modifier = Modifier.align(Alignment.BottomCenter)
-                        )
+                        ) {
+                            FloatingBottomDockContainer(
+                                uiState = uiState,
+                                onSelectDestination = { viewModel.selectDestination(it) },
+                                onCapturePhoto = openCaptureChooser,
+                                onShareSelected = {
+                                    Formatters.sharePhotos(context, uiState.selectedPhotos)
+                                },
+                                onDeleteSelected = {
+                                    if (uiState.selectedPhotos.isNotEmpty()) {
+                                        photosPendingDeleteConfirm = uiState.selectedPhotos
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -404,13 +558,38 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 initialPhotoId = activePhotoId,
                 inspectedExif = uiState.inspectedExif,
                 isLoadingExif = uiState.isLoadingExif,
+                hdrViewingEnabled = uiState.hdrViewingEnabled,
+                onToggleHdrViewing = { viewModel.toggleHdrViewing() },
+                onOpenAiEditor = { photo -> viewModel.openAiPhotoEditor(photo) },
                 onClose = { viewModel.closePhotoViewer() },
                 onShare = { Formatters.sharePhoto(context, it) },
                 onRequestDelete = { photo -> photosPendingDeleteConfirm = listOf(photo) },
                 onOpenMaps = { lat, lng, label ->
                     Formatters.openLocationInGoogleMaps(context, lat, lng, label)
                 },
+                onNavigateMaps = { lat, lng ->
+                    Formatters.navigateInGoogleMaps(context, lat, lng)
+                },
                 onRequestExif = { viewModel.loadExifForPhoto(it) }
+            )
+        }
+
+        val editingPhoto = uiState.aiEditorPhoto
+        if (editingPhoto != null) {
+            AiPhotoEditorOverlay(
+                photo = editingPhoto,
+                editorState = uiState.aiEditorState,
+                editHistory = uiState.aiEditHistory,
+                lastInstruction = uiState.aiLastInstruction,
+                isSaving = uiState.aiIsSaving,
+                onClose = { viewModel.closeAiPhotoEditor() },
+                onApplyEdit = { instruction, label ->
+                    viewModel.applyAiPhotoEdit(instruction, label)
+                },
+                onCancelEdit = { viewModel.cancelAiPhotoEdit() },
+                onUndo = { viewModel.undoAiPhotoEdit() },
+                onReset = { viewModel.resetAiPhotoEdit() },
+                onSaveCopy = { viewModel.saveAiEditedPhoto() }
             )
         }
     }
@@ -427,6 +606,26 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 onSelectSort = {
                     viewModel.setSortOrder(it)
                     showSortSheet = false
+                }
+            )
+        }
+    }
+
+    if (showCaptureSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showCaptureSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+        ) {
+            CaptureMediaSheet(
+                onTakePhoto = {
+                    showCaptureSheet = false
+                    launchTakePhoto()
+                },
+                onRecordVideo = {
+                    showCaptureSheet = false
+                    launchRecordVideo()
                 }
             )
         }
@@ -980,36 +1179,28 @@ private fun SearchPillField(
 @Composable
 private fun GalleryTabContent(
     uiState: GalleryUiState,
-    onSelectViewMode: (com.example.data.GalleryViewMode) -> Unit,
+    topContentPadding: Dp,
+    onSelectMediaFilter: (MediaFilter) -> Unit,
     onSelectFolder: (String?) -> Unit,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit,
     onConnectCameraFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
-    onImportPhotos: () -> Unit
+    onImportPhotos: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        ViewModeRibbon(
-            currentMode = uiState.viewMode,
-            onSelectMode = onSelectViewMode,
-            modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
-        )
-
-        if (uiState.scannedFolders.size > 1 || uiState.selectedFolderPath != null) {
-            SubfolderFilterStrip(
-                folders = uiState.scannedFolders,
-                selectedFolderPath = uiState.selectedFolderPath,
-                totalPhotosCount = uiState.allPhotos.size,
-                onSelectFolder = onSelectFolder,
-                modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
-            )
-        }
-
+    Box(modifier = modifier.fillMaxSize()) {
         if (uiState.visiblePhotos.isEmpty()) {
             ApertureEmptyState(
-                hasSearchOrFilter = uiState.searchQuery.isNotBlank() || uiState.selectedFolderPath != null,
-                onClearFilter = { onSelectFolder(null) },
+                hasSearchOrFilter = uiState.searchQuery.isNotBlank() ||
+                    uiState.selectedFolderPath != null ||
+                    uiState.mediaFilter != MediaFilter.ALL,
+                topContentPadding = topContentPadding,
+                onClearFilter = {
+                    onSelectFolder(null)
+                    onSelectMediaFilter(MediaFilter.ALL)
+                },
                 onConnectCameraFolder = onConnectCameraFolder,
                 onCapturePhoto = onCapturePhoto,
                 onImportPhotos = onImportPhotos
@@ -1019,15 +1210,16 @@ private fun GalleryTabContent(
                 photos = uiState.visiblePhotos,
                 folders = uiState.scannedFolders,
                 selectedFolderPath = uiState.selectedFolderPath,
-                viewMode = uiState.viewMode,
+                viewMode = GalleryViewMode.GRID_STANDARD,
                 sortOrder = uiState.sortOrder,
                 isSelectionMode = uiState.isSelectionMode,
                 selectedPhotoIds = uiState.selectedPhotoIds,
+                topContentPadding = topContentPadding,
                 onSelectFolder = onSelectFolder,
                 onPhotoClick = onPhotoClick,
                 onPhotoLongClick = onPhotoLongClick,
                 onSharePhoto = onSharePhoto,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.fillMaxSize()
             )
         }
     }
@@ -1036,6 +1228,7 @@ private fun GalleryTabContent(
 @Composable
 private fun ApertureEmptyState(
     hasSearchOrFilter: Boolean,
+    topContentPadding: Dp,
     onClearFilter: () -> Unit,
     onConnectCameraFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
@@ -1045,7 +1238,7 @@ private fun ApertureEmptyState(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 120.dp),
+            .padding(start = 20.dp, end = 20.dp, top = topContentPadding + 16.dp, bottom = 120.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         Surface(
@@ -1089,7 +1282,7 @@ private fun ApertureEmptyState(
                     text = if (hasSearchOrFilter) {
                         stringResource(R.string.empty_folder_title)
                     } else {
-                        "Your camera photos, organized"
+                        "Your photos & videos, organized"
                     },
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
@@ -1098,7 +1291,7 @@ private fun ApertureEmptyState(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = if (hasSearchOrFilter) {
-                        "No photos matched your current folder or search filter."
+                        "No photos or videos matched your current filter."
                     } else {
                         stringResource(R.string.scanner_no_root_body)
                     },
@@ -1117,7 +1310,7 @@ private fun ApertureEmptyState(
                             .fillMaxWidth()
                             .testTag("empty_clear_filter_button")
                     ) {
-                        Text("Show All Camera Photos")
+                        Text("Show All Camera Media")
                     }
                 } else {
                     Button(
@@ -1188,6 +1381,7 @@ private fun SortOptionsSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 8.dp)
     ) {
@@ -1239,6 +1433,90 @@ private fun SortOptionsSheet(
             }
         }
         Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun CaptureMediaSheet(
+    onTakePhoto: () -> Unit,
+    onRecordVideo: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .testTag("capture_media_sheet")
+    ) {
+        Text(
+            text = stringResource(R.string.capture_sheet_title),
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                onClick = onTakePhoto,
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(84.dp)
+                    .testTag("capture_sheet_photo_button")
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CameraAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_take_photo),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onRecordVideo,
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(84.dp)
+                    .testTag("capture_sheet_video_button")
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Videocam,
+                        contentDescription = null,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_record_video),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
     }
 }
 

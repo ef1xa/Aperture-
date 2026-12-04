@@ -20,6 +20,7 @@ data class GalleryPreferences(
     val sortOrder: SortOrder = SortOrder.NEWEST,
     val includeSubfolders: Boolean = true,
     val darkTheme: Boolean = false,
+    val hdrViewingEnabled: Boolean = true,
     val connectedTreeUris: Set<String> = emptySet(),
     val importedPhotoUris: Set<String> = emptySet()
 )
@@ -31,6 +32,7 @@ class GalleryPreferencesRepository(private val context: Context) {
         val SORT_ORDER = stringPreferencesKey("sort_order")
         val INCLUDE_SUBFOLDERS = booleanPreferencesKey("include_subfolders")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
+        val HDR_VIEWING_ENABLED = booleanPreferencesKey("hdr_viewing_enabled")
         val CONNECTED_TREE_URIS = stringSetPreferencesKey("connected_tree_uris")
         val IMPORTED_PHOTO_URIS = stringSetPreferencesKey("imported_photo_uris")
     }
@@ -49,6 +51,7 @@ class GalleryPreferencesRepository(private val context: Context) {
             sortOrder = sortOrder,
             includeSubfolders = prefs[Keys.INCLUDE_SUBFOLDERS] ?: true,
             darkTheme = prefs[Keys.DARK_THEME] ?: false,
+            hdrViewingEnabled = prefs[Keys.HDR_VIEWING_ENABLED] ?: true,
             connectedTreeUris = prefs[Keys.CONNECTED_TREE_URIS] ?: emptySet(),
             importedPhotoUris = prefs[Keys.IMPORTED_PHOTO_URIS] ?: emptySet()
         )
@@ -68,6 +71,10 @@ class GalleryPreferencesRepository(private val context: Context) {
 
     suspend fun setDarkTheme(dark: Boolean) {
         context.galleryDataStore.edit { it[Keys.DARK_THEME] = dark }
+    }
+
+    suspend fun setHdrViewingEnabled(enabled: Boolean) {
+        context.galleryDataStore.edit { it[Keys.HDR_VIEWING_ENABLED] = enabled }
     }
 
     suspend fun addConnectedTreeUri(uriString: String) {
