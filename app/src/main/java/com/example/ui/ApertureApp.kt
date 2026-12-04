@@ -60,14 +60,12 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -487,32 +485,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         modifier = Modifier.padding(top = topChromePadding)
                                     )
                                 }
-
-                                MainDestination.SCANNER -> {
-                                    ScannerScreen(
-                                        uiState = uiState,
-                                        onRescan = { viewModel.triggerRescan() },
-                                        onConnectCameraFolder = launchConnectCameraFolder,
-                                        onScanPhoneStorage = launchScanPhoneStorage,
-                                        onOpenAppPermissions = openAppPermissionsSettings,
-                                        onAddCustomFolder = launchAddCustomFolder,
-                                        onCapturePhoto = launchStockCamera,
-                                        onImportPhotos = launchPhotoPicker,
-                                        onImportGooglePhotos = launchGooglePhotosImport,
-                                        onExportToGooglePhotos = { viewModel.requestBackupPendingToGooglePhotos() },
-                                        onOpenGooglePhotosSync = { showGooglePhotosSyncSheet = true },
-                                        onOpenRecycleBin = { showRecycleBinOverlay = true },
-                                        onOpenDuplicateCheck = { showDuplicatesOverlay = true },
-                                        onOpenCloudMediaSettings = launchCloudMediaSettings,
-                                        onToggleSubfolders = { viewModel.toggleIncludeSubfolders(it) },
-                                        onToggleSmartQualityFilter = { viewModel.toggleSmartQualityFilter(it) },
-                                        onDisconnectRoot = { viewModel.disconnectTreeFolder(it) },
-                                        onOpenFolder = { folder ->
-                                            viewModel.selectFolder(folder.path, switchToGallery = true)
-                                        },
-                                        modifier = Modifier.padding(top = topChromePadding)
-                                    )
-                                }
                             }
                         }
                     }
@@ -560,7 +532,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                     ApertureTopBar(
                                         uiState = uiState,
                                         onClearFolder = { viewModel.selectFolder(null) },
-                                        onNavigateBackFromScanner = { viewModel.selectDestination(MainDestination.GALLERY) },
                                         onEnterSelection = { viewModel.enterSelectionMode() },
                                         onToggleSearch = { viewModel.setSearchActive(!uiState.isSearchActive) },
                                         onSearchChange = { viewModel.updateSearchQuery(it) },
@@ -588,7 +559,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     }
 
                     // Screen-wide Material 3 Bottom Dock on compact screens — hides smoothly on scroll
-                    if (!useNavigationRail && uiState.destination != MainDestination.SCANNER) {
+                    if (!useNavigationRail) {
                         androidx.compose.animation.AnimatedVisibility(
                             visible = showChromeBars,
                             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
@@ -671,6 +642,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 hasPhoneStorageConnected = uiState.hasPhoneStorageConnected,
                 hasDefaultCameraConnected = uiState.hasDefaultCameraConnected,
                 mediaStorageAccess = uiState.mediaStorageAccess,
+                scanProgress = uiState.scanProgress,
+                connectedRoots = uiState.connectedRoots,
                 loggerConfig = uiState.loggerConfig,
                 isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
                 googlePhotosCount = uiState.googlePhotosCount,
@@ -689,10 +662,12 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 onUpdateLoggerConfig = { viewModel.updateLoggerConfig(it) },
                 onClearLogs = { viewModel.clearAppLogs() },
                 onEmitTestLog = { viewModel.emitDiagnosticTestLog() },
-                onOpenScanner = {
-                    showSettingsOverlay = false
-                    viewModel.selectDestination(MainDestination.SCANNER)
-                },
+                onScanPhoneStorage = launchScanPhoneStorage,
+                onOpenAppPermissions = openAppPermissionsSettings,
+                onConnectCameraFolder = launchConnectCameraFolder,
+                onAddCustomFolder = launchAddCustomFolder,
+                onRescan = { viewModel.triggerRescan() },
+                onDisconnectRoot = { viewModel.disconnectTreeFolder(it) },
                 onOpenGooglePhotosSync = {
                     showSettingsOverlay = false
                     showGooglePhotosSyncSheet = true
@@ -742,9 +717,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 keepHigherQualityOnGooglePhotos = uiState.keepHigherQualityOnGooglePhotos,
                 skipDuplicatesOnGooglePhotos = uiState.skipDuplicatesOnGooglePhotos,
                 autoSyncCheck = uiState.autoSyncGooglePhotosCheck,
-                onToggleKeepHigherQuality = { viewModel.setKeepHigherQualityOnGooglePhotos(it) },
-                onToggleSkipDuplicates = { viewModel.setSkipDuplicatesOnGooglePhotos(it) },
-                onToggleAutoSyncCheck = { viewModel.setAutoSyncGooglePhotosCheck(it) },
                 onSyncNow = { viewModel.syncWithGooglePhotos() },
                 onExportPendingToGooglePhotos = {
                     showGooglePhotosSyncSheet = false
@@ -756,6 +728,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 },
                 onOpenGooglePhotosApp = { viewModel.openGooglePhotosApp() },
                 onOpenCloudMediaSettings = launchCloudMediaSettings,
+                onOpenSettings = {
+                    showGooglePhotosSyncSheet = false
+                    showSettingsOverlay = true
+                },
                 onReviewDuplicates = {
                     showGooglePhotosSyncSheet = false
                     showDuplicatesOverlay = true
@@ -1233,7 +1209,6 @@ private fun SelectionTopBar(
 private fun ApertureTopBar(
     uiState: GalleryUiState,
     onClearFolder: () -> Unit,
-    onNavigateBackFromScanner: () -> Unit,
     onEnterSelection: () -> Unit,
     onToggleSearch: () -> Unit,
     onSearchChange: (String) -> Unit,
@@ -1247,17 +1222,7 @@ private fun ApertureTopBar(
             titleContentColor = MaterialTheme.colorScheme.onBackground
         ),
         navigationIcon = {
-            if (uiState.destination == MainDestination.SCANNER) {
-                IconButton(
-                    onClick = onNavigateBackFromScanner,
-                    modifier = Modifier.testTag("top_bar_scanner_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.action_back)
-                    )
-                }
-            } else if (uiState.destination == MainDestination.GALLERY && uiState.selectedFolderPath != null && !uiState.isSearchActive) {
+            if (uiState.destination == MainDestination.GALLERY && uiState.selectedFolderPath != null && !uiState.isSearchActive) {
                 IconButton(
                     onClick = onClearFolder,
                     modifier = Modifier.testTag("top_bar_clear_folder_button")
@@ -1303,7 +1268,6 @@ private fun ApertureTopBar(
                         text = when (uiState.destination) {
                             MainDestination.GALLERY -> stringResource(R.string.app_name)
                             MainDestination.FOLDERS -> stringResource(R.string.nav_folders)
-                            MainDestination.SCANNER -> stringResource(R.string.nav_scanner)
                         },
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
@@ -1737,5 +1701,4 @@ private fun SortOptionsSheet(
 private fun destinationIcon(destination: MainDestination, selected: Boolean) = when (destination) {
     MainDestination.GALLERY -> if (selected) Icons.Filled.Photo else Icons.Outlined.Photo
     MainDestination.FOLDERS -> if (selected) Icons.Filled.PhotoLibrary else Icons.Outlined.PhotoLibrary
-    MainDestination.SCANNER -> if (selected) Icons.Filled.Radar else Icons.Outlined.Radar
 }

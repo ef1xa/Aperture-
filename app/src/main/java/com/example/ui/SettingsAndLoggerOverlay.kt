@@ -41,11 +41,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -54,8 +56,10 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.FolderCopy
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Search
@@ -64,6 +68,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -72,6 +77,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -95,8 +101,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -108,8 +114,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.ConnectedTreeRoot
 import com.example.data.GooglePhotosSyncSummary
 import com.example.data.MediaStorageAccess
+import com.example.data.ScanProgress
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogEntry
 import com.example.logging.AppLogLevel
@@ -131,6 +139,8 @@ fun SettingsAndLoggerOverlay(
     hasPhoneStorageConnected: Boolean = false,
     hasDefaultCameraConnected: Boolean = false,
     mediaStorageAccess: MediaStorageAccess = MediaStorageAccess.NONE,
+    scanProgress: ScanProgress = ScanProgress(),
+    connectedRoots: List<ConnectedTreeRoot> = emptyList(),
     loggerConfig: LoggerConfig,
     isGooglePhotosInstalled: Boolean = false,
     googlePhotosCount: Int = 0,
@@ -149,7 +159,12 @@ fun SettingsAndLoggerOverlay(
     onUpdateLoggerConfig: (LoggerConfig) -> Unit,
     onClearLogs: () -> Unit,
     onEmitTestLog: () -> Unit,
-    onOpenScanner: () -> Unit = {},
+    onScanPhoneStorage: () -> Unit = {},
+    onOpenAppPermissions: () -> Unit = {},
+    onConnectCameraFolder: () -> Unit = {},
+    onAddCustomFolder: () -> Unit = {},
+    onRescan: () -> Unit = {},
+    onDisconnectRoot: (String) -> Unit = {},
     onOpenGooglePhotosSync: () -> Unit = {},
     onOpenDuplicateCheck: () -> Unit = {},
     onOpenRecycleBin: () -> Unit = {},
@@ -304,6 +319,8 @@ fun SettingsAndLoggerOverlay(
                     hasPhoneStorageConnected = hasPhoneStorageConnected,
                     hasDefaultCameraConnected = hasDefaultCameraConnected,
                     mediaStorageAccess = mediaStorageAccess,
+                    scanProgress = scanProgress,
+                    connectedRoots = connectedRoots,
                     loggerConfig = loggerConfig,
                     isGooglePhotosInstalled = isGooglePhotosInstalled,
                     googlePhotosCount = googlePhotosCount,
@@ -336,7 +353,12 @@ fun SettingsAndLoggerOverlay(
                             snackbarHostState.showSnackbar("Cleared all app logs")
                         }
                     },
-                    onOpenScanner = onOpenScanner,
+                    onScanPhoneStorage = onScanPhoneStorage,
+                    onOpenAppPermissions = onOpenAppPermissions,
+                    onConnectCameraFolder = onConnectCameraFolder,
+                    onAddCustomFolder = onAddCustomFolder,
+                    onRescan = onRescan,
+                    onDisconnectRoot = onDisconnectRoot,
                     onOpenGooglePhotosSync = onOpenGooglePhotosSync,
                     onOpenDuplicateCheck = onOpenDuplicateCheck,
                     onOpenRecycleBin = onOpenRecycleBin,
@@ -375,6 +397,8 @@ private fun LoggerSettingsTab(
     hasPhoneStorageConnected: Boolean,
     hasDefaultCameraConnected: Boolean,
     mediaStorageAccess: MediaStorageAccess,
+    scanProgress: ScanProgress,
+    connectedRoots: List<ConnectedTreeRoot>,
     loggerConfig: LoggerConfig,
     isGooglePhotosInstalled: Boolean,
     googlePhotosCount: Int,
@@ -397,7 +421,12 @@ private fun LoggerSettingsTab(
     onEmitTestLog: () -> Unit,
     onExportLogs: () -> Unit,
     onClearLogs: () -> Unit,
-    onOpenScanner: () -> Unit,
+    onScanPhoneStorage: () -> Unit,
+    onOpenAppPermissions: () -> Unit,
+    onConnectCameraFolder: () -> Unit,
+    onAddCustomFolder: () -> Unit,
+    onRescan: () -> Unit,
+    onDisconnectRoot: (String) -> Unit,
     onOpenGooglePhotosSync: () -> Unit,
     onOpenDuplicateCheck: () -> Unit,
     onOpenRecycleBin: () -> Unit,
@@ -416,40 +445,300 @@ private fun LoggerSettingsTab(
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Library Overview Hero Card
-        SettingsLibraryHeroCard(
-            photoCount = photoCount,
-            videoCount = videoCount,
-            foldersCount = foldersCount,
-            totalSizeBytes = totalSizeBytes,
-            hasPhoneStorageConnected = hasPhoneStorageConnected,
-            hasDefaultCameraConnected = hasDefaultCameraConnected,
-            mediaStorageAccess = mediaStorageAccess,
-            smartQualityFilter = smartQualityFilter,
-            filteredLowQualityCount = filteredLowQualityCount,
-            onOpenScanner = onOpenScanner
-        )
-
-        // 1. Library & Storage
+        // 1. Storage & Scanning (all permissions, scan triggers, connected folders, and scan filters)
         SettingsSectionCard(
-            title = stringResource(R.string.settings_section_library),
-            icon = Icons.Filled.PhotoLibrary
+            title = stringResource(R.string.settings_section_storage_scanning),
+            icon = Icons.Filled.Radar
         ) {
-            val scannerStatusLabel = when {
+            val accessStatusTitle = when {
+                mediaStorageAccess == MediaStorageAccess.FULL || hasPhoneStorageConnected ->
+                    "Full phone storage access"
+                mediaStorageAccess == MediaStorageAccess.PARTIAL ->
+                    "Limited photo & video access"
+                hasDefaultCameraConnected ->
+                    "Connected folders active"
+                else ->
+                    "Storage permission needed"
+            }
+            val totalItems = photoCount + videoCount
+            val sizeLabel = if (totalSizeBytes > 0L) Formatters.formatFileSize(totalSizeBytes) else "0 B"
+            val accessBadgeText = when {
                 mediaStorageAccess == MediaStorageAccess.FULL || hasPhoneStorageConnected -> "Full Access"
                 mediaStorageAccess == MediaStorageAccess.PARTIAL -> "Limited"
-                hasDefaultCameraConnected -> "Connected"
-                else -> "Allow Access"
+                hasDefaultCameraConnected -> "Folders"
+                else -> "Action Needed"
             }
-            SettingsNavigationRow(
-                icon = Icons.Filled.Radar,
-                title = stringResource(R.string.settings_scanner_title),
-                subtitle = stringResource(R.string.settings_scanner_desc),
-                badgeText = scannerStatusLabel,
-                badgeHighlighted = mediaStorageAccess != MediaStorageAccess.FULL && !hasDefaultCameraConnected,
-                testTag = "settings_open_scanner_row",
-                onClick = onOpenScanner
-            )
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = accessStatusTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "$totalItems items ($photoCount photos, $videoCount videos) • $foldersCount folders • $sizeLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (mediaStorageAccess == MediaStorageAccess.FULL || hasDefaultCameraConnected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            }
+                        ) {
+                            Text(
+                                text = accessBadgeText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (mediaStorageAccess == MediaStorageAccess.FULL || hasDefaultCameraConnected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = scanProgress.isScanning) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp)
+                        ) {
+                            LinearProgressIndicator(
+                                strokeCap = StrokeCap.Round,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(50))
+                            )
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                text = stringResource(
+                                    R.string.scanning_in_progress,
+                                    scanProgress.currentFolder.ifBlank { "Phone Storage" }
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    if (!scanProgress.isScanning && scanProgress.lastScanTimestampMillis > 0L) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Last scan checked ${scanProgress.foldersScanned} folder(s) in ${scanProgress.lastScanDurationMs} ms",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (mediaStorageAccess != MediaStorageAccess.FULL) {
+                Spacer(modifier = Modifier.height(10.dp))
+                when (mediaStorageAccess) {
+                    MediaStorageAccess.NONE -> {
+                        Button(
+                            onClick = onScanPhoneStorage,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_scan_phone_storage_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PhoneAndroid,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.action_scan_phone_storage))
+                        }
+                    }
+
+                    MediaStorageAccess.PARTIAL -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = onScanPhoneStorage,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_scan_phone_storage_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PhoneAndroid,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Allow All", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenAppPermissions,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_open_app_permissions_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Tune,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.action_open_app_settings),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    MediaStorageAccess.FULL -> Unit
+                }
+
+                if (!hasDefaultCameraConnected) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onConnectCameraFolder,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_connect_dcim_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_connect_camera_folder))
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onRescan,
+                    enabled = !scanProgress.isScanning,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_scan_now_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Radar,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Scan Now", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                OutlinedButton(
+                    onClick = onAddCustomFolder,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_add_folder_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CreateNewFolder,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add Folder", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
+            if (connectedRoots.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.scanner_connected_sources),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+                connectedRoots.forEachIndexed { idx, root ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (root.isPermissionValid) {
+                                Icons.Filled.CheckCircle
+                            } else {
+                                Icons.Filled.WarningAmber
+                            },
+                            contentDescription = null,
+                            tint = if (root.isPermissionValid) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = root.displayPath,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (root.isPermissionValid) {
+                                    if (root.isDefaultCamera) "Default camera folder • Active" else "Connected folder • Active"
+                                } else {
+                                    "Permission revoked • Reconnect"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = { onDisconnectRoot(root.uriString) },
+                            modifier = Modifier.testTag("disconnect_root_${root.displayPath}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = stringResource(R.string.action_remove_folder),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (idx < connectedRoots.lastIndex) {
+                        SettingsRowDivider()
+                    }
+                }
+            }
 
             SettingsRowDivider()
 
@@ -477,9 +766,13 @@ private fun LoggerSettingsTab(
                 testTag = "settings_smart_quality_switch",
                 onCheckedChange = onToggleSmartQualityFilter
             )
+        }
 
-            SettingsRowDivider()
-
+        // 2. Library Tools
+        SettingsSectionCard(
+            title = stringResource(R.string.settings_section_library_tools),
+            icon = Icons.Filled.PhotoLibrary
+        ) {
             SettingsNavigationRow(
                 icon = Icons.Filled.FilterNone,
                 title = stringResource(R.string.settings_duplicate_check_title),
@@ -503,7 +796,7 @@ private fun LoggerSettingsTab(
             )
         }
 
-        // 2. Google Photos & Sync Policies
+        // 3. Google Photos & Sync Policies
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_google_photos),
             icon = if (isGooglePhotosInstalled) Icons.Filled.CloudDone else Icons.Filled.CloudQueue
@@ -565,10 +858,7 @@ private fun LoggerSettingsTab(
                 onCheckedChange = onToggleKeepHigherQuality
             )
 
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
+            SettingsRowDivider()
 
             SettingsSwitchRow(
                 icon = Icons.Filled.FilterNone,
@@ -579,10 +869,7 @@ private fun LoggerSettingsTab(
                 onCheckedChange = onToggleSkipDuplicates
             )
 
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
+            SettingsRowDivider()
 
             SettingsSwitchRow(
                 icon = Icons.Filled.Sync,
@@ -1360,142 +1647,6 @@ private fun levelColors(level: AppLogLevel): Pair<Color, Color> {
         AppLogLevel.INFO -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
         AppLogLevel.DEBUG -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
         AppLogLevel.VERBOSE -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
-    }
-}
-
-@Composable
-private fun SettingsLibraryHeroCard(
-    photoCount: Int,
-    videoCount: Int,
-    foldersCount: Int,
-    totalSizeBytes: Long,
-    hasPhoneStorageConnected: Boolean,
-    hasDefaultCameraConnected: Boolean,
-    mediaStorageAccess: MediaStorageAccess,
-    smartQualityFilter: Boolean,
-    filteredLowQualityCount: Int,
-    onOpenScanner: () -> Unit
-) {
-    val gradient = Brush.linearGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        )
-    )
-
-    Surface(
-        onClick = onOpenScanner,
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("settings_hero_card")
-    ) {
-        Column(
-            modifier = Modifier
-                .background(gradient)
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                ApertureBrandMark(size = 42.dp)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Aperture Library",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = when {
-                            mediaStorageAccess == MediaStorageAccess.FULL || hasPhoneStorageConnected ->
-                                "Phone Storage access active • Smart indexing"
-                            mediaStorageAccess == MediaStorageAccess.PARTIAL ->
-                                "Limited photo access • Tap to allow all"
-                            hasDefaultCameraConnected -> "Connected folders active"
-                            else -> "Tap to allow Phone Storage scan access"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (smartQualityFilter) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    }
-                ) {
-                    Text(
-                        text = if (smartQualityFilter) {
-                            if (filteredLowQualityCount > 0) "Smart -$filteredLowQualityCount" else "Smart Filter"
-                        } else {
-                            "Filter Off"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (smartQualityFilter) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                HeroStatChip(label = "Photos", value = "$photoCount", modifier = Modifier.weight(1f))
-                HeroStatChip(label = "Videos", value = "$videoCount", modifier = Modifier.weight(1f))
-                HeroStatChip(label = "Folders", value = "$foldersCount", modifier = Modifier.weight(1f))
-                HeroStatChip(
-                    label = "Storage",
-                    value = if (totalSizeBytes > 0L) Formatters.formatFileSize(totalSizeBytes) else "0 B",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroStatChip(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
     }
 }
 

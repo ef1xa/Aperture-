@@ -49,8 +49,7 @@ enum class PhotoSource {
 
 enum class MainDestination(@StringRes val labelRes: Int) {
     GALLERY(R.string.nav_gallery),
-    FOLDERS(R.string.nav_folders),
-    SCANNER(R.string.nav_scanner)
+    FOLDERS(R.string.nav_folders)
 }
 
 enum class MediaStorageAccess {

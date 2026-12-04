@@ -97,14 +97,12 @@ fun GooglePhotosSyncSheet(
     keepHigherQualityOnGooglePhotos: Boolean,
     skipDuplicatesOnGooglePhotos: Boolean,
     autoSyncCheck: Boolean,
-    onToggleKeepHigherQuality: (Boolean) -> Unit,
-    onToggleSkipDuplicates: (Boolean) -> Unit,
-    onToggleAutoSyncCheck: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
     onExportPendingToGooglePhotos: () -> Unit,
     onImportFromGooglePhotos: () -> Unit,
     onOpenGooglePhotosApp: () -> Unit,
     onOpenCloudMediaSettings: (() -> Unit)?,
+    onOpenSettings: () -> Unit = {},
     onReviewDuplicates: () -> Unit = {},
     onDeleteLowerQualityDuplicates: (permanently: Boolean) -> Unit = {},
     onAutoClose: () -> Unit = {}
@@ -328,38 +326,56 @@ fun GooglePhotosSyncSheet(
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
+        val activePolicies = buildList {
+            if (keepHigherQualityOnGooglePhotos) add("Keep highest quality")
+            if (skipDuplicatesOnGooglePhotos) add("Skip exact duplicates")
+            if (autoSyncCheck) add("Auto-check scans")
+        }
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            onClick = onOpenSettings,
+            shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("gp_sync_policy_summary_card")
         ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                SyncPolicySwitchRow(
-                    title = stringResource(R.string.gp_keep_hq_title),
-                    subtitle = stringResource(R.string.gp_keep_hq_desc),
-                    checked = keepHigherQualityOnGooglePhotos,
-                    onCheckedChange = onToggleKeepHigherQuality
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Tune,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SyncPolicySwitchRow(
-                    title = stringResource(R.string.gp_skip_dupes_title),
-                    subtitle = stringResource(R.string.gp_skip_dupes_desc),
-                    checked = skipDuplicatesOnGooglePhotos,
-                    onCheckedChange = onToggleSkipDuplicates
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                SyncPolicySwitchRow(
-                    title = stringResource(R.string.gp_auto_sync_check_title),
-                    subtitle = stringResource(R.string.gp_auto_sync_check_desc),
-                    checked = autoSyncCheck,
-                    onCheckedChange = onToggleAutoSyncCheck
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Sync policies (Settings)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (activePolicies.isEmpty()) {
+                            "All filters disabled • Tap to configure in Settings"
+                        } else {
+                            activePolicies.joinToString(" • ")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         Button(
             onClick = onSyncNow,
