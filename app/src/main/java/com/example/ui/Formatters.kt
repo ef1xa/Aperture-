@@ -116,4 +116,53 @@ object Formatters {
         val chooser = Intent.createChooser(shareIntent, photo.displayName)
         runCatching { context.startActivity(chooser) }
     }
+
+    fun sharePhotos(context: Context, photos: List<PhotoItem>) {
+        if (photos.isEmpty()) return
+        if (photos.size == 1) {
+            sharePhoto(context, photos.first())
+            return
+        }
+        val uris = ArrayList(photos.map { it.uri })
+        val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/*"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Share ${photos.size} photos")
+        runCatching { context.startActivity(chooser) }
+    }
+
+    fun openLocationInGoogleMaps(
+        context: Context,
+        latitude: Double,
+        longitude: Double,
+        label: String
+    ) {
+        val encodedLabel = android.net.Uri.encode(label)
+        val geoUri = android.net.Uri.parse("geo:$latitude,$longitude?q=$latitude,$longitude($encodedLabel)")
+
+        val mapsIntent = Intent(Intent.ACTION_VIEW, geoUri).apply {
+            setPackage("com.google.android.apps.maps")
+        }
+        val openedMaps = runCatching {
+            context.startActivity(mapsIntent)
+            true
+        }.getOrDefault(false)
+
+        if (!openedMaps) {
+            val genericGeo = Intent(Intent.ACTION_VIEW, geoUri)
+            val openedGeneric = runCatching {
+                context.startActivity(genericGeo)
+                true
+            }.getOrDefault(false)
+
+            if (!openedGeneric) {
+                val webUri = android.net.Uri.parse(
+                    "https://www.google.com/maps/search/?api=1&query=$latitude,$longitude"
+                )
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
+            }
+        }
+    }
 }

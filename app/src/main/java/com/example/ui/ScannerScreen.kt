@@ -1,7 +1,6 @@
 package com.example.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,8 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -54,10 +51,6 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ConnectedTreeRoot
 import com.example.data.ScannedFolder
-import com.example.ui.theme.SpectralBlue
-import com.example.ui.theme.SpectralGreen
-import com.example.ui.theme.SpectralRed
-import com.example.ui.theme.SpectralYellow
 import com.example.viewmodel.GalleryUiState
 
 @Composable
@@ -82,10 +75,10 @@ fun ScannerScreen(
                 .fillMaxSize()
                 .widthIn(max = 700.dp)
                 .testTag("scanner_screen_list"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Google Photos style rounded tonal status card
+            // Material 3 tonal status card
             item(key = "scanner_status_card") {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
@@ -97,8 +90,8 @@ fun ScannerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            SpectralCameraRing(
-                                isConnected = uiState.hasDefaultCameraConnected || uiState.allPhotos.isNotEmpty()
+                            ApertureStatusRing(
+                                isActive = uiState.hasDefaultCameraConnected || uiState.allPhotos.isNotEmpty()
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -436,33 +429,6 @@ fun ScannerScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SpectralCameraRing(isConnected: Boolean) {
-    val mutedColor = MaterialTheme.colorScheme.outlineVariant
-    Box(
-        modifier = Modifier.size(52.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
-            if (isConnected) {
-                drawArc(SpectralBlue, startAngle = -90f, sweepAngle = 82f, useCenter = false, style = stroke)
-                drawArc(SpectralGreen, startAngle = 0f, sweepAngle = 82f, useCenter = false, style = stroke)
-                drawArc(SpectralYellow, startAngle = 90f, sweepAngle = 82f, useCenter = false, style = stroke)
-                drawArc(SpectralRed, startAngle = 180f, sweepAngle = 82f, useCenter = false, style = stroke)
-            } else {
-                drawArc(mutedColor, startAngle = 0f, sweepAngle = 360f, useCenter = false, style = stroke)
-            }
-        }
-        Icon(
-            imageVector = Icons.Filled.CameraAlt,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp)
-        )
     }
 }
 

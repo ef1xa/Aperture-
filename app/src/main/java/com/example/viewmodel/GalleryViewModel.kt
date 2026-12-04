@@ -45,6 +45,9 @@ data class GalleryUiState(
     val selectedFolderPath: String? = null,
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
+    val isSelectionMode: Boolean = false,
+    val selectedPhotoIds: Set<String> = emptySet(),
+    val pendingMediaStoreDeleteUris: List<Uri> = emptyList(),
     val scanProgress: ScanProgress = ScanProgress(),
     val activeViewerPhotoId: String? = null,
     val inspectedExif: PhotoExifDetails? = null,
@@ -59,6 +62,9 @@ data class GalleryUiState(
 
     val totalSizeBytes: Long
         get() = allPhotos.sumOf { it.sizeBytes }
+
+    val selectedPhotos: List<PhotoItem>
+        get() = visiblePhotos.filter { it.id in selectedPhotoIds }
 }
 
 private data class InternalState(
@@ -69,6 +75,9 @@ private data class InternalState(
     val selectedFolderPath: String? = null,
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
+    val isSelectionMode: Boolean = false,
+    val selectedPhotoIds: Set<String> = emptySet(),
+    val pendingMediaStoreDeleteUris: List<Uri> = emptyList(),
     val scanProgress: ScanProgress = ScanProgress(),
     val activeViewerPhotoId: String? = null,
     val inspectedExif: PhotoExifDetails? = null,
@@ -85,6 +94,7 @@ class GalleryViewModel(
     private val internalState = MutableStateFlow(InternalState())
     private var latestPreferences = GalleryPreferences()
     private var scanJob: Job? = null
+    private var exifJob: Job? = null
     private var pendingCaptureUri: Uri? = null
 
     private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -103,6 +113,8 @@ class GalleryViewModel(
             searchQuery = state.searchQuery,
             sortOrder = prefs.sortOrder
         )
+        val visibleIds = filtered.mapTo(HashSet()) { it.id }
+        val activeSelectedIds = state.selectedPhotoIds.filterTo(HashSet()) { it in visibleIds }
 
         GalleryUiState(
             destination = state.destination,
@@ -117,6 +129,9 @@ class GalleryViewModel(
             selectedFolderPath = state.selectedFolderPath,
             searchQuery = state.searchQuery,
             isSearchActive = state.isSearchActive,
+            isSelectionMode = state.isSelectionMode,
+            selectedPhotoIds = activeSelectedIds,
+            pendingMediaStoreDeleteUris = state.pendingMediaStoreDeleteUris,
             scanProgress = state.scanProgress,
             activeViewerPhotoId = state.activeViewerPhotoId,
             inspectedExif = state.inspectedExif,
@@ -160,7 +175,13 @@ class GalleryViewModel(
     }
 
     fun selectDestination(destination: MainDestination) {
-        internalState.update { it.copy(destination = destination) }
+        internalState.update {
+            it.copy(
+                destination = destination,
+                isSelectionMode = if (destination != MainDestination.GALLERY) false else it.isSelectionMode,
+                selectedPhotoIds = if (destination != MainDestination.GALLERY) emptySet() else it.selectedPhotoIds
+            )
+        }
     }
 
     fun setViewMode(mode: GalleryViewMode) {
@@ -191,7 +212,9 @@ class GalleryViewModel(
         internalState.update { state ->
             state.copy(
                 selectedFolderPath = folderPath,
-                destination = if (switchToGallery) MainDestination.GALLERY else state.destination
+                destination = if (switchToGallery) MainDestination.GALLERY else state.destination,
+                isSelectionMode = false,
+                selectedPhotoIds = emptySet()
             )
         }
     }
@@ -209,6 +232,127 @@ class GalleryViewModel(
         internalState.update { it.copy(searchQuery = query) }
     }
 
+    fun enterSelectionMode(initialPhotoId: String? = null) {
+        internalState.update { state ->
+            state.copy(
+                isSelectionMode = true,
+                selectedPhotoIds = if (initialPhotoId != null) {
+                    state.selectedPhotoIds + initialPhotoId
+                } else {
+                    state.selectedPhotoIds
+                }
+            )
+        }
+    }
+
+    fun togglePhotoSelection(photoId: String) {
+        internalState.update { state ->
+            val updated = if (photoId in state.selectedPhotoIds) {
+                state.selectedPhotoIds - photoId
+            } else {
+                state.selectedPhotoIds + photoId
+            }
+            state.copy(
+                isSelectionMode = updated.isNotEmpty() || state.isSelectionMode,
+                selectedPhotoIds = updated
+            )
+        }
+    }
+
+    fun toggleSelectAllVisible() {
+        val visibleIds = uiState.value.visiblePhotos.mapTo(LinkedHashSet()) { it.id }
+        internalState.update { state ->
+            val allSelected = visibleIds.isNotEmpty() && visibleIds.all { it in state.selectedPhotoIds }
+            state.copy(
+                isSelectionMode = true,
+                selectedPhotoIds = if (allSelected) emptySet() else visibleIds
+            )
+        }
+    }
+
+    fun clearSelection() {
+        internalState.update {
+            it.copy(
+                isSelectionMode = false,
+                selectedPhotoIds = emptySet()
+            )
+        }
+    }
+
+    fun deletePhotos(photos: List<PhotoItem>) {
+        if (photos.isEmpty()) return
+        viewModelScope.launch {
+            val outcome = scanner.deletePhotos(photos)
+
+            if (outcome.removedImportedUris.isNotEmpty()) {
+                preferencesRepository.removeImportedPhotoUris(outcome.removedImportedUris)
+            }
+
+            if (outcome.deletedIds.isNotEmpty()) {
+                internalState.update { state ->
+                    val remaining = state.allPhotos.filterNot { it.id in outcome.deletedIds }
+                    val remainingSelected = state.selectedPhotoIds - outcome.deletedIds
+                    val updatedViewerId = if (state.activeViewerPhotoId in outcome.deletedIds) {
+                        val currentVisible = uiState.value.visiblePhotos
+                        val oldIdx = currentVisible.indexOfFirst { it.id == state.activeViewerPhotoId }
+                        val nextVisible = currentVisible.filterNot { it.id in outcome.deletedIds }
+                        nextVisible.getOrNull(oldIdx.coerceAtMost(nextVisible.lastIndex))?.id
+                    } else {
+                        state.activeViewerPhotoId
+                    }
+
+                    state.copy(
+                        allPhotos = remaining,
+                        selectedPhotoIds = remainingSelected,
+                        isSelectionMode = remainingSelected.isNotEmpty(),
+                        activeViewerPhotoId = updatedViewerId,
+                        inspectedExif = if (state.inspectedExif?.photoId in outcome.deletedIds) null else state.inspectedExif
+                    )
+                }
+                triggerRescan()
+            }
+
+            if (outcome.requiresMediaStoreConsentUris.isNotEmpty()) {
+                internalState.update {
+                    it.copy(pendingMediaStoreDeleteUris = outcome.requiresMediaStoreConsentUris)
+                }
+            } else {
+                val deletedCount = outcome.deletedIds.size
+                val message = when {
+                    deletedCount > 0 && outcome.failedCount > 0 ->
+                        "Deleted $deletedCount photo${if (deletedCount == 1) "" else "s"}; ${outcome.failedCount} could not be deleted"
+                    deletedCount > 0 ->
+                        "Deleted $deletedCount photo${if (deletedCount == 1) "" else "s"}"
+                    outcome.failedCount > 0 ->
+                        "Unable to delete. Reconnect folder with write permission in Scanner."
+                    else -> null
+                }
+                if (message != null) {
+                    internalState.update { it.copy(statusBannerMessage = message) }
+                }
+            }
+        }
+    }
+
+    fun onMediaStoreDeleteConsentResult(approved: Boolean) {
+        val pendingCount = internalState.value.pendingMediaStoreDeleteUris.size
+        internalState.update {
+            it.copy(
+                pendingMediaStoreDeleteUris = emptyList(),
+                isSelectionMode = if (approved) false else it.isSelectionMode,
+                selectedPhotoIds = if (approved) emptySet() else it.selectedPhotoIds,
+                statusBannerMessage = if (approved && pendingCount > 0) {
+                    "Deleted $pendingCount photo${if (pendingCount == 1) "" else "s"}"
+                } else {
+                    it.statusBannerMessage
+                }
+            )
+        }
+        if (approved) {
+            triggerRescan()
+        }
+    }
+
     fun openPhotoViewer(photoId: String) {
         internalState.update {
             it.copy(
@@ -220,6 +364,7 @@ class GalleryViewModel(
     }
 
     fun closePhotoViewer() {
+        exifJob?.cancel()
         internalState.update {
             it.copy(
                 activeViewerPhotoId = null,
@@ -230,7 +375,11 @@ class GalleryViewModel(
     }
 
     fun loadExifForPhoto(photo: PhotoItem) {
-        viewModelScope.launch {
+        if (internalState.value.inspectedExif?.photoId == photo.id && !internalState.value.isLoadingExif) {
+            return
+        }
+        exifJob?.cancel()
+        exifJob = viewModelScope.launch {
             internalState.update { it.copy(isLoadingExif = true, inspectedExif = null) }
             val exif = scanner.readExifDetails(photo)
             internalState.update { it.copy(isLoadingExif = false, inspectedExif = exif) }
@@ -243,11 +392,21 @@ class GalleryViewModel(
 
     fun onTreeFolderGranted(treeUri: Uri) {
         val resolver = getApplication<Application>().contentResolver
-        runCatching {
+        val grantedReadWrite = runCatching {
             resolver.takePersistableUriPermission(
                 treeUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
+            true
+        }.getOrDefault(false)
+
+        if (!grantedReadWrite) {
+            runCatching {
+                resolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
         }
         val decoded = CameraFolderScanner.decodeTreePath(treeUri)
         viewModelScope.launch {
@@ -263,7 +422,7 @@ class GalleryViewModel(
         runCatching {
             resolver.releasePersistableUriPermission(
                 Uri.parse(uriString),
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
         }
         viewModelScope.launch {
@@ -271,6 +430,8 @@ class GalleryViewModel(
             internalState.update {
                 it.copy(
                     selectedFolderPath = null,
+                    isSelectionMode = false,
+                    selectedPhotoIds = emptySet(),
                     statusBannerMessage = "Disconnected folder source"
                 )
             }

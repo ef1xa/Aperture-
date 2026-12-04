@@ -84,6 +84,7 @@ data class ScanProgress(
 )
 
 data class PhotoExifDetails(
+    val photoId: String = "",
     val width: Int = 0,
     val height: Int = 0,
     val cameraMake: String? = null,
@@ -92,8 +93,29 @@ data class PhotoExifDetails(
     val exposureTime: String? = null,
     val iso: String? = null,
     val focalLength: String? = null,
-    val dateTaken: String? = null
+    val dateTaken: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null
 ) {
+    val hasLocation: Boolean
+        get() = latitude != null && longitude != null && !latitude.isNaN() && !longitude.isNaN()
+
+    val formattedCoordinates: String?
+        get() {
+            val lat = latitude ?: return null
+            val lng = longitude ?: return null
+            val latDir = if (lat >= 0) "N" else "S"
+            val lngDir = if (lng >= 0) "E" else "W"
+            return String.format(
+                java.util.Locale.US,
+                "%.4f° %s, %.4f° %s",
+                kotlin.math.abs(lat),
+                latDir,
+                kotlin.math.abs(lng),
+                lngDir
+            )
+        }
+
     val hasCameraData: Boolean
         get() = !cameraMake.isNullOrBlank() ||
             !cameraModel.isNullOrBlank() ||

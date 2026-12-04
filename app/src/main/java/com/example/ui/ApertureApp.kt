@@ -1,11 +1,19 @@
 package com.example.ui
 
+import android.app.Activity
+import android.os.Build
+import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,8 +44,10 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Photo
@@ -45,20 +55,22 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -68,6 +80,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -80,12 +93,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -99,11 +108,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.CameraFolderScanner
 import com.example.data.MainDestination
+import com.example.data.PhotoItem
 import com.example.data.SortOrder
-import com.example.ui.theme.SpectralBlue
-import com.example.ui.theme.SpectralGreen
-import com.example.ui.theme.SpectralRed
-import com.example.ui.theme.SpectralYellow
 import com.example.viewmodel.GalleryUiState
 import com.example.viewmodel.GalleryViewModel
 
@@ -114,6 +120,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showSortSheet by remember { mutableStateOf(false) }
+    var photosPendingDeleteConfirm by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
 
     val folderTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -133,6 +140,26 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         viewModel.onCameraCaptureFinished(success)
+    }
+
+    val mediaStoreDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onMediaStoreDeleteConsentResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(uiState.pendingMediaStoreDeleteUris) {
+        val pendingUris = uiState.pendingMediaStoreDeleteUris
+        if (pendingUris.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val pendingIntent = MediaStore.createDeleteRequest(context.contentResolver, pendingUris)
+                mediaStoreDeleteLauncher.launch(
+                    IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                )
+            }.onFailure {
+                viewModel.onMediaStoreDeleteConsentResult(false)
+            }
+        }
     }
 
     val launchConnectCameraFolder = {
@@ -166,12 +193,14 @@ fun ApertureApp(viewModel: GalleryViewModel) {
 
     BackHandler(
         enabled = uiState.activeViewerPhotoId == null && (
-            uiState.isSearchActive ||
+            uiState.isSelectionMode ||
+                uiState.isSearchActive ||
                 uiState.selectedFolderPath != null ||
                 uiState.destination != MainDestination.GALLERY
             )
     ) {
         when {
+            uiState.isSelectionMode -> viewModel.clearSelection()
             uiState.isSearchActive -> viewModel.setSearchActive(false)
             uiState.selectedFolderPath != null -> viewModel.selectFolder(null)
             uiState.destination != MainDestination.GALLERY -> viewModel.selectDestination(MainDestination.GALLERY)
@@ -191,6 +220,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                             .testTag("navigation_rail")
                     ) {
                         Spacer(modifier = Modifier.height(16.dp))
+                        ApertureBrandMark(size = 36.dp)
+                        Spacer(modifier = Modifier.height(20.dp))
                         MainDestination.entries.forEach { dest ->
                             val selected = uiState.destination == dest
                             NavigationRailItem(
@@ -214,132 +245,153 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     }
                 }
 
-                Scaffold(
-                    modifier = Modifier.weight(1f),
-                    containerColor = MaterialTheme.colorScheme.background,
-                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                    topBar = {
-                        GooglePhotosTopBar(
-                            uiState = uiState,
-                            onClearFolder = { viewModel.selectFolder(null) },
-                            onToggleSearch = { viewModel.setSearchActive(!uiState.isSearchActive) },
-                            onSearchChange = { viewModel.updateSearchQuery(it) },
-                            onOpenSort = { showSortSheet = true },
-                            onRescan = { viewModel.triggerRescan() },
-                            onToggleTheme = { viewModel.toggleDarkTheme() }
-                        )
-                    },
-                    bottomBar = {
-                        if (!useNavigationRail) {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                tonalElevation = 0.dp,
-                                modifier = Modifier.testTag("bottom_navigation_bar")
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        containerColor = MaterialTheme.colorScheme.background,
+                        snackbarHost = {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier
+                                    .navigationBarsPadding()
+                                    .padding(bottom = if (useNavigationRail) 12.dp else 88.dp)
+                            )
+                        },
+                        topBar = {
+                            if (uiState.isSelectionMode && uiState.destination == MainDestination.GALLERY) {
+                                SelectionTopBar(
+                                    selectedCount = uiState.selectedPhotoIds.size,
+                                    totalCount = uiState.visiblePhotos.size,
+                                    onClearSelection = { viewModel.clearSelection() },
+                                    onToggleSelectAll = { viewModel.toggleSelectAllVisible() },
+                                    onShareSelected = {
+                                        Formatters.sharePhotos(context, uiState.selectedPhotos)
+                                    },
+                                    onDeleteSelected = {
+                                        if (uiState.selectedPhotos.isNotEmpty()) {
+                                            photosPendingDeleteConfirm = uiState.selectedPhotos
+                                        }
+                                    }
+                                )
+                            } else {
+                                ApertureTopBar(
+                                    uiState = uiState,
+                                    onClearFolder = { viewModel.selectFolder(null) },
+                                    onEnterSelection = { viewModel.enterSelectionMode() },
+                                    onToggleSearch = { viewModel.setSearchActive(!uiState.isSearchActive) },
+                                    onSearchChange = { viewModel.updateSearchQuery(it) },
+                                    onOpenSort = { showSortSheet = true },
+                                    onRescan = { viewModel.triggerRescan() },
+                                    onToggleTheme = { viewModel.toggleDarkTheme() }
+                                )
+                            }
+                        },
+                        floatingActionButton = {
+                            if (useNavigationRail &&
+                                uiState.destination == MainDestination.GALLERY &&
+                                uiState.allPhotos.isNotEmpty() &&
+                                !uiState.isSelectionMode
                             ) {
-                                MainDestination.entries.forEach { dest ->
-                                    val selected = uiState.destination == dest
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { viewModel.selectDestination(dest) },
-                                        icon = {
-                                            Icon(
-                                                imageVector = destinationIcon(dest, selected),
-                                                contentDescription = stringResource(dest.labelRes)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = stringResource(dest.labelRes),
-                                                style = MaterialTheme.typography.labelLarge
-                                            )
-                                        },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                        ),
-                                        modifier = Modifier.testTag("nav_tab_${dest.name.lowercase()}")
+                                FloatingActionButton(
+                                    onClick = launchCameraCapture,
+                                    shape = RoundedCornerShape(18.dp),
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.testTag("fab_capture_camera")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CameraAlt,
+                                        contentDescription = stringResource(R.string.action_take_photo)
                                     )
                                 }
                             }
                         }
-                    },
-                    floatingActionButton = {
-                        if (uiState.destination == MainDestination.GALLERY && uiState.allPhotos.isNotEmpty()) {
-                            FloatingActionButton(
-                                onClick = launchCameraCapture,
-                                shape = RoundedCornerShape(16.dp),
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.testTag("fab_capture_camera")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CameraAlt,
-                                    contentDescription = stringResource(R.string.action_take_photo)
+                    ) { innerPadding ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            AnimatedVisibility(visible = uiState.scanProgress.isScanning) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(2.5.dp)
                                 )
+                            }
+
+                            when (uiState.destination) {
+                                MainDestination.GALLERY -> {
+                                    GalleryTabContent(
+                                        uiState = uiState,
+                                        onSelectViewMode = { viewModel.setViewMode(it) },
+                                        onSelectFolder = { viewModel.selectFolder(it) },
+                                        onPhotoClick = { photo ->
+                                            if (uiState.isSelectionMode) {
+                                                viewModel.togglePhotoSelection(photo.id)
+                                            } else {
+                                                viewModel.openPhotoViewer(photo.id)
+                                            }
+                                        },
+                                        onPhotoLongClick = { photo ->
+                                            viewModel.enterSelectionMode(photo.id)
+                                        },
+                                        onSharePhoto = { Formatters.sharePhoto(context, it) },
+                                        onConnectCameraFolder = launchConnectCameraFolder,
+                                        onCapturePhoto = launchCameraCapture,
+                                        onImportPhotos = launchPhotoPicker
+                                    )
+                                }
+
+                                MainDestination.FOLDERS -> {
+                                    FoldersScreen(
+                                        folders = uiState.scannedFolders,
+                                        hasDefaultCameraConnected = uiState.hasDefaultCameraConnected,
+                                        onFolderClick = { folder ->
+                                            viewModel.selectFolder(folder.path, switchToGallery = true)
+                                        },
+                                        onConnectCameraFolder = launchConnectCameraFolder,
+                                        onCapturePhoto = launchCameraCapture,
+                                        onImportPhotos = launchPhotoPicker,
+                                        onRescan = { viewModel.triggerRescan() }
+                                    )
+                                }
+
+                                MainDestination.SCANNER -> {
+                                    ScannerScreen(
+                                        uiState = uiState,
+                                        onRescan = { viewModel.triggerRescan() },
+                                        onConnectCameraFolder = launchConnectCameraFolder,
+                                        onAddCustomFolder = launchAddCustomFolder,
+                                        onCapturePhoto = launchCameraCapture,
+                                        onImportPhotos = launchPhotoPicker,
+                                        onToggleSubfolders = { viewModel.toggleIncludeSubfolders(it) },
+                                        onDisconnectRoot = { viewModel.disconnectTreeFolder(it) },
+                                        onOpenFolder = { folder ->
+                                            viewModel.selectFolder(folder.path, switchToGallery = true)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
-                ) { innerPadding ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                    ) {
-                        AnimatedVisibility(visible = uiState.scanProgress.isScanning) {
-                            LinearProgressIndicator(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(2.5.dp)
-                            )
-                        }
 
-                        when (uiState.destination) {
-                            MainDestination.GALLERY -> {
-                                GalleryTabContent(
-                                    uiState = uiState,
-                                    onSelectViewMode = { viewModel.setViewMode(it) },
-                                    onSelectFolder = { viewModel.selectFolder(it) },
-                                    onPhotoClick = { viewModel.openPhotoViewer(it.id) },
-                                    onSharePhoto = { Formatters.sharePhoto(context, it) },
-                                    onConnectCameraFolder = launchConnectCameraFolder,
-                                    onCapturePhoto = launchCameraCapture,
-                                    onImportPhotos = launchPhotoPicker
-                                )
-                            }
-
-                            MainDestination.FOLDERS -> {
-                                FoldersScreen(
-                                    folders = uiState.scannedFolders,
-                                    hasDefaultCameraConnected = uiState.hasDefaultCameraConnected,
-                                    onFolderClick = { folder ->
-                                        viewModel.selectFolder(folder.path, switchToGallery = true)
-                                    },
-                                    onConnectCameraFolder = launchConnectCameraFolder,
-                                    onCapturePhoto = launchCameraCapture,
-                                    onImportPhotos = launchPhotoPicker,
-                                    onRescan = { viewModel.triggerRescan() }
-                                )
-                            }
-
-                            MainDestination.SCANNER -> {
-                                ScannerScreen(
-                                    uiState = uiState,
-                                    onRescan = { viewModel.triggerRescan() },
-                                    onConnectCameraFolder = launchConnectCameraFolder,
-                                    onAddCustomFolder = launchAddCustomFolder,
-                                    onCapturePhoto = launchCameraCapture,
-                                    onImportPhotos = launchPhotoPicker,
-                                    onToggleSubfolders = { viewModel.toggleIncludeSubfolders(it) },
-                                    onDisconnectRoot = { viewModel.disconnectTreeFolder(it) },
-                                    onOpenFolder = { folder ->
-                                        viewModel.selectFolder(folder.path, switchToGallery = true)
-                                    }
-                                )
-                            }
-                        }
+                    // Floatable Material 3 Bottom Dock on compact screens
+                    if (!useNavigationRail) {
+                        FloatingBottomDockContainer(
+                            uiState = uiState,
+                            onSelectDestination = { viewModel.selectDestination(it) },
+                            onCapturePhoto = launchCameraCapture,
+                            onShareSelected = {
+                                Formatters.sharePhotos(context, uiState.selectedPhotos)
+                            },
+                            onDeleteSelected = {
+                                if (uiState.selectedPhotos.isNotEmpty()) {
+                                    photosPendingDeleteConfirm = uiState.selectedPhotos
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
                     }
                 }
             }
@@ -354,6 +406,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 isLoadingExif = uiState.isLoadingExif,
                 onClose = { viewModel.closePhotoViewer() },
                 onShare = { Formatters.sharePhoto(context, it) },
+                onRequestDelete = { photo -> photosPendingDeleteConfirm = listOf(photo) },
+                onOpenMaps = { lat, lng, label ->
+                    Formatters.openLocationInGoogleMaps(context, lat, lng, label)
+                },
                 onRequestExif = { viewModel.loadExifForPhoto(it) }
             )
         }
@@ -375,13 +431,340 @@ fun ApertureApp(viewModel: GalleryViewModel) {
             )
         }
     }
+
+    if (photosPendingDeleteConfirm.isNotEmpty()) {
+        val count = photosPendingDeleteConfirm.size
+        AlertDialog(
+            onDismissRequest = { photosPendingDeleteConfirm = emptyList() },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = {
+                Text(text = stringResource(R.string.delete_dialog_title, count))
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.delete_dialog_body),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val toDelete = photosPendingDeleteConfirm
+                        photosPendingDeleteConfirm = emptyList()
+                        viewModel.deletePhotos(toDelete)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_button")
+                ) {
+                    Text(stringResource(R.string.action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { photosPendingDeleteConfirm = emptyList() },
+                    modifier = Modifier.testTag("cancel_delete_button")
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun FloatingBottomDockContainer(
+    uiState: GalleryUiState,
+    onSelectDestination: (MainDestination) -> Unit,
+    onCapturePhoto: () -> Unit,
+    onShareSelected: () -> Unit,
+    onDeleteSelected: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedContent(
+            targetState = uiState.isSelectionMode && uiState.destination == MainDestination.GALLERY,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "floatingDockTransition"
+        ) { inSelectionMode ->
+            if (inSelectionMode) {
+                val hasSelected = uiState.selectedPhotoIds.isNotEmpty()
+                Surface(
+                    shape = RoundedCornerShape(32.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 8.dp,
+                    shadowElevation = 10.dp,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                    ),
+                    modifier = Modifier.testTag("floating_selection_dock")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "${uiState.selectedPhotoIds.size} selected",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        )
+
+                        Surface(
+                            onClick = onShareSelected,
+                            enabled = hasSelected,
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = if (hasSelected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("dock_share_selected_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Share,
+                                    contentDescription = stringResource(R.string.action_share),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Share",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = onDeleteSelected,
+                            enabled = hasSelected,
+                            shape = RoundedCornerShape(50),
+                            color = if (hasSelected) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            },
+                            contentColor = if (hasSelected) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("dock_delete_selected_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = stringResource(R.string.action_delete),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.action_delete),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(32.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 8.dp,
+                        shadowElevation = 10.dp,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        ),
+                        modifier = Modifier.testTag("floating_bottom_dock")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            MainDestination.entries.forEach { dest ->
+                                val selected = uiState.destination == dest
+                                Surface(
+                                    onClick = { onSelectDestination(dest) },
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    contentColor = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("nav_tab_${dest.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(
+                                            horizontal = if (selected) 16.dp else 12.dp
+                                        ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = destinationIcon(dest, selected),
+                                            contentDescription = stringResource(dest.labelRes),
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                        if (selected) {
+                                            Text(
+                                                text = stringResource(dest.labelRes),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (uiState.destination == MainDestination.GALLERY && uiState.allPhotos.isNotEmpty()) {
+                        FloatingActionButton(
+                            onClick = onCapturePhoto,
+                            shape = CircleShape,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp),
+                            modifier = Modifier
+                                .size(56.dp)
+                                .testTag("fab_capture_camera")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CameraAlt,
+                                contentDescription = stringResource(R.string.action_take_photo)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GooglePhotosTopBar(
+private fun SelectionTopBar(
+    selectedCount: Int,
+    totalCount: Int,
+    onClearSelection: () -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onShareSelected: () -> Unit,
+    onDeleteSelected: () -> Unit
+) {
+    TopAppBar(
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            titleContentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        navigationIcon = {
+            IconButton(
+                onClick = onClearSelection,
+                modifier = Modifier.testTag("selection_close_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.action_close)
+                )
+            }
+        },
+        title = {
+            Text(
+                text = "$selectedCount of $totalCount selected",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        actions = {
+            IconButton(
+                onClick = onToggleSelectAll,
+                modifier = Modifier.testTag("selection_select_all_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.SelectAll,
+                    contentDescription = stringResource(R.string.action_select_all),
+                    tint = if (selectedCount == totalCount && totalCount > 0) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+            IconButton(
+                onClick = onShareSelected,
+                enabled = selectedCount > 0,
+                modifier = Modifier.testTag("selection_share_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Share,
+                    contentDescription = stringResource(R.string.action_share)
+                )
+            }
+            IconButton(
+                onClick = onDeleteSelected,
+                enabled = selectedCount > 0,
+                modifier = Modifier.testTag("selection_delete_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = stringResource(R.string.action_delete),
+                    tint = if (selectedCount > 0) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                    }
+                )
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ApertureTopBar(
     uiState: GalleryUiState,
     onClearFolder: () -> Unit,
+    onEnterSelection: () -> Unit,
     onToggleSearch: () -> Unit,
     onSearchChange: (String) -> Unit,
     onOpenSort: () -> Unit,
@@ -408,7 +791,7 @@ private fun GooglePhotosTopBar(
         },
         title = {
             if (uiState.isSearchActive && uiState.destination == MainDestination.GALLERY) {
-                GooglePhotosSearchPill(
+                SearchPillField(
                     query = uiState.searchQuery,
                     onQueryChange = onSearchChange,
                     onClose = onToggleSearch
@@ -435,7 +818,7 @@ private fun GooglePhotosTopBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    PhotosPinwheelMark(modifier = Modifier.size(26.dp))
+                    ApertureBrandMark(size = 30.dp)
                     Text(
                         text = when (uiState.destination) {
                             MainDestination.GALLERY -> stringResource(R.string.app_name)
@@ -451,6 +834,18 @@ private fun GooglePhotosTopBar(
         actions = {
             if (!uiState.isSearchActive) {
                 if (uiState.destination == MainDestination.GALLERY) {
+                    if (uiState.visiblePhotos.isNotEmpty()) {
+                        IconButton(
+                            onClick = onEnterSelection,
+                            modifier = Modifier.testTag("top_bar_select_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Checklist,
+                                contentDescription = stringResource(R.string.action_select),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onToggleSearch,
                         modifier = Modifier.testTag("top_bar_search_button")
@@ -471,48 +866,45 @@ private fun GooglePhotosTopBar(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-                IconButton(
-                    onClick = onRescan,
-                    modifier = Modifier.testTag("top_bar_rescan_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = stringResource(R.string.cd_rescan),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                } else {
+                    IconButton(
+                        onClick = onRescan,
+                        modifier = Modifier.testTag("top_bar_rescan_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.cd_rescan),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
-                // Google Photos style circular badge/ring button for Light/Dark mode toggle
+                // Clean Material 3 circular theme toggle button
                 Box(
                     modifier = Modifier
-                        .padding(end = 10.dp)
+                        .padding(end = 8.dp)
                         .size(40.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onToggleTheme)
                         .testTag("top_bar_theme_button"),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (uiState.hasDefaultCameraConnected) {
-                        Canvas(modifier = Modifier.size(34.dp)) {
-                            val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
-                            drawArc(SpectralBlue, -90f, 82f, false, style = stroke)
-                            drawArc(SpectralGreen, 0f, 82f, false, style = stroke)
-                            drawArc(SpectralYellow, 90f, 82f, false, style = stroke)
-                            drawArc(SpectralRed, 180f, 82f, false, style = stroke)
-                        }
-                    }
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.size(28.dp)
+                        border = if (uiState.hasDefaultCameraConnected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (uiState.darkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
                                 contentDescription = stringResource(R.string.action_toggle_theme),
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
@@ -523,7 +915,7 @@ private fun GooglePhotosTopBar(
 }
 
 @Composable
-private fun GooglePhotosSearchPill(
+private fun SearchPillField(
     query: String,
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit
@@ -586,61 +978,18 @@ private fun GooglePhotosSearchPill(
 }
 
 @Composable
-private fun PhotosPinwheelMark(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val halfW = w / 2f
-        val halfH = h / 2f
-        // Four-petal geometric pinwheel emblem
-        drawArc(
-            color = SpectralYellow,
-            startAngle = 180f,
-            sweepAngle = 180f,
-            useCenter = true,
-            topLeft = Offset(0f, halfH / 2f),
-            size = Size(halfW, halfH)
-        )
-        drawArc(
-            color = SpectralRed,
-            startAngle = 270f,
-            sweepAngle = 180f,
-            useCenter = true,
-            topLeft = Offset(halfW / 2f, 0f),
-            size = Size(halfW, halfH)
-        )
-        drawArc(
-            color = SpectralBlue,
-            startAngle = 0f,
-            sweepAngle = 180f,
-            useCenter = true,
-            topLeft = Offset(halfW, halfH / 2f),
-            size = Size(halfW, halfH)
-        )
-        drawArc(
-            color = SpectralGreen,
-            startAngle = 90f,
-            sweepAngle = 180f,
-            useCenter = true,
-            topLeft = Offset(halfW / 2f, halfH),
-            size = Size(halfW, halfH)
-        )
-    }
-}
-
-@Composable
 private fun GalleryTabContent(
     uiState: GalleryUiState,
     onSelectViewMode: (com.example.data.GalleryViewMode) -> Unit,
     onSelectFolder: (String?) -> Unit,
-    onPhotoClick: (com.example.data.PhotoItem) -> Unit,
-    onSharePhoto: (com.example.data.PhotoItem) -> Unit,
+    onPhotoClick: (PhotoItem) -> Unit,
+    onPhotoLongClick: (PhotoItem) -> Unit,
+    onSharePhoto: (PhotoItem) -> Unit,
     onConnectCameraFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
     onImportPhotos: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Sleek Google Photos pill view switcher (Day, Month, Comfortable, Masonry, List)
         ViewModeRibbon(
             currentMode = uiState.viewMode,
             onSelectMode = onSelectViewMode,
@@ -658,7 +1007,7 @@ private fun GalleryTabContent(
         }
 
         if (uiState.visiblePhotos.isEmpty()) {
-            GooglePhotosEmptyState(
+            ApertureEmptyState(
                 hasSearchOrFilter = uiState.searchQuery.isNotBlank() || uiState.selectedFolderPath != null,
                 onClearFilter = { onSelectFolder(null) },
                 onConnectCameraFolder = onConnectCameraFolder,
@@ -672,8 +1021,11 @@ private fun GalleryTabContent(
                 selectedFolderPath = uiState.selectedFolderPath,
                 viewMode = uiState.viewMode,
                 sortOrder = uiState.sortOrder,
+                isSelectionMode = uiState.isSelectionMode,
+                selectedPhotoIds = uiState.selectedPhotoIds,
                 onSelectFolder = onSelectFolder,
                 onPhotoClick = onPhotoClick,
+                onPhotoLongClick = onPhotoLongClick,
                 onSharePhoto = onSharePhoto,
                 modifier = Modifier.weight(1f)
             )
@@ -682,7 +1034,7 @@ private fun GalleryTabContent(
 }
 
 @Composable
-private fun GooglePhotosEmptyState(
+private fun ApertureEmptyState(
     hasSearchOrFilter: Boolean,
     onClearFilter: () -> Unit,
     onConnectCameraFolder: () -> Unit,
@@ -693,7 +1045,7 @@ private fun GooglePhotosEmptyState(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 120.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         Surface(

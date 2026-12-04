@@ -408,6 +408,68 @@ class CameraFolderScanner(private val context: Context) {
         }
     }
 
+    data class DeleteOutcome(
+        val deletedIds: Set<String>,
+        val removedImportedUris: Set<String>,
+        val failedCount: Int,
+        val requiresMediaStoreConsentUris: List<Uri>
+    )
+
+    suspend fun deletePhotos(photos: List<PhotoItem>): DeleteOutcome = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val deletedIds = mutableSetOf<String>()
+        val removedImportedUris = mutableSetOf<String>()
+        val pendingConsentUris = mutableListOf<Uri>()
+        var failedCount = 0
+
+        for (photo in photos) {
+            when (photo.source) {
+                PhotoSource.PHOTO_PICKER -> {
+                    removedImportedUris.add(photo.id)
+                    deletedIds.add(photo.id)
+                }
+
+                PhotoSource.CAMERA_FOLDER_SAF -> {
+                    val deleted = runCatching {
+                        DocumentsContract.deleteDocument(resolver, photo.uri)
+                    }.getOrDefault(false)
+                    if (deleted) {
+                        deletedIds.add(photo.id)
+                    } else {
+                        failedCount++
+                    }
+                }
+
+                PhotoSource.MEDIA_STORE_CAMERA -> {
+                    try {
+                        val rows = resolver.delete(photo.uri, null, null)
+                        if (rows > 0) {
+                            deletedIds.add(photo.id)
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            pendingConsentUris.add(photo.uri)
+                        } else {
+                            failedCount++
+                        }
+                    } catch (_: SecurityException) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            pendingConsentUris.add(photo.uri)
+                        } else {
+                            failedCount++
+                        }
+                    }
+                }
+            }
+        }
+
+        DeleteOutcome(
+            deletedIds = deletedIds,
+            removedImportedUris = removedImportedUris,
+            failedCount = failedCount,
+            requiresMediaStoreConsentUris = pendingConsentUris
+        )
+    }
+
+    @Suppress("DEPRECATION")
     suspend fun readExifDetails(photo: PhotoItem): PhotoExifDetails = withContext(Dispatchers.IO) {
         var width = photo.width
         var height = photo.height
@@ -418,6 +480,8 @@ class CameraFolderScanner(private val context: Context) {
         var iso: String? = null
         var focalLength: String? = null
         var dateTaken: String? = null
+        var latitude: Double? = null
+        var longitude: Double? = null
 
         runCatching {
             context.contentResolver.openInputStream(photo.uri)?.use { stream ->
@@ -441,6 +505,16 @@ class CameraFolderScanner(private val context: Context) {
                 focalLength = exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH)
                     ?.let { formatFocalLength(it) }
                 dateTaken = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+
+                val latLong = FloatArray(2)
+                if (exif.getLatLong(latLong)) {
+                    val lat = latLong[0].toDouble()
+                    val lng = latLong[1].toDouble()
+                    if (!lat.isNaN() && !lng.isNaN() && (lat != 0.0 || lng != 0.0)) {
+                        latitude = lat
+                        longitude = lng
+                    }
+                }
             }
         }
 
@@ -458,6 +532,7 @@ class CameraFolderScanner(private val context: Context) {
         }
 
         PhotoExifDetails(
+            photoId = photo.id,
             width = width,
             height = height,
             cameraMake = make,
@@ -466,7 +541,9 @@ class CameraFolderScanner(private val context: Context) {
             exposureTime = exposure,
             iso = iso,
             focalLength = focalLength,
-            dateTaken = dateTaken
+            dateTaken = dateTaken,
+            latitude = latitude,
+            longitude = longitude
         )
     }
 

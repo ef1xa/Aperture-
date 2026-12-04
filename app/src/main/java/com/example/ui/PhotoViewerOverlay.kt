@@ -34,14 +34,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -87,6 +91,8 @@ fun PhotoViewerOverlay(
     isLoadingExif: Boolean,
     onClose: () -> Unit,
     onShare: (PhotoItem) -> Unit,
+    onRequestDelete: (PhotoItem) -> Unit,
+    onOpenMaps: (latitude: Double, longitude: Double, label: String) -> Unit,
     onRequestExif: (PhotoItem) -> Unit
 ) {
     if (photos.isEmpty()) {
@@ -110,11 +116,11 @@ fun PhotoViewerOverlay(
     }
 
     val currentPhoto = photos.getOrElse(pagerState.currentPage) { photos.first() }
+    val activeExif = inspectedExif?.takeIf { it.photoId == currentPhoto.id }
 
-    LaunchedEffect(showDetailsSheet, currentPhoto.id) {
-        if (showDetailsSheet) {
-            onRequestExif(currentPhoto)
-        }
+    // Automatically inspect EXIF for the current photo so GPS location / Maps button appears immediately
+    LaunchedEffect(currentPhoto.id) {
+        onRequestExif(currentPhoto)
     }
 
     Box(
@@ -135,7 +141,7 @@ fun PhotoViewerOverlay(
             )
         }
 
-        // Google Photos clean top lightbox bar
+        // Top translucent bar
         AnimatedVisibility(
             visible = showChrome,
             enter = fadeIn(),
@@ -199,7 +205,7 @@ fun PhotoViewerOverlay(
             }
         }
 
-        // Google Photos bottom labeled icon bar
+        // Bottom labeled action bar (Share, optional Maps if GPS exists, About, Delete)
         AnimatedVisibility(
             visible = showChrome,
             enter = fadeIn(),
@@ -211,25 +217,48 @@ fun PhotoViewerOverlay(
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
                         )
                     )
                     .navigationBarsPadding()
-                    .padding(horizontal = 32.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                GooglePhotosLightboxAction(
+                LightboxActionItem(
                     icon = Icons.Filled.Share,
                     label = "Share",
                     testTag = "viewer_share_button",
                     onClick = { onShare(currentPhoto) }
                 )
-                GooglePhotosLightboxAction(
+
+                if (activeExif != null && activeExif.hasLocation) {
+                    LightboxActionItem(
+                        icon = Icons.Filled.LocationOn,
+                        label = stringResource(R.string.action_maps_short),
+                        testTag = "viewer_maps_button",
+                        onClick = {
+                            onOpenMaps(
+                                activeExif.latitude!!,
+                                activeExif.longitude!!,
+                                currentPhoto.displayName
+                            )
+                        }
+                    )
+                }
+
+                LightboxActionItem(
                     icon = Icons.Filled.Info,
                     label = "About",
                     testTag = "viewer_info_button",
                     onClick = { showDetailsSheet = true }
+                )
+
+                LightboxActionItem(
+                    icon = Icons.Filled.DeleteOutline,
+                    label = stringResource(R.string.action_delete),
+                    testTag = "viewer_delete_button",
+                    onClick = { onRequestDelete(currentPhoto) }
                 )
             }
         }
@@ -242,10 +271,13 @@ fun PhotoViewerOverlay(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
         ) {
-            GooglePhotosDetailsSheet(
+            PhotoDetailsSheet(
                 photo = currentPhoto,
-                exif = inspectedExif,
-                isLoading = isLoadingExif
+                exif = activeExif,
+                isLoading = isLoadingExif,
+                onOpenMaps = { lat, lng ->
+                    onOpenMaps(lat, lng, currentPhoto.displayName)
+                }
             )
         }
     }
@@ -335,7 +367,7 @@ private fun ZoomablePhotoPage(
 }
 
 @Composable
-private fun GooglePhotosLightboxAction(
+private fun LightboxActionItem(
     icon: ImageVector,
     label: String,
     testTag: String,
@@ -345,7 +377,7 @@ private fun GooglePhotosLightboxAction(
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -366,10 +398,11 @@ private fun GooglePhotosLightboxAction(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GooglePhotosDetailsSheet(
+private fun PhotoDetailsSheet(
     photo: PhotoItem,
     exif: PhotoExifDetails?,
-    isLoading: Boolean
+    isLoading: Boolean,
+    onOpenMaps: (latitude: Double, longitude: Double) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -384,6 +417,64 @@ private fun GooglePhotosDetailsSheet(
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(16.dp))
+
+        // Location section when EXIF GPS coordinates are present
+        if (exif != null && exif.hasLocation) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LocationOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.details_location),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = exif.formattedCoordinates.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    FilledTonalButton(
+                        onClick = { onOpenMaps(exif.latitude!!, exif.longitude!!) },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("details_open_google_maps_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LocationOn,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_open_maps))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
 
         Text(
             text = "Details",

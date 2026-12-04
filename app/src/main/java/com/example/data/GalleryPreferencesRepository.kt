@@ -90,4 +90,11 @@ class GalleryPreferencesRepository(private val context: Context) {
             prefs[Keys.IMPORTED_PHOTO_URIS] = current + uris
         }
     }
+
+    suspend fun removeImportedPhotoUris(uris: Collection<String>) {
+        context.galleryDataStore.edit { prefs ->
+            val current = prefs[Keys.IMPORTED_PHOTO_URIS] ?: emptySet()
+            prefs[Keys.IMPORTED_PHOTO_URIS] = current - uris.toSet()
+        }
+    }
 }

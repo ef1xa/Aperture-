@@ -1,8 +1,13 @@
 package com.example.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,11 +38,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -46,12 +53,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -153,7 +162,7 @@ fun FolderHighlightsCarousel(
             Box(
                 modifier = Modifier
                     .width(126.dp)
-                    .height(168.dp)
+                    .height(164.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .clickable {
@@ -186,7 +195,6 @@ fun FolderHighlightsCarousel(
                     }
                 }
 
-                // Classic Google Photos vertical scrim for legible white text
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -322,13 +330,16 @@ fun GalleryPhotosContent(
     selectedFolderPath: String?,
     viewMode: GalleryViewMode,
     sortOrder: SortOrder,
+    isSelectionMode: Boolean,
+    selectedPhotoIds: Set<String>,
     onSelectFolder: (String?) -> Unit,
     onPhotoClick: (PhotoItem) -> Unit,
+    onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isDateSorted = sortOrder == SortOrder.NEWEST || sortOrder == SortOrder.OLDEST
-    val showCarousel = folders.isNotEmpty() && selectedFolderPath == null
+    val showCarousel = folders.isNotEmpty() && selectedFolderPath == null && !isSelectionMode
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWide = maxWidth >= 600.dp
@@ -349,8 +360,11 @@ fun GalleryPhotosContent(
                     groupByDate = isDateSorted,
                     groupByMonth = false,
                     showCarousel = showCarousel,
+                    isSelectionMode = isSelectionMode,
+                    selectedPhotoIds = selectedPhotoIds,
                     onSelectFolder = onSelectFolder,
-                    onPhotoClick = onPhotoClick
+                    onPhotoClick = onPhotoClick,
+                    onPhotoLongClick = onPhotoLongClick
                 )
             }
 
@@ -368,8 +382,11 @@ fun GalleryPhotosContent(
                     groupByDate = isDateSorted,
                     groupByMonth = true,
                     showCarousel = showCarousel,
+                    isSelectionMode = isSelectionMode,
+                    selectedPhotoIds = selectedPhotoIds,
                     onSelectFolder = onSelectFolder,
-                    onPhotoClick = onPhotoClick
+                    onPhotoClick = onPhotoClick,
+                    onPhotoLongClick = onPhotoLongClick
                 )
             }
 
@@ -386,8 +403,11 @@ fun GalleryPhotosContent(
                     columns = cols,
                     groupByDate = isDateSorted,
                     showCarousel = showCarousel,
+                    isSelectionMode = isSelectionMode,
+                    selectedPhotoIds = selectedPhotoIds,
                     onSelectFolder = onSelectFolder,
-                    onPhotoClick = onPhotoClick
+                    onPhotoClick = onPhotoClick,
+                    onPhotoLongClick = onPhotoLongClick
                 )
             }
 
@@ -400,7 +420,10 @@ fun GalleryPhotosContent(
                 MasonryPhotoWall(
                     photos = photos,
                     columns = cols,
-                    onPhotoClick = onPhotoClick
+                    isSelectionMode = isSelectionMode,
+                    selectedPhotoIds = selectedPhotoIds,
+                    onPhotoClick = onPhotoClick,
+                    onPhotoLongClick = onPhotoLongClick
                 )
             }
 
@@ -408,11 +431,41 @@ fun GalleryPhotosContent(
                 DetailedPhotoList(
                     photos = photos,
                     groupByDate = isDateSorted,
+                    isSelectionMode = isSelectionMode,
+                    selectedPhotoIds = selectedPhotoIds,
                     onPhotoClick = onPhotoClick,
+                    onPhotoLongClick = onPhotoLongClick,
                     onSharePhoto = onSharePhoto
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SelectionCheckBadge(
+    isSelected: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(
+                if (isSelected) {
+                    MaterialTheme.colorScheme.surface
+                } else {
+                    Color.Black.copy(alpha = 0.28f)
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+            contentDescription = if (isSelected) "Selected" else "Not selected",
+            tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White,
+            modifier = Modifier.size(22.dp)
+        )
     }
 }
 
@@ -453,8 +506,11 @@ private fun TimelinePhotoGrid(
     groupByDate: Boolean,
     groupByMonth: Boolean,
     showCarousel: Boolean,
+    isSelectionMode: Boolean,
+    selectedPhotoIds: Set<String>,
     onSelectFolder: (String?) -> Unit,
-    onPhotoClick: (PhotoItem) -> Unit
+    onPhotoClick: (PhotoItem) -> Unit,
+    onPhotoLongClick: (PhotoItem) -> Unit
 ) {
     val context = LocalContext.current
     val dateGroups = remember(photos, groupByDate, groupByMonth) {
@@ -466,7 +522,7 @@ private fun TimelinePhotoGrid(
         modifier = Modifier
             .fillMaxSize()
             .testTag("photo_grid_${columns}col"),
-        contentPadding = PaddingValues(bottom = 96.dp),
+        contentPadding = PaddingValues(bottom = 120.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -494,37 +550,62 @@ private fun TimelinePhotoGrid(
                 }
 
                 items(group.photos, key = { it.id }) { photo ->
-                    GooglePhotosSquareTile(
+                    SelectableSquareTile(
                         photo = photo,
                         context = context,
-                        onPhotoClick = onPhotoClick
+                        isSelectionMode = isSelectionMode,
+                        isSelected = photo.id in selectedPhotoIds,
+                        onPhotoClick = onPhotoClick,
+                        onPhotoLongClick = onPhotoLongClick
                     )
                 }
             }
         } else {
             items(photos, key = { it.id }) { photo ->
-                GooglePhotosSquareTile(
+                SelectableSquareTile(
                     photo = photo,
                     context = context,
-                    onPhotoClick = onPhotoClick
+                    isSelectionMode = isSelectionMode,
+                    isSelected = photo.id in selectedPhotoIds,
+                    onPhotoClick = onPhotoClick,
+                    onPhotoLongClick = onPhotoLongClick
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GooglePhotosSquareTile(
+private fun SelectableSquareTile(
     photo: PhotoItem,
     context: android.content.Context,
-    onPhotoClick: (PhotoItem) -> Unit
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onPhotoClick: (PhotoItem) -> Unit,
+    onPhotoLongClick: (PhotoItem) -> Unit
 ) {
+    val tileScale by animateFloatAsState(
+        targetValue = if (isSelected) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f),
+        label = "tileSelectionScale"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable { onPhotoClick(photo) }
+            .background(
+                if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                }
+            )
+            .combinedClickable(
+                onClick = { onPhotoClick(photo) },
+                onLongClick = { onPhotoLongClick(photo) }
+            )
             .testTag("photo_grid_item_${photo.displayName}")
     ) {
         AsyncImage(
@@ -535,8 +616,34 @@ private fun GooglePhotosSquareTile(
                 .build(),
             contentDescription = photo.displayName,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = tileScale
+                    scaleY = tileScale
+                }
+                .clip(RoundedCornerShape(if (isSelected) 12.dp else 0.dp))
+                .then(
+                    if (isSelected) {
+                        Modifier.border(
+                            width = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
         )
+
+        if (isSelectionMode) {
+            SelectionCheckBadge(
+                isSelected = isSelected,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+            )
+        }
     }
 }
 
@@ -548,8 +655,11 @@ private fun ComfortablePhotoGrid(
     columns: Int,
     groupByDate: Boolean,
     showCarousel: Boolean,
+    isSelectionMode: Boolean,
+    selectedPhotoIds: Set<String>,
     onSelectFolder: (String?) -> Unit,
-    onPhotoClick: (PhotoItem) -> Unit
+    onPhotoClick: (PhotoItem) -> Unit,
+    onPhotoLongClick: (PhotoItem) -> Unit
 ) {
     val context = LocalContext.current
     val dateGroups = remember(photos, groupByDate) {
@@ -561,7 +671,7 @@ private fun ComfortablePhotoGrid(
         modifier = Modifier
             .fillMaxSize()
             .testTag("photo_editorial_grid"),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 120.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -596,7 +706,10 @@ private fun ComfortablePhotoGrid(
                     ComfortablePhotoCard(
                         photo = photo,
                         context = context,
-                        onPhotoClick = onPhotoClick
+                        isSelectionMode = isSelectionMode,
+                        isSelected = photo.id in selectedPhotoIds,
+                        onPhotoClick = onPhotoClick,
+                        onPhotoLongClick = onPhotoLongClick
                     )
                 }
             }
@@ -605,24 +718,34 @@ private fun ComfortablePhotoGrid(
                 ComfortablePhotoCard(
                     photo = photo,
                     context = context,
-                    onPhotoClick = onPhotoClick
+                    isSelectionMode = isSelectionMode,
+                    isSelected = photo.id in selectedPhotoIds,
+                    onPhotoClick = onPhotoClick,
+                    onPhotoLongClick = onPhotoLongClick
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ComfortablePhotoCard(
     photo: PhotoItem,
     context: android.content.Context,
-    onPhotoClick: (PhotoItem) -> Unit
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onPhotoClick: (PhotoItem) -> Unit,
+    onPhotoLongClick: (PhotoItem) -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable { onPhotoClick(photo) }
+            .combinedClickable(
+                onClick = { onPhotoClick(photo) },
+                onLongClick = { onPhotoLongClick(photo) }
+            )
             .testTag("photo_editorial_card_${photo.displayName}")
     ) {
         Box(
@@ -631,6 +754,17 @@ private fun ComfortablePhotoCard(
                 .aspectRatio(4f / 3f)
                 .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .then(
+                    if (isSelected) {
+                        Modifier.border(
+                            width = 2.5.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
@@ -642,6 +776,14 @@ private fun ComfortablePhotoCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            if (isSelectionMode) {
+                SelectionCheckBadge(
+                    isSelected = isSelected,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                )
+            }
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
@@ -663,11 +805,15 @@ private fun ComfortablePhotoCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MasonryPhotoWall(
     photos: List<PhotoItem>,
     columns: Int,
-    onPhotoClick: (PhotoItem) -> Unit
+    isSelectionMode: Boolean,
+    selectedPhotoIds: Set<String>,
+    onPhotoClick: (PhotoItem) -> Unit,
+    onPhotoLongClick: (PhotoItem) -> Unit
 ) {
     val context = LocalContext.current
     LazyVerticalStaggeredGrid(
@@ -675,18 +821,33 @@ private fun MasonryPhotoWall(
         modifier = Modifier
             .fillMaxSize()
             .testTag("photo_masonry_grid"),
-        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 120.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalItemSpacing = 8.dp
     ) {
         items(photos, key = { it.id }) { photo ->
+            val isSelected = photo.id in selectedPhotoIds
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(photo.aspectRatioHint)
                     .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .clickable { onPhotoClick(photo) }
+                    .then(
+                        if (isSelected) {
+                            Modifier.border(
+                                width = 2.5.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .combinedClickable(
+                        onClick = { onPhotoClick(photo) },
+                        onLongClick = { onPhotoLongClick(photo) }
+                    )
                     .testTag("photo_masonry_item_${photo.displayName}")
             ) {
                 AsyncImage(
@@ -699,6 +860,14 @@ private fun MasonryPhotoWall(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (isSelectionMode) {
+                    SelectionCheckBadge(
+                        isSelected = isSelected,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -727,7 +896,10 @@ private fun MasonryPhotoWall(
 private fun DetailedPhotoList(
     photos: List<PhotoItem>,
     groupByDate: Boolean,
+    isSelectionMode: Boolean,
+    selectedPhotoIds: Set<String>,
     onPhotoClick: (PhotoItem) -> Unit,
+    onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit
 ) {
     val context = LocalContext.current
@@ -739,7 +911,7 @@ private fun DetailedPhotoList(
         modifier = Modifier
             .fillMaxSize()
             .testTag("photo_detailed_list"),
-        contentPadding = PaddingValues(bottom = 96.dp),
+        contentPadding = PaddingValues(bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (groupByDate) {
@@ -748,20 +920,26 @@ private fun DetailedPhotoList(
                     DateSectionHeader(title = group.title, subtitle = group.subtitle)
                 }
                 items(group.photos, key = { it.id }) { photo ->
-                    GooglePhotosListRow(
+                    SelectableListRow(
                         photo = photo,
                         context = context,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = photo.id in selectedPhotoIds,
                         onPhotoClick = onPhotoClick,
+                        onPhotoLongClick = onPhotoLongClick,
                         onSharePhoto = onSharePhoto
                     )
                 }
             }
         } else {
             items(photos, key = { it.id }) { photo ->
-                GooglePhotosListRow(
+                SelectableListRow(
                     photo = photo,
                     context = context,
+                    isSelectionMode = isSelectionMode,
+                    isSelected = photo.id in selectedPhotoIds,
                     onPhotoClick = onPhotoClick,
+                    onPhotoLongClick = onPhotoLongClick,
                     onSharePhoto = onSharePhoto
                 )
             }
@@ -769,34 +947,60 @@ private fun DetailedPhotoList(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GooglePhotosListRow(
+private fun SelectableListRow(
     photo: PhotoItem,
     context: android.content.Context,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     onPhotoClick: (PhotoItem) -> Unit,
+    onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onPhotoClick(photo) }
+            .background(
+                if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                } else {
+                    Color.Transparent
+                }
+            )
+            .combinedClickable(
+                onClick = { onPhotoClick(photo) },
+                onLongClick = { onPhotoLongClick(photo) }
+            )
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("photo_list_item_${photo.displayName}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(photo.uri)
-                .crossfade(true)
-                .size(256)
-                .build(),
-            contentDescription = photo.displayName,
-            contentScale = ContentScale.Crop,
+        Box(
             modifier = Modifier
                 .size(64.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-        )
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(photo.uri)
+                    .crossfade(true)
+                    .size(256)
+                    .build(),
+                contentDescription = photo.displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (isSelectionMode) {
+                SelectionCheckBadge(
+                    isSelected = isSelected,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.width(14.dp))
 
@@ -849,15 +1053,17 @@ private fun GooglePhotosListRow(
             )
         }
 
-        IconButton(
-            onClick = { onSharePhoto(photo) },
-            modifier = Modifier.testTag("share_list_item_${photo.displayName}")
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Share,
-                contentDescription = stringResource(R.string.action_share),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        if (!isSelectionMode) {
+            IconButton(
+                onClick = { onSharePhoto(photo) },
+                modifier = Modifier.testTag("share_list_item_${photo.displayName}")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Share,
+                    contentDescription = stringResource(R.string.action_share),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

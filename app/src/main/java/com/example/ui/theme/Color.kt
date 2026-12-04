@@ -57,9 +57,3 @@ val PhotosGreenTertiaryDark = Color(0xFF6DD58C)
 val PhotosGreenOnTertiaryDark = Color(0xFF0A3818)
 val PhotosGreenContainerDark = Color(0xFF0F5223)
 val PhotosGreenOnTertiaryContainerDark = Color(0xFFC4EED0)
-
-// Four-tone spectral accent palette inspired by classic photo pinwheel aesthetics
-val SpectralRed = Color(0xFFEA4335)
-val SpectralYellow = Color(0xFFFBBC04)
-val SpectralGreen = Color(0xFF34A853)
-val SpectralBlue = Color(0xFF4285F4)

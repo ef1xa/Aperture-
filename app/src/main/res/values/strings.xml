@@ -37,6 +37,15 @@
     <string name="action_details">Photo details</string>
     <string name="action_toggle_theme">Switch light/dark theme</string>
     <string name="action_remove_folder">Disconnect folder</string>
+    <string name="action_select">Select photos</string>
+    <string name="action_select_all">Select all</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_open_maps">Open in Google Maps</string>
+    <string name="action_maps_short">Maps</string>
+    <string name="delete_dialog_title">Delete %1$d photo(s)?</string>
+    <string name="delete_dialog_body">Selected photos in connected folders will be permanently removed from device storage. Imported items will be removed from Aperture.</string>
+    <string name="details_location">Location</string>
 
     <!-- Scanner & Folders -->
     <string name="default_camera_path">DCIM/Camera</string>
