@@ -129,6 +129,12 @@ class AiPhotoEditorService(private val context: Context) {
             "Starting AI edit ($IMAGE_MODEL_NAME, input=${inputBitmap.width}x${inputBitmap.height}): ${trimmedPrompt.take(80)}"
         )
 
+        if (ensureDefaultFirebaseApp(context) == null) {
+            val missingConfigMsg = "Firebase is not configured in this APK build (google-services.json was missing when compiled). Export from AI Studio or configure GOOGLE_SERVICES_JSON_BASE64 in your build."
+            AppLogger.e(AppLogCategory.AI_EDITOR, TAG, missingConfigMsg)
+            throw IllegalStateException(missingConfigMsg)
+        }
+
         try {
             val response = withTimeout(EDIT_TIMEOUT_MS) {
                 model.generateContent(

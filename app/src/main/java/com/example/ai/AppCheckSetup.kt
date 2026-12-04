@@ -7,6 +7,7 @@ import com.example.BuildConfig
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
@@ -18,17 +19,68 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+fun ensureDefaultFirebaseApp(context: Context): FirebaseApp? {
+    val appCtx = context.applicationContext ?: context
+    FirebaseApp.getApps(appCtx).firstOrNull()?.let { return it }
+
+    FirebaseApp.initializeApp(appCtx)?.let { return it }
+
+    // Fallback: explicitly resolve generated google-services string resources from this package
+    val appId = readPackageStringResource(appCtx, "google_app_id")
+    val apiKey = readPackageStringResource(appCtx, "google_api_key")
+    val projectId = readPackageStringResource(appCtx, "project_id")
+
+    if (!appId.isNullOrBlank() && !apiKey.isNullOrBlank()) {
+        val builder = FirebaseOptions.Builder()
+            .setApplicationId(appId)
+            .setApiKey(apiKey)
+        if (!projectId.isNullOrBlank()) {
+            builder.setProjectId(projectId)
+        }
+        readPackageStringResource(appCtx, "gcm_defaultSenderId")?.let {
+            builder.setGcmSenderId(it)
+        }
+        readPackageStringResource(appCtx, "google_storage_bucket")?.let {
+            builder.setStorageBucket(it)
+        }
+        return runCatching {
+            FirebaseApp.initializeApp(appCtx, builder.build())
+        }.onSuccess {
+            AppLogger.i(AppLogCategory.APP, TAG, "FirebaseApp initialized via explicit resource fallback (project=$projectId)")
+        }.onFailure { err ->
+            AppLogger.e(AppLogCategory.APP, TAG, "Explicit FirebaseApp fallback failed", err)
+        }.getOrNull()
+    }
+
+    return null
+}
+
+private fun readPackageStringResource(context: Context, name: String): String? {
+    val resId = context.resources.getIdentifier(name, "string", context.packageName)
+    if (resId == 0) return null
+    return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+}
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        val firebaseApp = ensureDefaultFirebaseApp(context)
+        if (firebaseApp == null) {
+            val hasGoogleAppId = readPackageStringResource(context, "google_app_id") != null
+            val msg = if (!hasGoogleAppId) {
+                "Firebase is not configured in this APK build: google_app_id resource is missing (ensure app/google-services.json is included when building)."
+            } else {
+                "FirebaseApp failed to initialize even though google_app_id is present."
+            }
+            Log.e(TAG, msg)
+            AppLogger.e(AppLogCategory.APP, TAG, msg)
+            return
         }
 
         if (BuildConfig.DEBUG) {
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
 
             if (!debugToken.isNullOrEmpty()) {
-                val persistenceKey = FirebaseApp.getInstance().persistenceKey
+                val persistenceKey = firebaseApp.persistenceKey
                 val prefs = context.getSharedPreferences(
                     "$DEBUG_STORE_PREFIX$persistenceKey",
                     Context.MODE_PRIVATE

@@ -28,8 +28,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
         AppLogger.initialize(applicationContext)
+        configureAppCheck(this, intent)
         AppLogger.i(AppLogCategory.APP, "MainActivity", "onCreate completed; configuring image loader and edge-to-edge UI")
         Coil.setImageLoader {
             ImageLoader.Builder(applicationContext)
