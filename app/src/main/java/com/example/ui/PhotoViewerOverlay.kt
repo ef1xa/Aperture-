@@ -4,7 +4,9 @@ import android.os.Build
 import android.widget.ImageView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -493,17 +496,35 @@ private fun ZoomablePhotoPage(
     val pullUpThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
     var scale by remember(photo.id) { mutableFloatStateOf(1f) }
     var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
+    var isActivelyTransforming by remember(photo.id) { mutableStateOf(false) }
     var pullUpOffsetY by remember(photo.id) { mutableFloatStateOf(0f) }
     var decodedHdrPhoto by remember(photo.id) { mutableStateOf<DecodedViewerPhoto?>(null) }
 
+    val animatedScale by animateFloatAsState(
+        targetValue = scale,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = if (isActivelyTransforming) Spring.StiffnessHigh else 380f
+        ),
+        label = "viewerZoomScale"
+    )
+    val animatedOffset by animateOffsetAsState(
+        targetValue = offset,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = if (isActivelyTransforming) Spring.StiffnessHigh else 380f
+        ),
+        label = "viewerZoomOffset"
+    )
     val animatedPullUpY by animateFloatAsState(
         targetValue = pullUpOffsetY,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 450f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f),
         label = "pullUpRubberBand"
     )
 
     LaunchedEffect(isCurrentPage) {
         if (!isCurrentPage && (scale != 1f || pullUpOffsetY != 0f)) {
+            isActivelyTransforming = false
             scale = 1f
             offset = Offset.Zero
             pullUpOffsetY = 0f
@@ -529,12 +550,23 @@ private fun ZoomablePhotoPage(
             .pointerInput(photo.id) {
                 detectTapGestures(
                     onTap = { onTapToggleChrome() },
-                    onDoubleTap = {
+                    onDoubleTap = { tapOffset ->
+                        isActivelyTransforming = false
                         if (scale > 1.1f) {
                             scale = 1f
                             offset = Offset.Zero
                         } else {
-                            scale = 2.4f
+                            val targetScale = 2.4f
+                            val centerX = size.width / 2f
+                            val centerY = size.height / 2f
+                            val maxOffsetX = (size.width * (targetScale - 1f)) / 2f
+                            val maxOffsetY = (size.height * (targetScale - 1f)) / 2f
+                            val targetOffsetX = ((centerX - tapOffset.x) * (targetScale - 1f))
+                                .coerceIn(-maxOffsetX, maxOffsetX)
+                            val targetOffsetY = ((centerY - tapOffset.y) * (targetScale - 1f))
+                                .coerceIn(-maxOffsetY, maxOffsetY)
+                            scale = targetScale
+                            offset = Offset(targetOffsetX, targetOffsetY)
                         }
                     }
                 )
@@ -554,15 +586,25 @@ private fun ZoomablePhotoPage(
                         val panChange = event.calculatePan()
 
                         if (pointerCount >= 2 || scale > 1.02f) {
+                            isActivelyTransforming = true
                             pullUpOffsetY = 0f
-                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                            val oldScale = scale
+                            val newScale = (oldScale * zoomChange).coerceIn(0.88f, 5f)
                             scale = newScale
-                            if (newScale > 1.02f) {
+                            if (newScale > 1.01f) {
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                val zoomRatio = if (oldScale > 0f) newScale / oldScale else 1f
+                                val centerOffset = if (centroid.x.isFinite() && centroid.y.isFinite()) {
+                                    Offset(centroid.x - size.width / 2f, centroid.y - size.height / 2f)
+                                } else {
+                                    Offset.Zero
+                                }
+                                val zoomedOffset = (offset - centerOffset) * zoomRatio + centerOffset + panChange
                                 val maxOffsetX = (size.width * (newScale - 1f)) / 2f
                                 val maxOffsetY = (size.height * (newScale - 1f)) / 2f
                                 offset = Offset(
-                                    x = (offset.x + panChange.x).coerceIn(-maxOffsetX, maxOffsetX),
-                                    y = (offset.y + panChange.y).coerceIn(-maxOffsetY, maxOffsetY)
+                                    x = zoomedOffset.x.coerceIn(-maxOffsetX, maxOffsetX),
+                                    y = zoomedOffset.y.coerceIn(-maxOffsetY, maxOffsetY)
                                 )
                             } else {
                                 offset = Offset.Zero
@@ -590,18 +632,25 @@ private fun ZoomablePhotoPage(
                         }
                     } while (event.changes.any { it.pressed })
 
+                    isActivelyTransforming = false
+                    if (scale < 1f) {
+                        scale = 1f
+                        offset = Offset.Zero
+                    }
                     pullUpOffsetY = 0f
                 }
             },
         contentAlignment = Alignment.Center
     ) {
+        val displayScale = if (isActivelyTransforming) scale else animatedScale
+        val displayOffset = if (isActivelyTransforming) offset else animatedOffset
         val transformModifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offset.x
-                translationY = offset.y + animatedPullUpY
+                scaleX = displayScale
+                scaleY = displayScale
+                translationX = displayOffset.x
+                translationY = displayOffset.y + animatedPullUpY
             }
 
         val activeHdrBitmap = decodedHdrPhoto?.takeIf { it.hasGainmap && hdrViewingEnabled }?.bitmap

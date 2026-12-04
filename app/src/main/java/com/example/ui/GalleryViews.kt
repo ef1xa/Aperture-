@@ -1,8 +1,10 @@
 package com.example.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -13,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +37,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
@@ -65,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -74,14 +79,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -98,6 +104,8 @@ import com.example.data.ScannedFolder
 import com.example.data.SortOrder
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.roundToInt
 
 fun GalleryViewMode.icon(): ImageVector = when (this) {
     GalleryViewMode.GRID_STANDARD -> Icons.Filled.GridView
@@ -495,13 +503,23 @@ fun GalleryPhotosContent(
                     isWide -> 4
                     else -> 3
                 }
-                val activeCols = remember(gridColumns, zoomSteps, defaultCols) {
+                var livePinchColumns by remember { mutableStateOf<Int?>(null) }
+                val persistedCols = remember(gridColumns, zoomSteps, defaultCols) {
                     if (gridColumns <= 0) {
                         defaultCols
                     } else {
                         zoomSteps.minByOrNull { abs(it - gridColumns) } ?: defaultCols
                     }
                 }
+                LaunchedEffect(persistedCols) {
+                    if (livePinchColumns == persistedCols) {
+                        livePinchColumns = null
+                    }
+                }
+                val activeCols = livePinchColumns?.let { live ->
+                    zoomSteps.minByOrNull { abs(it - live) } ?: persistedCols
+                } ?: persistedCols
+
                 val groupingMode = remember(activeCols, isWide, isDateSorted) {
                     if (!isDateSorted) {
                         PhotoGroupingMode.ALL_PHOTOS
@@ -534,7 +552,11 @@ fun GalleryPhotosContent(
                     isSelectionMode = isSelectionMode,
                     selectedPhotoIds = selectedPhotoIds,
                     topContentPadding = topContentPadding,
-                    onGridColumnsChange = onGridColumnsChange,
+                    onLiveColumnsChange = { livePinchColumns = it },
+                    onCommitColumns = { committed ->
+                        livePinchColumns = if (committed == persistedCols) null else committed
+                        onGridColumnsChange(committed)
+                    },
                     onSelectFolder = onSelectFolder,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
@@ -678,6 +700,7 @@ private fun DateSectionHeader(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PinchZoomTimelineGrid(
     photos: List<PhotoItem>,
@@ -691,30 +714,44 @@ private fun PinchZoomTimelineGrid(
     isSelectionMode: Boolean,
     selectedPhotoIds: Set<String>,
     topContentPadding: Dp,
-    onGridColumnsChange: (Int) -> Unit,
+    onLiveColumnsChange: (Int) -> Unit,
+    onCommitColumns: (Int) -> Unit,
     onSelectFolder: (String?) -> Unit,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit
 ) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val gridState = rememberLazyGridState()
     val currentColumnsState by rememberUpdatedState(columns)
     val currentStepsState by rememberUpdatedState(zoomSteps)
-    val onColumnsChangeState by rememberUpdatedState(onGridColumnsChange)
+    val onLiveColumnsChangeState by rememberUpdatedState(onLiveColumnsChange)
+    val onCommitColumnsState by rememberUpdatedState(onCommitColumns)
+    val topContentPaddingPx = with(density) { topContentPadding.toPx() }
 
     var isActivelyPinching by remember { mutableStateOf(false) }
     var showZoomHud by remember { mutableStateOf(false) }
     var rawPinchFeedbackScale by remember { mutableFloatStateOf(1f) }
+    var pinchPivotYFraction by remember { mutableFloatStateOf(0.5f) }
+    var gridWidthPx by remember { mutableIntStateOf(1) }
+    var gridHeightPx by remember { mutableIntStateOf(1) }
+
+    // Scroll anchor preserved across column/grouping changes during pinch
+    var pendingAnchorPhotoId by remember { mutableStateOf<String?>(null) }
+    var pendingAnchorViewportY by remember { mutableFloatStateOf(0f) }
 
     val animatedGridScale by animateFloatAsState(
         targetValue = rawPinchFeedbackScale,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 420f
+        ),
         label = "pinchGridFeedback"
     )
 
     LaunchedEffect(isActivelyPinching, columns) {
         if (!isActivelyPinching && showZoomHud) {
-            delay(1100L)
+            delay(950L)
             showZoomHud = false
         }
     }
@@ -731,6 +768,42 @@ private fun PinchZoomTimelineGrid(
         }
     }
 
+    val photoIdToGridIndex = remember(photos, dateGroups, groupingMode, showCarousel) {
+        val map = HashMap<String, Int>(photos.size + 16)
+        var cursor = 0
+        if (showCarousel) {
+            cursor++
+        }
+        if (groupingMode != PhotoGroupingMode.ALL_PHOTOS) {
+            for (group in dateGroups) {
+                cursor++ // date header item
+                for (photo in group.photos) {
+                    map[photo.id] = cursor++
+                }
+            }
+        } else {
+            for (photo in photos) {
+                map[photo.id] = cursor++
+            }
+        }
+        map
+    }
+
+    // Re-anchor scroll position immediately when column count or grouping mode changes
+    LaunchedEffect(columns, groupingMode, photoIdToGridIndex) {
+        val anchorId = pendingAnchorPhotoId ?: return@LaunchedEffect
+        val newPhotoIndex = photoIdToGridIndex[anchorId]
+        pendingAnchorPhotoId = null
+        if (newPhotoIndex != null) {
+            val estTileSizePx = (gridWidthPx.toFloat() / columns.coerceAtLeast(1)).coerceAtLeast(48f)
+            val rowsAboveAnchor = ((pendingAnchorViewportY - topContentPaddingPx) / estTileSizePx)
+                .roundToInt()
+                .coerceAtLeast(0)
+            val targetIndex = (newPhotoIndex - rowsAboveAnchor * columns).coerceAtLeast(0)
+            gridState.scrollToItem(index = targetIndex, scrollOffset = 0)
+        }
+    }
+
     val spacing = when {
         columns == 1 -> 8.dp
         columns == 2 -> 4.dp
@@ -742,50 +815,82 @@ private fun PinchZoomTimelineGrid(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onSizeChanged { size ->
+                gridWidthPx = size.width
+                gridHeightPx = size.height
+            }
             .pointerInput(Unit) {
+                val logStepRatio = ln(1.28f)
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     var pinchDetected = false
-                    var accumScale = 1f
+                    var totalZoom = 1f
+                    var startStepIdx = 0
+                    var activeStepIdx = 0
 
                     do {
                         val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                         val pressedCount = event.changes.count { it.pressed }
                         if (pressedCount >= 2) {
-                            pinchDetected = true
-                            isActivelyPinching = true
-                            showZoomHud = true
+                            val steps = currentStepsState
+                            if (!pinchDetected) {
+                                pinchDetected = true
+                                isActivelyPinching = true
+                                showZoomHud = true
+                                startStepIdx = steps.indexOf(currentColumnsState).let { idx ->
+                                    if (idx >= 0) idx else steps.indexOfFirst { c -> c >= currentColumnsState }.coerceAtLeast(0)
+                                }
+                                activeStepIdx = startStepIdx
+                            }
+
+                            val centroid = event.calculateCentroid(useCurrent = true)
+                            if (centroid.y.isFinite() && gridHeightPx > 0) {
+                                pinchPivotYFraction = (centroid.y / gridHeightPx.toFloat()).coerceIn(0.15f, 0.85f)
+                            }
 
                             val zoomChange = event.calculateZoom()
-                            if (zoomChange != 1f) {
-                                accumScale = (accumScale * zoomChange).coerceIn(0.65f, 1.55f)
-                                rawPinchFeedbackScale = (0.93f + (accumScale - 0.65f) * (0.14f / 0.90f))
-                                    .coerceIn(0.93f, 1.07f)
+                            if (zoomChange.isFinite() && zoomChange > 0f && zoomChange != 1f) {
+                                totalZoom = (totalZoom * zoomChange).coerceIn(0.10f, 10.0f)
+                                val continuousStep = (startStepIdx.toFloat() - ln(totalZoom) / logStepRatio)
+                                    .coerceIn(-0.45f, steps.lastIndex.toFloat() + 0.45f)
 
-                                val steps = currentStepsState
-                                val currentIdx = steps.indexOf(currentColumnsState).let {
-                                    if (it >= 0) it else steps.indexOfFirst { c -> c >= currentColumnsState }.coerceAtLeast(0)
+                                // Hysteresis prevents rapid jitter when fingers pause near a threshold
+                                var nextStepIdx = activeStepIdx
+                                while (nextStepIdx < steps.lastIndex && continuousStep >= nextStepIdx + 0.56f) {
+                                    nextStepIdx++
+                                }
+                                while (nextStepIdx > 0 && continuousStep <= nextStepIdx - 0.56f) {
+                                    nextStepIdx--
                                 }
 
-                                if (accumScale >= 1.20f) {
-                                    if (currentIdx > 0) {
-                                        onColumnsChangeState(steps[currentIdx - 1])
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (nextStepIdx != activeStepIdx) {
+                                    val targetCentroidY = if (centroid.y.isFinite()) centroid.y else gridHeightPx * 0.5f
+                                    val anchorItem = gridState.layoutInfo.visibleItemsInfo
+                                        .filter { info ->
+                                            val k = info.key as? String
+                                            k != null &&
+                                                k != "memories_carousel_header" &&
+                                                !k.startsWith("date_header_")
+                                        }
+                                        .minByOrNull { info ->
+                                            val itemCenterY = info.offset.y + info.size.height * 0.5f
+                                            abs(itemCenterY - targetCentroidY)
+                                        }
+                                    if (anchorItem != null) {
+                                        pendingAnchorPhotoId = anchorItem.key as? String
+                                        pendingAnchorViewportY = anchorItem.offset.y.toFloat()
                                     }
-                                    accumScale = 1f
-                                    rawPinchFeedbackScale = 1f
-                                } else if (accumScale <= 0.83f) {
-                                    if (currentIdx < steps.lastIndex) {
-                                        onColumnsChangeState(steps[currentIdx + 1])
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    accumScale = 1f
-                                    rawPinchFeedbackScale = 1f
+
+                                    activeStepIdx = nextStepIdx
+                                    onLiveColumnsChangeState(steps[nextStepIdx])
                                 }
+
+                                val stepFraction = (continuousStep - activeStepIdx.toFloat()).coerceIn(-0.56f, 0.56f)
+                                rawPinchFeedbackScale = (1f - stepFraction * 0.085f).coerceIn(0.945f, 1.055f)
                             }
                             event.changes.forEach { it.consume() }
                         } else if (pinchDetected) {
-                            // Wait cleanly until remaining finger lifts without jumping scroll
+                            // Hold cleanly until remaining finger lifts so grid doesn't scroll-jump
                             event.changes.forEach { it.consume() }
                         }
                     } while (event.changes.any { it.pressed })
@@ -793,17 +898,20 @@ private fun PinchZoomTimelineGrid(
                     if (pinchDetected) {
                         isActivelyPinching = false
                         rawPinchFeedbackScale = 1f
+                        onCommitColumnsState(currentColumnsState)
                     }
                 }
             }
     ) {
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(columns),
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     scaleX = animatedGridScale
                     scaleY = animatedGridScale
+                    transformOrigin = TransformOrigin(0.5f, pinchPivotYFraction)
                 }
                 .testTag("photo_grid_${columns}col"),
             contentPadding = PaddingValues(
@@ -846,7 +954,15 @@ private fun PinchZoomTimelineGrid(
                             isSelectionMode = isSelectionMode,
                             isSelected = photo.id in selectedPhotoIds,
                             onPhotoClick = onPhotoClick,
-                            onPhotoLongClick = onPhotoLongClick
+                            onPhotoLongClick = onPhotoLongClick,
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(durationMillis = 120),
+                                fadeOutSpec = tween(durationMillis = 120),
+                                placementSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = 440f
+                                )
+                            )
                         )
                     }
                 }
@@ -859,7 +975,15 @@ private fun PinchZoomTimelineGrid(
                         isSelectionMode = isSelectionMode,
                         isSelected = photo.id in selectedPhotoIds,
                         onPhotoClick = onPhotoClick,
-                        onPhotoLongClick = onPhotoLongClick
+                        onPhotoLongClick = onPhotoLongClick,
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = tween(durationMillis = 120),
+                            fadeOutSpec = tween(durationMillis = 120),
+                            placementSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = 440f
+                            )
+                        )
                     )
                 }
             }
@@ -867,8 +991,8 @@ private fun PinchZoomTimelineGrid(
 
         AnimatedVisibility(
             visible = showZoomHud,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(animationSpec = tween(120)),
+            exit = fadeOut(animationSpec = tween(200)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = topContentPadding + 10.dp)
@@ -997,19 +1121,17 @@ private fun SelectableSquareTile(
     isSelectionMode: Boolean,
     isSelected: Boolean,
     onPhotoClick: (PhotoItem) -> Unit,
-    onPhotoLongClick: (PhotoItem) -> Unit
+    onPhotoLongClick: (PhotoItem) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val tileScale by animateFloatAsState(
         targetValue = if (isSelected) 0.88f else 1f,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f),
         label = "tileSelectionScale"
     )
-    val decodeTargetPx = when {
-        columns <= 1 -> 1080
-        columns == 2 -> 640
-        columns <= 4 -> 420
-        else -> 220
-    }
+    // Stable cache key & decode size for multi-column grids prevents Coil re-decoding flicker during pinch zoom
+    val decodeTargetPx = if (columns <= 1) 960 else 384
+    val gridCacheKey = if (columns <= 1) "${photo.id}_lg" else "${photo.id}_grid"
     val tileRatio = if (columns == 1) photo.aspectRatioHint else 1f
     val cornerDp = when {
         isSelected -> 12.dp
@@ -1018,7 +1140,7 @@ private fun SelectableSquareTile(
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .aspectRatio(tileRatio)
             .clip(RoundedCornerShape(cornerDp))
@@ -1038,7 +1160,9 @@ private fun SelectableSquareTile(
         AsyncImage(
             model = ImageRequest.Builder(context)
                 .data(photo.uri)
-                .crossfade(true)
+                .memoryCacheKey(gridCacheKey)
+                .placeholderMemoryCacheKey("${photo.id}_grid")
+                .crossfade(false)
                 .size(decodeTargetPx)
                 .build(),
             contentDescription = photo.displayName,
