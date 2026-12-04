@@ -1,0 +1,135 @@
+package com.example.data
+
+import android.net.Uri
+import androidx.annotation.StringRes
+import com.example.R
+
+enum class GalleryViewMode(@StringRes val labelRes: Int) {
+    GRID_STANDARD(R.string.view_grid_standard),
+    GRID_COMPACT(R.string.view_grid_compact),
+    GRID_COMFORTABLE(R.string.view_grid_comfortable),
+    MASONRY(R.string.view_masonry),
+    LIST(R.string.view_list)
+}
+
+enum class SortOrder(@StringRes val labelRes: Int) {
+    NEWEST(R.string.sort_newest),
+    OLDEST(R.string.sort_oldest),
+    NAME_ASC(R.string.sort_name_asc),
+    NAME_DESC(R.string.sort_name_desc),
+    SIZE_DESC(R.string.sort_size_desc),
+    SIZE_ASC(R.string.sort_size_asc)
+}
+
+enum class PhotoSource {
+    CAMERA_FOLDER_SAF,
+    MEDIA_STORE_CAMERA,
+    PHOTO_PICKER
+}
+
+enum class MainDestination(@StringRes val labelRes: Int) {
+    GALLERY(R.string.nav_gallery),
+    FOLDERS(R.string.nav_folders),
+    SCANNER(R.string.nav_scanner)
+}
+
+data class PhotoItem(
+    val id: String,
+    val uri: Uri,
+    val displayName: String,
+    val folderPath: String,
+    val folderName: String,
+    val sizeBytes: Long,
+    val dateModifiedMillis: Long,
+    val mimeType: String,
+    val width: Int = 0,
+    val height: Int = 0,
+    val source: PhotoSource
+) {
+    val aspectRatioHint: Float
+        get() = if (width > 0 && height > 0) {
+            (width.toFloat() / height.toFloat()).coerceIn(0.62f, 1.65f)
+        } else {
+            // Deterministic editorial ratio variation for masonry when dimensions aren't indexed yet
+            val ratios = floatArrayOf(0.78f, 1.0f, 1.25f, 0.85f, 1.15f, 0.72f)
+            ratios[(displayName.hashCode().and(Int.MAX_VALUE)) % ratios.size]
+        }
+}
+
+data class ScannedFolder(
+    val path: String,
+    val name: String,
+    val photoCount: Int,
+    val totalSizeBytes: Long,
+    val coverUri: Uri?,
+    val lastModifiedMillis: Long,
+    val isDefaultCameraRoot: Boolean,
+    val isSubfolderOfCamera: Boolean
+)
+
+data class ConnectedTreeRoot(
+    val uriString: String,
+    val displayPath: String,
+    val isDefaultCamera: Boolean,
+    val isPermissionValid: Boolean
+)
+
+data class ScanProgress(
+    val isScanning: Boolean = false,
+    val currentFolder: String = "",
+    val foldersScanned: Int = 0,
+    val photosFound: Int = 0,
+    val lastScanTimestampMillis: Long = 0L,
+    val lastScanDurationMs: Long = 0L
+)
+
+data class PhotoExifDetails(
+    val width: Int = 0,
+    val height: Int = 0,
+    val cameraMake: String? = null,
+    val cameraModel: String? = null,
+    val fNumber: String? = null,
+    val exposureTime: String? = null,
+    val iso: String? = null,
+    val focalLength: String? = null,
+    val dateTaken: String? = null
+) {
+    val hasCameraData: Boolean
+        get() = !cameraMake.isNullOrBlank() ||
+            !cameraModel.isNullOrBlank() ||
+            !fNumber.isNullOrBlank() ||
+            !exposureTime.isNullOrBlank() ||
+            !iso.isNullOrBlank() ||
+            !focalLength.isNullOrBlank()
+
+    val formattedCamera: String?
+        get() {
+            val make = cameraMake?.trim().orEmpty()
+            val model = cameraModel?.trim().orEmpty()
+            return when {
+                model.isBlank() && make.isBlank() -> null
+                make.isNotBlank() && model.startsWith(make, ignoreCase = true) -> model
+                make.isNotBlank() && model.isNotBlank() -> "$make $model"
+                else -> model.ifBlank { make }
+            }
+        }
+
+    val formattedExposureLine: String?
+        get() {
+            val parts = buildList {
+                focalLength?.let { add(it) }
+                fNumber?.let { add(it) }
+                exposureTime?.let { add(it) }
+                iso?.let { add("ISO $it") }
+            }
+            return parts.takeIf { it.isNotEmpty() }?.joinToString("  •  ")
+        }
+}
+
+data class ScanResult(
+    val photos: List<PhotoItem>,
+    val folders: List<ScannedFolder>,
+    val roots: List<ConnectedTreeRoot>,
+    val foldersScannedCount: Int,
+    val durationMs: Long
+)

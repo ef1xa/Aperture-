@@ -1,0 +1,77 @@
+<resources>
+    <string name="app_name">Aperture</string>
+
+    <!-- Navigation -->
+    <string name="nav_gallery">Photos</string>
+    <string name="nav_folders">Collections</string>
+    <string name="nav_scanner">Scanner</string>
+
+    <!-- View Modes -->
+    <string name="view_mode_title">Layout</string>
+    <string name="view_grid_standard">Day</string>
+    <string name="view_grid_compact">Month</string>
+    <string name="view_grid_comfortable">Comfortable</string>
+    <string name="view_masonry">Masonry</string>
+    <string name="view_list">List</string>
+
+    <!-- Sort Modes -->
+    <string name="sort_title">Sort Photos</string>
+    <string name="sort_newest">Newest first</string>
+    <string name="sort_oldest">Oldest first</string>
+    <string name="sort_name_asc">Name (A–Z)</string>
+    <string name="sort_name_desc">Name (Z–A)</string>
+    <string name="sort_size_desc">Largest first</string>
+    <string name="sort_size_asc">Smallest first</string>
+
+    <!-- Actions & Controls -->
+    <string name="action_rescan">Scan DCIM/Camera</string>
+    <string name="action_connect_camera_folder">Connect DCIM/Camera Folder</string>
+    <string name="action_add_folder">Add Another Folder</string>
+    <string name="action_pick_photos">Import Photos</string>
+    <string name="action_take_photo">Capture to Camera Folder</string>
+    <string name="action_search">Search photos or folders…</string>
+    <string name="action_clear_search">Clear search</string>
+    <string name="action_close">Close</string>
+    <string name="action_back">Back</string>
+    <string name="action_share">Share photo</string>
+    <string name="action_details">Photo details</string>
+    <string name="action_toggle_theme">Switch light/dark theme</string>
+    <string name="action_remove_folder">Disconnect folder</string>
+
+    <!-- Scanner & Folders -->
+    <string name="default_camera_path">DCIM/Camera</string>
+    <string name="all_camera_folder">All Camera</string>
+    <string name="scanner_title">Camera Folder Scanner</string>
+    <string name="scanner_subtitle">Monitors DCIM/Camera and recursively discovers nested photo folders.</string>
+    <string name="scanner_include_subfolders">Scan nested subfolders</string>
+    <string name="scanner_include_subfolders_desc">Recursively traverse directories inside DCIM/Camera</string>
+    <string name="scanner_connected_sources">Connected Scan Roots</string>
+    <string name="scanner_discovered_folders">Discovered Subfolders</string>
+    <string name="scanner_no_root_title">Connect Default Camera Folder</string>
+    <string name="scanner_no_root_body">Grant one-time folder access to DCIM/Camera to scan all camera photos and nested subfolders automatically—no broad storage permissions needed.</string>
+    <string name="empty_folder_title">No photos found here</string>
+    <string name="empty_folder_body">Capture a new photo directly into DCIM/Camera, connect your Camera folder, or import images via the Android Photo Picker.</string>
+    <string name="scanning_in_progress">Scanning %1$s…</string>
+
+    <!-- Details Sheet -->
+    <string name="details_title">Photo Metadata</string>
+    <string name="details_file_info">File Information</string>
+    <string name="details_camera_info">Camera &amp; Exposure</string>
+    <string name="details_filename">Filename</string>
+    <string name="details_folder">Folder Path</string>
+    <string name="details_date">Captured / Modified</string>
+    <string name="details_dimensions">Resolution</string>
+    <string name="details_size">File Size</string>
+    <string name="details_type">Format</string>
+    <string name="details_camera">Camera</string>
+    <string name="details_lens_settings">Exposure</string>
+    <string name="details_no_exif">No EXIF camera data embedded in this file.</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_hero_banner">Editorial camera lens and contact sheet artwork</string>
+    <string name="cd_view_mode">Change gallery view layout</string>
+    <string name="cd_sort">Change sort order</string>
+    <string name="cd_rescan">Rescan camera folder</string>
+    <string name="cd_search">Toggle search</string>
+    <string name="cd_folder_icon">Photo folder</string>
+</resources>

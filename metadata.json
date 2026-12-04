@@ -1,0 +1,6 @@
+{
+  "name": "Aperture",
+  "description": "Editorial photo gallery with grid, masonry, and list views, DCIM/Camera folder scanning, and automated APK build workflow.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,403 @@
+package com.example.viewmodel
+
+import android.app.Application
+import android.content.Intent
+import android.database.ContentObserver
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.CameraFolderScanner
+import com.example.data.ConnectedTreeRoot
+import com.example.data.GalleryPreferences
+import com.example.data.GalleryPreferencesRepository
+import com.example.data.GalleryViewMode
+import com.example.data.MainDestination
+import com.example.data.PhotoExifDetails
+import com.example.data.PhotoItem
+import com.example.data.ScanProgress
+import com.example.data.ScannedFolder
+import com.example.data.SortOrder
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class GalleryUiState(
+    val destination: MainDestination = MainDestination.GALLERY,
+    val viewMode: GalleryViewMode = GalleryViewMode.GRID_STANDARD,
+    val sortOrder: SortOrder = SortOrder.NEWEST,
+    val includeSubfolders: Boolean = true,
+    val darkTheme: Boolean = false,
+    val allPhotos: List<PhotoItem> = emptyList(),
+    val visiblePhotos: List<PhotoItem> = emptyList(),
+    val scannedFolders: List<ScannedFolder> = emptyList(),
+    val connectedRoots: List<ConnectedTreeRoot> = emptyList(),
+    val selectedFolderPath: String? = null,
+    val searchQuery: String = "",
+    val isSearchActive: Boolean = false,
+    val scanProgress: ScanProgress = ScanProgress(),
+    val activeViewerPhotoId: String? = null,
+    val inspectedExif: PhotoExifDetails? = null,
+    val isLoadingExif: Boolean = false,
+    val statusBannerMessage: String? = null
+) {
+    val hasDefaultCameraConnected: Boolean
+        get() = connectedRoots.any { it.isDefaultCamera && it.isPermissionValid }
+
+    val cameraSubfoldersCount: Int
+        get() = scannedFolders.count { it.isSubfolderOfCamera }
+
+    val totalSizeBytes: Long
+        get() = allPhotos.sumOf { it.sizeBytes }
+}
+
+private data class InternalState(
+    val destination: MainDestination = MainDestination.GALLERY,
+    val allPhotos: List<PhotoItem> = emptyList(),
+    val scannedFolders: List<ScannedFolder> = emptyList(),
+    val connectedRoots: List<ConnectedTreeRoot> = emptyList(),
+    val selectedFolderPath: String? = null,
+    val searchQuery: String = "",
+    val isSearchActive: Boolean = false,
+    val scanProgress: ScanProgress = ScanProgress(),
+    val activeViewerPhotoId: String? = null,
+    val inspectedExif: PhotoExifDetails? = null,
+    val isLoadingExif: Boolean = false,
+    val statusBannerMessage: String? = null
+)
+
+class GalleryViewModel(
+    application: Application,
+    private val preferencesRepository: GalleryPreferencesRepository,
+    private val scanner: CameraFolderScanner
+) : AndroidViewModel(application) {
+
+    private val internalState = MutableStateFlow(InternalState())
+    private var latestPreferences = GalleryPreferences()
+    private var scanJob: Job? = null
+    private var pendingCaptureUri: Uri? = null
+
+    private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            triggerRescan()
+        }
+    }
+
+    val uiState: StateFlow<GalleryUiState> = combine(
+        preferencesRepository.preferencesFlow,
+        internalState
+    ) { prefs, state ->
+        val filtered = filterAndSortPhotos(
+            photos = state.allPhotos,
+            selectedFolder = state.selectedFolderPath,
+            searchQuery = state.searchQuery,
+            sortOrder = prefs.sortOrder
+        )
+
+        GalleryUiState(
+            destination = state.destination,
+            viewMode = prefs.viewMode,
+            sortOrder = prefs.sortOrder,
+            includeSubfolders = prefs.includeSubfolders,
+            darkTheme = prefs.darkTheme,
+            allPhotos = state.allPhotos,
+            visiblePhotos = filtered,
+            scannedFolders = state.scannedFolders,
+            connectedRoots = state.connectedRoots,
+            selectedFolderPath = state.selectedFolderPath,
+            searchQuery = state.searchQuery,
+            isSearchActive = state.isSearchActive,
+            scanProgress = state.scanProgress,
+            activeViewerPhotoId = state.activeViewerPhotoId,
+            inspectedExif = state.inspectedExif,
+            isLoadingExif = state.isLoadingExif,
+            statusBannerMessage = state.statusBannerMessage
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = GalleryUiState()
+    )
+
+    init {
+        runCatching {
+            application.contentResolver.registerContentObserver(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                true,
+                mediaObserver
+            )
+        }
+
+        viewModelScope.launch {
+            preferencesRepository.preferencesFlow
+                .distinctUntilChanged { old, new ->
+                    old.includeSubfolders == new.includeSubfolders &&
+                        old.connectedTreeUris == new.connectedTreeUris &&
+                        old.importedPhotoUris == new.importedPhotoUris
+                }
+                .collect { prefs ->
+                    latestPreferences = prefs
+                    triggerRescan(prefs)
+                }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        runCatching {
+            getApplication<Application>().contentResolver.unregisterContentObserver(mediaObserver)
+        }
+    }
+
+    fun selectDestination(destination: MainDestination) {
+        internalState.update { it.copy(destination = destination) }
+    }
+
+    fun setViewMode(mode: GalleryViewMode) {
+        viewModelScope.launch {
+            preferencesRepository.setViewMode(mode)
+        }
+    }
+
+    fun setSortOrder(order: SortOrder) {
+        viewModelScope.launch {
+            preferencesRepository.setSortOrder(order)
+        }
+    }
+
+    fun toggleIncludeSubfolders(include: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setIncludeSubfolders(include)
+        }
+    }
+
+    fun toggleDarkTheme() {
+        viewModelScope.launch {
+            preferencesRepository.setDarkTheme(!uiState.value.darkTheme)
+        }
+    }
+
+    fun selectFolder(folderPath: String?, switchToGallery: Boolean = false) {
+        internalState.update { state ->
+            state.copy(
+                selectedFolderPath = folderPath,
+                destination = if (switchToGallery) MainDestination.GALLERY else state.destination
+            )
+        }
+    }
+
+    fun setSearchActive(active: Boolean) {
+        internalState.update {
+            it.copy(
+                isSearchActive = active,
+                searchQuery = if (!active) "" else it.searchQuery
+            )
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        internalState.update { it.copy(searchQuery = query) }
+    }
+
+    fun openPhotoViewer(photoId: String) {
+        internalState.update {
+            it.copy(
+                activeViewerPhotoId = photoId,
+                inspectedExif = null,
+                isLoadingExif = false
+            )
+        }
+    }
+
+    fun closePhotoViewer() {
+        internalState.update {
+            it.copy(
+                activeViewerPhotoId = null,
+                inspectedExif = null,
+                isLoadingExif = false
+            )
+        }
+    }
+
+    fun loadExifForPhoto(photo: PhotoItem) {
+        viewModelScope.launch {
+            internalState.update { it.copy(isLoadingExif = true, inspectedExif = null) }
+            val exif = scanner.readExifDetails(photo)
+            internalState.update { it.copy(isLoadingExif = false, inspectedExif = exif) }
+        }
+    }
+
+    fun dismissBanner() {
+        internalState.update { it.copy(statusBannerMessage = null) }
+    }
+
+    fun onTreeFolderGranted(treeUri: Uri) {
+        val resolver = getApplication<Application>().contentResolver
+        runCatching {
+            resolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        val decoded = CameraFolderScanner.decodeTreePath(treeUri)
+        viewModelScope.launch {
+            preferencesRepository.addConnectedTreeUri(treeUri.toString())
+            internalState.update {
+                it.copy(statusBannerMessage = "Connected $decoded for folder scanning")
+            }
+        }
+    }
+
+    fun disconnectTreeFolder(uriString: String) {
+        val resolver = getApplication<Application>().contentResolver
+        runCatching {
+            resolver.releasePersistableUriPermission(
+                Uri.parse(uriString),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        viewModelScope.launch {
+            preferencesRepository.removeConnectedTreeUri(uriString)
+            internalState.update {
+                it.copy(
+                    selectedFolderPath = null,
+                    statusBannerMessage = "Disconnected folder source"
+                )
+            }
+        }
+    }
+
+    fun onPhotosImported(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val resolver = getApplication<Application>().contentResolver
+        uris.forEach { uri ->
+            runCatching {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        viewModelScope.launch {
+            preferencesRepository.addImportedPhotoUris(uris.map { it.toString() })
+            internalState.update {
+                it.copy(statusBannerMessage = "Imported ${uris.size} photo${if (uris.size == 1) "" else "s"}")
+            }
+        }
+    }
+
+    fun prepareCameraCaptureUri(): Uri? {
+        val uri = scanner.createCameraCaptureUri()
+        pendingCaptureUri = uri
+        return uri
+    }
+
+    fun onCameraCaptureFinished(success: Boolean) {
+        val uri = pendingCaptureUri
+        pendingCaptureUri = null
+        if (success) {
+            internalState.update {
+                it.copy(statusBannerMessage = "Saved new photo to DCIM/Camera")
+            }
+            triggerRescan()
+        } else if (uri != null) {
+            scanner.deletePendingUriIfEmpty(uri)
+        }
+    }
+
+    fun triggerRescan(overridePrefs: GalleryPreferences? = null) {
+        val prefs = overridePrefs ?: latestPreferences
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch {
+            internalState.update { state ->
+                state.copy(
+                    scanProgress = state.scanProgress.copy(
+                        isScanning = true,
+                        currentFolder = CameraFolderScanner.DEFAULT_CAMERA_RELATIVE_PATH,
+                        foldersScanned = 0,
+                        photosFound = 0
+                    )
+                )
+            }
+
+            val result = scanner.scanAll(
+                connectedTreeUris = prefs.connectedTreeUris,
+                importedPhotoUris = prefs.importedPhotoUris,
+                includeSubfolders = prefs.includeSubfolders,
+                onProgress = { folder, foldersScanned, photosFound ->
+                    internalState.update { state ->
+                        state.copy(
+                            scanProgress = state.scanProgress.copy(
+                                isScanning = true,
+                                currentFolder = folder,
+                                foldersScanned = foldersScanned,
+                                photosFound = photosFound
+                            )
+                        )
+                    }
+                }
+            )
+
+            internalState.update { state ->
+                val validSelectedFolder = state.selectedFolderPath?.takeIf { selected ->
+                    result.folders.any { it.path == selected }
+                }
+                state.copy(
+                    allPhotos = result.photos,
+                    scannedFolders = result.folders,
+                    connectedRoots = result.roots,
+                    selectedFolderPath = validSelectedFolder,
+                    scanProgress = ScanProgress(
+                        isScanning = false,
+                        currentFolder = "",
+                        foldersScanned = result.foldersScannedCount,
+                        photosFound = result.photos.size,
+                        lastScanTimestampMillis = System.currentTimeMillis(),
+                        lastScanDurationMs = result.durationMs
+                    )
+                )
+            }
+        }
+    }
+
+    private fun filterAndSortPhotos(
+        photos: List<PhotoItem>,
+        selectedFolder: String?,
+        searchQuery: String,
+        sortOrder: SortOrder
+    ): List<PhotoItem> {
+        val query = searchQuery.trim().lowercase()
+        val filtered = photos.filter { photo ->
+            val matchesFolder = selectedFolder == null || photo.folderPath == selectedFolder
+            val matchesQuery = query.isEmpty() ||
+                photo.displayName.lowercase().contains(query) ||
+                photo.folderPath.lowercase().contains(query)
+            matchesFolder && matchesQuery
+        }
+
+        return when (sortOrder) {
+            SortOrder.NEWEST -> filtered.sortedByDescending { it.dateModifiedMillis }
+            SortOrder.OLDEST -> filtered.sortedBy { it.dateModifiedMillis }
+            SortOrder.NAME_ASC -> filtered.sortedBy { it.displayName.lowercase() }
+            SortOrder.NAME_DESC -> filtered.sortedByDescending { it.displayName.lowercase() }
+            SortOrder.SIZE_DESC -> filtered.sortedByDescending { it.sizeBytes }
+            SortOrder.SIZE_ASC -> filtered.sortedBy { it.sizeBytes }
+        }
+    }
+
+    class Factory(private val application: Application) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            val prefsRepo = GalleryPreferencesRepository(application)
+            val scanner = CameraFolderScanner(application)
+            return GalleryViewModel(application, prefsRepo, scanner) as T
+        }
+    }
+}

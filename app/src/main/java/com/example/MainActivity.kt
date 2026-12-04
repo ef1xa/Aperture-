@@ -1,0 +1,49 @@
+package com.example
+
+import android.graphics.Color
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.ApertureApp
+import com.example.ui.theme.ApertureTheme
+import com.example.viewmodel.GalleryViewModel
+
+class MainActivity : ComponentActivity() {
+
+    private val galleryViewModel: GalleryViewModel by viewModels {
+        GalleryViewModel.Factory(application)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val uiState by galleryViewModel.uiState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(uiState.darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (uiState.darkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (uiState.darkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                )
+            }
+
+            ApertureTheme(darkTheme = uiState.darkTheme) {
+                ApertureApp(viewModel = galleryViewModel)
+            }
+        }
+    }
+}
