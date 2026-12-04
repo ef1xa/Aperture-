@@ -135,11 +135,18 @@ fun PhotoViewerOverlay(
         pageCount = { photos.size }
     )
 
-    // Keep pager aligned if photos list mutates (e.g., new edited photo added or deleted item removed)
+    // Keep pager aligned only when initialPhotoId changes (e.g., saving an edited copy),
+    // without snapping away from the current page if a swiped-to photo is deleted.
+    var lastScrolledInitialId by remember { mutableStateOf(initialPhotoId) }
     LaunchedEffect(initialPhotoId, photos.size) {
-        val target = photos.indexOfFirst { it.id == initialPhotoId }
-        if (target >= 0 && target != pagerState.currentPage && !pagerState.isScrollInProgress) {
-            pagerState.scrollToPage(target)
+        if (lastScrolledInitialId != initialPhotoId) {
+            val target = photos.indexOfFirst { it.id == initialPhotoId }
+            if (target >= 0) {
+                lastScrolledInitialId = initialPhotoId
+                if (target != pagerState.currentPage && !pagerState.isScrollInProgress) {
+                    pagerState.scrollToPage(target)
+                }
+            }
         }
     }
 

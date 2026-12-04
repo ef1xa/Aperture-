@@ -313,7 +313,7 @@ class RecycleBinManager(private val context: Context) {
             if (movedItems.isNotEmpty()) {
                 synchronized(indexLock) {
                     val current = loadIndexLocked()
-                    persistIndexLocked(movedItems + current)
+                    persistIndexLocked((movedItems + current).distinctBy { it.id })
                 }
                 AppLogger.i(AppLogCategory.MEDIA, TAG, "Moved ${movedItems.size} item(s) to Recycle Bin")
             }
@@ -334,7 +334,7 @@ class RecycleBinManager(private val context: Context) {
             val stagedItems = pendingItems.map { it.stagedItem }
             synchronized(indexLock) {
                 val current = loadIndexLocked()
-                val updated = stagedItems + current
+                val updated = (stagedItems + current).distinctBy { it.id }
                 persistIndexLocked(updated)
                 AppLogger.i(
                     AppLogCategory.MEDIA,
@@ -593,13 +593,18 @@ class RecycleBinManager(private val context: Context) {
 
         val targetRelativePath = sanitizeRestoreRelativePath(item.originalFolderPath, isVideo)
 
+        val effectiveName = item.displayName.ifBlank {
+            if (isVideo) "restored_video.mp4" else "restored_photo.jpg"
+        }
+        val expectedMimePrefix = if (isVideo) "video/" else "image/"
+        val effectiveMime = item.mimeType.takeIf {
+            it.startsWith(expectedMimePrefix, ignoreCase = true)
+        } ?: if (isVideo) "video/mp4" else "image/jpeg"
+
         return runCatching {
             val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, item.displayName)
-                put(
-                    MediaStore.MediaColumns.MIME_TYPE,
-                    item.mimeType.ifBlank { if (isVideo) "video/mp4" else "image/jpeg" }
-                )
+                put(MediaStore.MediaColumns.DISPLAY_NAME, effectiveName)
+                put(MediaStore.MediaColumns.MIME_TYPE, effectiveMime)
                 val effectiveTaken = item.dateTakenMillis?.takeIf { it > 0L } ?: item.dateModifiedMillis.takeIf { it > 0L }
                 if (effectiveTaken != null) {
                     if (isVideo) {

@@ -451,6 +451,7 @@ class GalleryViewModel(
 
     fun onAppResumed() {
         refreshGooglePhotosAvailability()
+        refreshRecycleBin()
         val previousAccess = internalState.value.mediaStorageAccess
         val currentAccess = CameraFolderScanner.getMediaStorageAccess(getApplication())
         if (currentAccess != previousAccess) {

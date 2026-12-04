@@ -54,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,6 +95,12 @@ fun RecycleBinOverlay(
     var inspectedItem by remember { mutableStateOf<TrashedMediaItem?>(null) }
     var pendingPermanentDelete by remember { mutableStateOf<List<TrashedMediaItem>>(emptyList()) }
     var confirmEmptyBin by remember { mutableStateOf(false) }
+
+    LaunchedEffect(trashedItems.isEmpty()) {
+        if (trashedItems.isEmpty()) {
+            isSelectionMode = false
+        }
+    }
 
     val selectedItems = remember(trashedItems, selectedIds) {
         trashedItems.filter { it.id in selectedIds }
@@ -412,6 +419,37 @@ fun RecycleBinOverlay(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
                         )
+                        if (item.isVideo) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.Black.copy(alpha = 0.68f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Videocam,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (item.durationMillis > 0L) {
+                                            "Video • ${Formatters.formatDuration(item.durationMillis)}"
+                                        } else {
+                                            "Video"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -454,7 +492,9 @@ fun RecycleBinOverlay(
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = MaterialTheme.colorScheme.error
                             ),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("recycle_bin_preview_delete_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.DeleteForever,
@@ -471,7 +511,9 @@ fun RecycleBinOverlay(
                                 onRestoreItems(listOf(item))
                             },
                             shape = RoundedCornerShape(50),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("recycle_bin_preview_restore_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.RestoreFromTrash,
@@ -505,7 +547,8 @@ fun RecycleBinOverlay(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
-                    )
+                    ),
+                    modifier = Modifier.testTag("recycle_bin_confirm_perm_delete_button")
                 ) {
                     Text(stringResource(R.string.recycle_bin_delete_forever))
                 }
@@ -534,7 +577,8 @@ fun RecycleBinOverlay(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
-                    )
+                    ),
+                    modifier = Modifier.testTag("recycle_bin_confirm_empty_button")
                 ) {
                     Text(stringResource(R.string.recycle_bin_empty_action))
                 }

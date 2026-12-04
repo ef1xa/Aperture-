@@ -1132,7 +1132,7 @@ private fun LoggerSettingsTab(
                 title = stringResource(R.string.settings_recycle_bin_title),
                 subtitle = stringResource(R.string.settings_recycle_bin_desc),
                 badgeText = if (trashedCount > 0) "$trashedCount item${if (trashedCount == 1) "" else "s"}" else "Empty",
-                badgeHighlighted = false,
+                badgeHighlighted = trashedCount > 0,
                 testTag = "settings_recycle_bin_row",
                 onClick = onOpenRecycleBin
             )

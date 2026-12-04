@@ -81,6 +81,8 @@ import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -169,6 +171,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     var driveBackupTargetPhotos by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var showSearchDropdown by remember { mutableStateOf(false) }
     var activeViewerPhotoId by remember { mutableStateOf<String?>(null) }
+    var viewerUsesAllPhotos by remember { mutableStateOf(false) }
     var editingPhoto by remember { mutableStateOf<PhotoItem?>(null) }
     var photosPendingDeleteConfirm by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var photosPendingVaultConfirm by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
@@ -359,6 +362,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     }
 
     val openInInternalViewer: (PhotoItem) -> Unit = { photo ->
+        viewerUsesAllPhotos = uiState.visiblePhotos.none { it.id == photo.id }
         activeViewerPhotoId = photo.id
     }
 
@@ -413,11 +417,17 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                         ApertureBrandMark(size = 36.dp)
                         Spacer(modifier = Modifier.height(20.dp))
                         dockDestinations.forEach { dest ->
-                            val selected = uiState.destination == dest ||
-                                (dest == MainDestination.GALLERY && uiState.destination == MainDestination.FOLDERS)
+                            val selected = !showPrivateFolderOverlay &&
+                                !showRecycleBinOverlay &&
+                                (uiState.destination == dest ||
+                                    (dest == MainDestination.GALLERY && uiState.destination == MainDestination.FOLDERS))
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { viewModel.selectDestination(dest) },
+                                onClick = {
+                                    showPrivateFolderOverlay = false
+                                    showRecycleBinOverlay = false
+                                    viewModel.selectDestination(dest)
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = destinationIcon(dest, selected),
@@ -435,7 +445,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                         }
                         NavigationRailItem(
                             selected = showPrivateFolderOverlay,
-                            onClick = { showPrivateFolderOverlay = true },
+                            onClick = {
+                                showRecycleBinOverlay = false
+                                showPrivateFolderOverlay = true
+                            },
                             icon = {
                                 Icon(
                                     imageVector = Icons.Filled.Lock,
@@ -449,6 +462,37 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 selectedTextColor = MaterialTheme.colorScheme.onSurface
                             ),
                             modifier = Modifier.testTag("nav_rail_lock")
+                        )
+                        NavigationRailItem(
+                            selected = showRecycleBinOverlay,
+                            onClick = {
+                                showPrivateFolderOverlay = false
+                                viewModel.refreshRecycleBin()
+                                showRecycleBinOverlay = true
+                            },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (uiState.trashedCount > 0) {
+                                            Badge {
+                                                Text(if (uiState.trashedCount > 99) "99+" else "${uiState.trashedCount}")
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = stringResource(R.string.recycle_bin_title)
+                                    )
+                                }
+                            },
+                            label = { Text(stringResource(R.string.action_bin_short)) },
+                            colors = NavigationRailItemDefaults.colors(
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface
+                            ),
+                            modifier = Modifier.testTag("nav_rail_recycle_bin")
                         )
                     }
                 }
@@ -680,8 +724,22 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                             FloatingBottomDockContainer(
                                 uiState = uiState,
                                 dockDestinations = dockDestinations,
-                                onSelectDestination = { viewModel.selectDestination(it) },
-                                onOpenPrivateVault = { showPrivateFolderOverlay = true },
+                                isPrivateVaultOpen = showPrivateFolderOverlay,
+                                isRecycleBinOpen = showRecycleBinOverlay,
+                                onSelectDestination = {
+                                    showPrivateFolderOverlay = false
+                                    showRecycleBinOverlay = false
+                                    viewModel.selectDestination(it)
+                                },
+                                onOpenPrivateVault = {
+                                    showRecycleBinOverlay = false
+                                    showPrivateFolderOverlay = true
+                                },
+                                onOpenRecycleBin = {
+                                    showPrivateFolderOverlay = false
+                                    viewModel.refreshRecycleBin()
+                                    showRecycleBinOverlay = true
+                                },
                                 onLaunchCamera = launchStockCamera,
                                 onLockSelected = {
                                     if (uiState.selectedPhotos.isNotEmpty()) {
@@ -857,12 +915,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
 
         val viewerPhotoId = activeViewerPhotoId
         if (viewerPhotoId != null) {
-            val viewerPhotos = remember(uiState.visiblePhotos, uiState.allPhotos, viewerPhotoId) {
-                if (uiState.visiblePhotos.any { it.id == viewerPhotoId }) {
-                    uiState.visiblePhotos
-                } else {
-                    uiState.allPhotos
-                }
+            val viewerPhotos = remember(uiState.visiblePhotos, uiState.allPhotos, viewerUsesAllPhotos) {
+                if (viewerUsesAllPhotos) uiState.allPhotos else uiState.visiblePhotos
             }
             PhotoViewerOverlay(
                 photos = viewerPhotos,
@@ -1202,8 +1256,11 @@ fun ApertureApp(viewModel: GalleryViewModel) {
 private fun FloatingBottomDockContainer(
     uiState: GalleryUiState,
     dockDestinations: List<MainDestination>,
+    isPrivateVaultOpen: Boolean,
+    isRecycleBinOpen: Boolean,
     onSelectDestination: (MainDestination) -> Unit,
     onOpenPrivateVault: () -> Unit,
+    onOpenRecycleBin: () -> Unit,
     onLaunchCamera: () -> Unit,
     onLockSelected: () -> Unit,
     onExportGooglePhotos: () -> Unit,
@@ -1401,10 +1458,12 @@ private fun FloatingBottomDockContainer(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 dockDestinations.forEach { dest ->
-                                    val selected = uiState.destination == dest ||
-                                        (dest == MainDestination.GALLERY && uiState.destination == MainDestination.FOLDERS)
+                                    val selected = !isPrivateVaultOpen &&
+                                        !isRecycleBinOpen &&
+                                        (uiState.destination == dest ||
+                                            (dest == MainDestination.GALLERY && uiState.destination == MainDestination.FOLDERS))
                                     val tabWeight = when (dest) {
-                                        MainDestination.GALLERY -> 1.15f
+                                        MainDestination.GALLERY -> 1.08f
                                         MainDestination.FOLDERS -> 1.0f
                                     }
                                     Surface(
@@ -1428,7 +1487,7 @@ private fun FloatingBottomDockContainer(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(horizontal = 8.dp),
+                                                .padding(horizontal = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center
                                         ) {
@@ -1437,7 +1496,7 @@ private fun FloatingBottomDockContainer(
                                                 contentDescription = stringResource(dest.labelRes),
                                                 modifier = Modifier.size(18.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = stringResource(dest.labelRes),
                                                 style = MaterialTheme.typography.labelLarge,
@@ -1452,8 +1511,16 @@ private fun FloatingBottomDockContainer(
                                 Surface(
                                     onClick = onOpenPrivateVault,
                                     shape = RoundedCornerShape(24.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isPrivateVaultOpen) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    contentColor = if (isPrivateVaultOpen) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     modifier = Modifier
                                         .weight(0.92f)
                                         .height(48.dp)
@@ -1462,19 +1529,81 @@ private fun FloatingBottomDockContainer(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .padding(horizontal = 8.dp),
+                                            .padding(horizontal = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.Lock,
                                             contentDescription = stringResource(R.string.action_lock_short),
-                                            tint = MaterialTheme.colorScheme.primary,
+                                            tint = if (isPrivateVaultOpen) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
                                             modifier = Modifier.size(18.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = stringResource(R.string.action_lock_short),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = onOpenRecycleBin,
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = if (isRecycleBinOpen) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    contentColor = if (isRecycleBinOpen) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier
+                                        .weight(0.96f)
+                                        .height(48.dp)
+                                        .testTag("nav_tab_recycle_bin")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        BadgedBox(
+                                            badge = {
+                                                if (uiState.trashedCount > 0) {
+                                                    Badge {
+                                                        Text(
+                                                            if (uiState.trashedCount > 99) "99+" else "${uiState.trashedCount}"
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.DeleteOutline,
+                                                contentDescription = stringResource(R.string.recycle_bin_title),
+                                                tint = if (isRecycleBinOpen) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.error
+                                                },
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.action_bin_short),
                                             style = MaterialTheme.typography.labelLarge,
                                             maxLines = 1,
                                             softWrap = false,

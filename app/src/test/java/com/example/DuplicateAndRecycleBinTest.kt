@@ -292,4 +292,60 @@ class DuplicateAndRecycleBinTest {
         )
         assertEquals("DCIM/Camera", driveFile.originalFolder)
     }
+
+    @Test
+    fun `recycle bin boundary cases handle exact 30 day cutoff, video metadata, and cloud items`() {
+        val now = 1_765_000_000_000L
+        val dayMs = RecycleBinCodec.MILLIS_PER_DAY
+        val exactCutoff = now - RecycleBinCodec.DEFAULT_RETENTION_DAYS * dayMs
+
+        val cutoffItem = TrashedMediaItem(
+            id = "cutoff_video",
+            displayName = "VID_CUTOFF.mp4",
+            originalFolderPath = "Movies/Clips",
+            originalUriString = "content://media/external/video/media/99",
+            originalSource = PhotoSource.MEDIA_STORE_CAMERA,
+            mimeType = "video/mp4",
+            mediaType = MediaType.VIDEO,
+            sizeBytes = 24_000_000L,
+            width = 1920,
+            height = 1080,
+            durationMillis = 42_500L,
+            dateTakenMillis = now - 40 * dayMs,
+            dateModifiedMillis = now - 40 * dayMs,
+            trashedAtMillis = exactCutoff,
+            stagedFileName = "staged_cutoff.mp4",
+            stagedUriString = "content://com.example.fileprovider/recycle_bin/staged_cutoff.mp4"
+        )
+
+        val almostExpiredVideo = cutoffItem.copy(
+            id = "video_1d_left",
+            trashedAtMillis = exactCutoff + 1_000L,
+            stagedFileName = "staged_1d.mp4"
+        )
+
+        val futureSkewPhoto = cutoffItem.copy(
+            id = "future_gp",
+            displayName = "GP_PHOTO.jpg",
+            originalSource = PhotoSource.GOOGLE_PHOTOS,
+            mimeType = "image/jpeg",
+            mediaType = MediaType.PHOTO,
+            durationMillis = 0L,
+            trashedAtMillis = now + 5_000L,
+            stagedFileName = "staged_gp.jpg"
+        )
+
+        assertTrue(cutoffItem.isVideo)
+        assertFalse(futureSkewPhoto.isVideo)
+        assertEquals(0, cutoffItem.remainingRetentionDays(nowMillis = now))
+        assertEquals(1, almostExpiredVideo.remainingRetentionDays(nowMillis = now))
+        assertEquals(30, futureSkewPhoto.remainingRetentionDays(nowMillis = now))
+
+        val (active, expired) = RecycleBinCodec.filterExpired(
+            items = listOf(cutoffItem, almostExpiredVideo, futureSkewPhoto),
+            nowMillis = now
+        )
+        assertEquals(listOf("video_1d_left", "future_gp"), active.map { it.id })
+        assertEquals(listOf("cutoff_video"), expired.map { it.id })
+    }
 }

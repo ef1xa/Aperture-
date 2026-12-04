@@ -68,6 +68,7 @@
 
     <!-- Recycle Bin -->
     <string name="recycle_bin_title">Recycle Bin</string>
+    <string name="action_bin_short">Bin</string>
     <string name="recycle_bin_restore">Restore</string>
     <string name="recycle_bin_delete_forever">Delete Forever</string>
     <string name="recycle_bin_delete_short">Delete</string>
