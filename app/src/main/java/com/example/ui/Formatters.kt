@@ -1,7 +1,10 @@
 package com.example.ui
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.provider.MediaStore
 import com.example.data.PhotoItem
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -272,6 +275,82 @@ object Formatters {
             )
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webDirectionsUri)) }
         }
+    }
+
+    fun openInSystemMediaViewer(context: Context, photo: PhotoItem): Boolean {
+        val fallbackMime = if (photo.isVideo) "video/*" else "image/*"
+        val effectiveMime = photo.mimeType.ifBlank { fallbackMime }
+
+        fun buildBaseIntent(targetPackage: String? = null): Intent {
+            return Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(photo.uri, effectiveMime)
+                clipData = ClipData.newRawUri(photo.displayName, photo.uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (targetPackage != null) {
+                    setPackage(targetPackage)
+                }
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+        }
+
+        val pm = context.packageManager
+        val probe = buildBaseIntent()
+        val handlers = runCatching {
+            pm.queryIntentActivities(probe, 0)
+                .mapNotNull { it.activityInfo?.packageName }
+                .filter { it != context.packageName }
+                .distinct()
+        }.getOrDefault(emptyList())
+
+        // Let system default handle when no self-match exists, otherwise route to a system/external gallery or player
+        val defaultResolve = runCatching { pm.resolveActivity(probe, 0) }.getOrNull()
+        val defaultPkg = defaultResolve?.activityInfo?.packageName
+        if (defaultPkg != null && defaultPkg != context.packageName && defaultPkg != "android") {
+            val openedDefault = runCatching {
+                context.startActivity(buildBaseIntent(defaultPkg))
+                true
+            }.getOrDefault(false)
+            if (openedDefault) return true
+        }
+
+        if (handlers.size == 1) {
+            val openedSingle = runCatching {
+                context.startActivity(buildBaseIntent(handlers.first()))
+                true
+            }.getOrDefault(false)
+            if (openedSingle) return true
+        }
+
+        val genericOpened = runCatching {
+            val chooser = Intent.createChooser(buildBaseIntent(), photo.displayName).apply {
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+
+        return genericOpened
+    }
+
+    fun openPhoneCameraApp(context: Context, videoMode: Boolean): Boolean {
+        val action = if (videoMode) {
+            MediaStore.INTENT_ACTION_VIDEO_CAMERA
+        } else {
+            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
+        }
+        val intent = Intent(action).apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
     }
 
     fun formatFullDateTime(millis: Long): String {

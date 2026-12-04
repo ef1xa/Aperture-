@@ -54,10 +54,10 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.FolderCopy
-import androidx.compose.material.icons.filled.HdrOn
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -95,6 +95,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -119,10 +120,15 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsAndLoggerOverlay(
     darkTheme: Boolean,
-    hdrViewingEnabled: Boolean,
     includeSubfolders: Boolean,
     smartQualityFilter: Boolean = true,
     filteredLowQualityCount: Int = 0,
+    photoCount: Int = 0,
+    videoCount: Int = 0,
+    foldersCount: Int = 0,
+    totalSizeBytes: Long = 0L,
+    hasPhoneStorageConnected: Boolean = false,
+    hasDefaultCameraConnected: Boolean = false,
     loggerConfig: LoggerConfig,
     isGooglePhotosInstalled: Boolean = false,
     googlePhotosCount: Int = 0,
@@ -133,7 +139,6 @@ fun SettingsAndLoggerOverlay(
     skipDuplicatesOnGooglePhotos: Boolean = true,
     autoSyncGooglePhotosCheck: Boolean = true,
     onToggleDarkTheme: () -> Unit,
-    onToggleHdrViewing: () -> Unit,
     onToggleIncludeSubfolders: (Boolean) -> Unit,
     onToggleSmartQualityFilter: (Boolean) -> Unit = {},
     onToggleKeepHigherQuality: (Boolean) -> Unit = {},
@@ -142,6 +147,7 @@ fun SettingsAndLoggerOverlay(
     onUpdateLoggerConfig: (LoggerConfig) -> Unit,
     onClearLogs: () -> Unit,
     onEmitTestLog: () -> Unit,
+    onOpenScanner: () -> Unit = {},
     onOpenGooglePhotosSync: () -> Unit = {},
     onOpenDuplicateCheck: () -> Unit = {},
     onOpenRecycleBin: () -> Unit = {},
@@ -286,10 +292,15 @@ fun SettingsAndLoggerOverlay(
             if (selectedTab == 0) {
                 LoggerSettingsTab(
                     darkTheme = darkTheme,
-                    hdrViewingEnabled = hdrViewingEnabled,
                     includeSubfolders = includeSubfolders,
                     smartQualityFilter = smartQualityFilter,
                     filteredLowQualityCount = filteredLowQualityCount,
+                    photoCount = photoCount,
+                    videoCount = videoCount,
+                    foldersCount = foldersCount,
+                    totalSizeBytes = totalSizeBytes,
+                    hasPhoneStorageConnected = hasPhoneStorageConnected,
+                    hasDefaultCameraConnected = hasDefaultCameraConnected,
                     loggerConfig = loggerConfig,
                     isGooglePhotosInstalled = isGooglePhotosInstalled,
                     googlePhotosCount = googlePhotosCount,
@@ -302,7 +313,6 @@ fun SettingsAndLoggerOverlay(
                     totalEntries = logEntries.size,
                     logFileSizeBytes = logFileSizeBytes,
                     onToggleDarkTheme = onToggleDarkTheme,
-                    onToggleHdrViewing = onToggleHdrViewing,
                     onToggleIncludeSubfolders = onToggleIncludeSubfolders,
                     onToggleSmartQualityFilter = onToggleSmartQualityFilter,
                     onToggleKeepHigherQuality = onToggleKeepHigherQuality,
@@ -323,6 +333,7 @@ fun SettingsAndLoggerOverlay(
                             snackbarHostState.showSnackbar("Cleared all app logs")
                         }
                     },
+                    onOpenScanner = onOpenScanner,
                     onOpenGooglePhotosSync = onOpenGooglePhotosSync,
                     onOpenDuplicateCheck = onOpenDuplicateCheck,
                     onOpenRecycleBin = onOpenRecycleBin,
@@ -351,10 +362,15 @@ fun SettingsAndLoggerOverlay(
 @Composable
 private fun LoggerSettingsTab(
     darkTheme: Boolean,
-    hdrViewingEnabled: Boolean,
     includeSubfolders: Boolean,
     smartQualityFilter: Boolean,
     filteredLowQualityCount: Int,
+    photoCount: Int,
+    videoCount: Int,
+    foldersCount: Int,
+    totalSizeBytes: Long,
+    hasPhoneStorageConnected: Boolean,
+    hasDefaultCameraConnected: Boolean,
     loggerConfig: LoggerConfig,
     isGooglePhotosInstalled: Boolean,
     googlePhotosCount: Int,
@@ -367,7 +383,6 @@ private fun LoggerSettingsTab(
     totalEntries: Int,
     logFileSizeBytes: Long,
     onToggleDarkTheme: () -> Unit,
-    onToggleHdrViewing: () -> Unit,
     onToggleIncludeSubfolders: (Boolean) -> Unit,
     onToggleSmartQualityFilter: (Boolean) -> Unit,
     onToggleKeepHigherQuality: (Boolean) -> Unit,
@@ -378,6 +393,7 @@ private fun LoggerSettingsTab(
     onEmitTestLog: () -> Unit,
     onExportLogs: () -> Unit,
     onClearLogs: () -> Unit,
+    onOpenScanner: () -> Unit,
     onOpenGooglePhotosSync: () -> Unit,
     onOpenDuplicateCheck: () -> Unit,
     onOpenRecycleBin: () -> Unit,
@@ -396,38 +412,41 @@ private fun LoggerSettingsTab(
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Appearance & Viewing
-        SettingsSectionCard(
-            title = stringResource(R.string.settings_section_display),
-            icon = Icons.Filled.Palette
-        ) {
-            SettingsSwitchRow(
-                icon = Icons.Filled.DarkMode,
-                title = stringResource(R.string.settings_dark_theme),
-                subtitle = stringResource(R.string.settings_dark_theme_desc),
-                checked = darkTheme,
-                testTag = "settings_dark_theme_switch",
-                onCheckedChange = { onToggleDarkTheme() }
-            )
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-            SettingsSwitchRow(
-                icon = Icons.Filled.HdrOn,
-                title = stringResource(R.string.settings_ultra_hdr),
-                subtitle = stringResource(R.string.settings_ultra_hdr_desc),
-                checked = hdrViewingEnabled,
-                testTag = "settings_ultra_hdr_switch",
-                onCheckedChange = { onToggleHdrViewing() }
-            )
-        }
+        // Library Overview Hero Card
+        SettingsLibraryHeroCard(
+            photoCount = photoCount,
+            videoCount = videoCount,
+            foldersCount = foldersCount,
+            totalSizeBytes = totalSizeBytes,
+            hasPhoneStorageConnected = hasPhoneStorageConnected,
+            hasDefaultCameraConnected = hasDefaultCameraConnected,
+            smartQualityFilter = smartQualityFilter,
+            filteredLowQualityCount = filteredLowQualityCount,
+            onOpenScanner = onOpenScanner
+        )
 
-        // 2. Library & Storage
+        // 1. Library & Storage
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_library),
             icon = Icons.Filled.PhotoLibrary
         ) {
+            val scannerStatusLabel = when {
+                hasPhoneStorageConnected -> "Phone Storage"
+                hasDefaultCameraConnected -> "DCIM/Camera"
+                else -> "Set up"
+            }
+            SettingsNavigationRow(
+                icon = Icons.Filled.Radar,
+                title = stringResource(R.string.settings_scanner_title),
+                subtitle = stringResource(R.string.settings_scanner_desc),
+                badgeText = scannerStatusLabel,
+                badgeHighlighted = !hasDefaultCameraConnected,
+                testTag = "settings_open_scanner_row",
+                onClick = onOpenScanner
+            )
+
+            SettingsRowDivider()
+
             SettingsSwitchRow(
                 icon = Icons.Filled.FolderCopy,
                 title = stringResource(R.string.scanner_include_subfolders),
@@ -437,10 +456,7 @@ private fun LoggerSettingsTab(
                 onCheckedChange = onToggleIncludeSubfolders
             )
 
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
+            SettingsRowDivider()
 
             val smartQualitySubtitle = if (smartQualityFilter && filteredLowQualityCount > 0) {
                 "${stringResource(R.string.scanner_smart_quality_desc)} ($filteredLowQualityCount skipped)"
@@ -456,10 +472,7 @@ private fun LoggerSettingsTab(
                 onCheckedChange = onToggleSmartQualityFilter
             )
 
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
+            SettingsRowDivider()
 
             SettingsNavigationRow(
                 icon = Icons.Filled.FilterNone,
@@ -471,10 +484,7 @@ private fun LoggerSettingsTab(
                 onClick = onOpenDuplicateCheck
             )
 
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
+            SettingsRowDivider()
 
             SettingsNavigationRow(
                 icon = Icons.Filled.DeleteOutline,
@@ -487,7 +497,7 @@ private fun LoggerSettingsTab(
             )
         }
 
-        // 3. Google Photos & Sync Policies
+        // 2. Google Photos & Sync Policies
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_google_photos),
             icon = if (isGooglePhotosInstalled) Icons.Filled.CloudDone else Icons.Filled.CloudQueue
@@ -643,6 +653,21 @@ private fun LoggerSettingsTab(
                     }
                 }
             }
+        }
+
+        // 3. Appearance
+        SettingsSectionCard(
+            title = stringResource(R.string.settings_section_display),
+            icon = Icons.Filled.Palette
+        ) {
+            SettingsSwitchRow(
+                icon = Icons.Filled.DarkMode,
+                title = stringResource(R.string.settings_dark_theme),
+                subtitle = stringResource(R.string.settings_dark_theme_desc),
+                checked = darkTheme,
+                testTag = "settings_dark_theme_switch",
+                onCheckedChange = { onToggleDarkTheme() }
+            )
         }
 
         // 4. Developer Diagnostics (compact with collapsible Advanced Options)
@@ -1333,6 +1358,146 @@ private fun levelColors(level: AppLogLevel): Pair<Color, Color> {
 }
 
 @Composable
+private fun SettingsLibraryHeroCard(
+    photoCount: Int,
+    videoCount: Int,
+    foldersCount: Int,
+    totalSizeBytes: Long,
+    hasPhoneStorageConnected: Boolean,
+    hasDefaultCameraConnected: Boolean,
+    smartQualityFilter: Boolean,
+    filteredLowQualityCount: Int,
+    onOpenScanner: () -> Unit
+) {
+    val gradient = Brush.linearGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        )
+    )
+
+    Surface(
+        onClick = onOpenScanner,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_hero_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .background(gradient)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ApertureBrandMark(size = 42.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Aperture Library",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = when {
+                            hasPhoneStorageConnected -> "Phone Storage connected • Smart indexing"
+                            hasDefaultCameraConnected -> "DCIM/Camera connected"
+                            else -> "Tap to connect Phone Storage or Camera"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (smartQualityFilter) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    }
+                ) {
+                    Text(
+                        text = if (smartQualityFilter) {
+                            if (filteredLowQualityCount > 0) "Smart -$filteredLowQualityCount" else "Smart Filter"
+                        } else {
+                            "Filter Off"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (smartQualityFilter) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HeroStatChip(label = "Photos", value = "$photoCount", modifier = Modifier.weight(1f))
+                HeroStatChip(label = "Videos", value = "$videoCount", modifier = Modifier.weight(1f))
+                HeroStatChip(label = "Folders", value = "$foldersCount", modifier = Modifier.weight(1f))
+                HeroStatChip(
+                    label = "Storage",
+                    value = if (totalSizeBytes > 0L) Formatters.formatFileSize(totalSizeBytes) else "0 B",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroStatChip(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsRowDivider() {
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        modifier = Modifier.padding(start = 50.dp, top = 4.dp, bottom = 4.dp)
+    )
+}
+
+@Composable
 private fun SettingsSectionCard(
     title: String,
     icon: ImageVector,
@@ -1347,14 +1512,22 @@ private fun SettingsSectionCard(
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -1380,22 +1553,35 @@ private fun SettingsSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .defaultMinSize(minHeight = 52.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(vertical = 8.dp),
+            .padding(vertical = 8.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (enabled) {
-                MaterialTheme.colorScheme.onSurfaceVariant
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = if (checked && enabled) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
             } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                MaterialTheme.colorScheme.surfaceContainerHigh
             },
-            modifier = Modifier.size(22.dp)
-        )
+            modifier = Modifier.size(36.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = when {
+                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                        checked -> MaterialTheme.colorScheme.onPrimaryContainer
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -1439,19 +1625,27 @@ private fun SettingsNavigationRow(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 52.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp)
+            .padding(vertical = 8.dp, horizontal = 2.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp)
-        )
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,

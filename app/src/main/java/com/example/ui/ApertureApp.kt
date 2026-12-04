@@ -74,6 +74,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -303,20 +304,52 @@ fun ApertureApp(viewModel: GalleryViewModel) {
 
     val launchTakePhoto = {
         val outputUri = viewModel.prepareCameraCaptureUri()
-        if (outputUri != null) {
-            cameraCaptureLauncher.launch(outputUri)
+        val launched = if (outputUri != null) {
+            runCatching {
+                cameraCaptureLauncher.launch(outputUri)
+                true
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+        if (!launched) {
+            val openedFallback = Formatters.openPhoneCameraApp(context, videoMode = false)
+            if (!openedFallback) {
+                viewModel.showBannerMessage("No camera app available on this device")
+            }
         }
     }
 
     val launchRecordVideo = {
         val outputUri = viewModel.prepareVideoCaptureUri()
-        if (outputUri != null) {
-            videoCaptureLauncher.launch(outputUri)
+        val launched = if (outputUri != null) {
+            runCatching {
+                videoCaptureLauncher.launch(outputUri)
+                true
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+        if (!launched) {
+            val openedFallback = Formatters.openPhoneCameraApp(context, videoMode = true)
+            if (!openedFallback) {
+                viewModel.showBannerMessage("No video camera app available on this device")
+            }
         }
     }
 
     val openCaptureChooser = {
         showCaptureSheet = true
+    }
+
+    val openMediaInPhoneApp: (PhotoItem) -> Unit = { photo ->
+        val opened = Formatters.openInSystemMediaViewer(context, photo)
+        if (!opened) {
+            viewModel.showBannerMessage(
+                if (photo.isVideo) "No video player app found on this device"
+                else "No photo viewer app found on this device"
+            )
+        }
     }
 
     LaunchedEffect(uiState.statusBannerMessage) {
@@ -328,13 +361,11 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     }
 
     BackHandler(
-        enabled = uiState.activeViewerPhotoId == null && (
-            uiState.isSelectionMode ||
-                uiState.isSearchActive ||
-                uiState.mediaFilter != MediaFilter.ALL ||
-                uiState.selectedFolderPath != null ||
-                uiState.destination != MainDestination.GALLERY
-            )
+        enabled = uiState.isSelectionMode ||
+            uiState.isSearchActive ||
+            uiState.mediaFilter != MediaFilter.ALL ||
+            uiState.selectedFolderPath != null ||
+            uiState.destination != MainDestination.GALLERY
     ) {
         when {
             uiState.isSelectionMode -> viewModel.clearSelection()
@@ -343,6 +374,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
             uiState.selectedFolderPath != null -> viewModel.selectFolder(null)
             uiState.destination != MainDestination.GALLERY -> viewModel.selectDestination(MainDestination.GALLERY)
         }
+    }
+
+    val dockDestinations = remember {
+        listOf(MainDestination.GALLERY, MainDestination.FOLDERS)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -360,7 +395,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                         Spacer(modifier = Modifier.height(16.dp))
                         ApertureBrandMark(size = 36.dp)
                         Spacer(modifier = Modifier.height(20.dp))
-                        MainDestination.entries.forEach { dest ->
+                        dockDestinations.forEach { dest ->
                             val selected = uiState.destination == dest
                             NavigationRailItem(
                                 selected = selected,
@@ -395,7 +430,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 hostState = snackbarHostState,
                                 modifier = Modifier
                                     .navigationBarsPadding()
-                                    .padding(bottom = if (useNavigationRail || !showChromeBars) 12.dp else 88.dp)
+                                    .padding(bottom = if (useNavigationRail || !showChromeBars) 12.dp else 94.dp)
                             )
                         },
                         floatingActionButton = {
@@ -457,7 +492,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                             if (uiState.isSelectionMode) {
                                                 viewModel.togglePhotoSelection(photo.id)
                                             } else {
-                                                viewModel.openPhotoViewer(photo.id)
+                                                openMediaInPhoneApp(photo)
                                             }
                                         },
                                         onPhotoLongClick = { photo ->
@@ -569,6 +604,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                     ApertureTopBar(
                                         uiState = uiState,
                                         onClearFolder = { viewModel.selectFolder(null) },
+                                        onNavigateBackFromScanner = { viewModel.selectDestination(MainDestination.GALLERY) },
                                         onEnterSelection = { viewModel.enterSelectionMode() },
                                         onToggleSearch = { viewModel.setSearchActive(!uiState.isSearchActive) },
                                         onSearchChange = { viewModel.updateSearchQuery(it) },
@@ -595,16 +631,19 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                         }
                     }
 
-                    // Floatable Material 3 Bottom Dock on compact screens — hides smoothly on scroll
-                    if (!useNavigationRail) {
+                    // Screen-wide Material 3 Bottom Dock on compact screens — hides smoothly on scroll
+                    if (!useNavigationRail && uiState.destination != MainDestination.SCANNER) {
                         androidx.compose.animation.AnimatedVisibility(
                             visible = showChromeBars,
                             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-                            modifier = Modifier.align(Alignment.BottomCenter)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.BottomCenter)
                         ) {
                             FloatingBottomDockContainer(
                                 uiState = uiState,
+                                dockDestinations = dockDestinations,
                                 onSelectDestination = { viewModel.selectDestination(it) },
                                 onTakePhoto = launchTakePhoto,
                                 onRecordVideo = launchRecordVideo,
@@ -655,59 +694,27 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     viewModel.cleanAllLowerQualityDuplicates(permanently)
                 },
                 onOpenPhoto = { photoId ->
-                    showDuplicatesOverlay = false
-                    viewModel.openPhotoViewer(photoId)
+                    val target = uiState.allPhotos.firstOrNull { it.id == photoId }
+                    if (target != null) {
+                        openMediaInPhoneApp(target)
+                    }
                 },
                 onClose = { showDuplicatesOverlay = false }
-            )
-        }
-
-        val activePhotoId = uiState.activeViewerPhotoId
-        if (activePhotoId != null) {
-            PhotoViewerOverlay(
-                photos = uiState.visiblePhotos,
-                initialPhotoId = activePhotoId,
-                inspectedExif = uiState.inspectedExif,
-                isLoadingExif = uiState.isLoadingExif,
-                hdrViewingEnabled = uiState.hdrViewingEnabled,
-                onToggleHdrViewing = { viewModel.toggleHdrViewing() },
-                onOpenEditor = { photo -> viewModel.openPhotoEditor(photo) },
-                onClose = { viewModel.closePhotoViewer() },
-                onShare = { Formatters.sharePhoto(context, it) },
-                onExportToGooglePhotos = { photo -> viewModel.requestGooglePhotosExport(listOf(photo)) },
-                onRequestDelete = { photo ->
-                    deletePermanentlyInstead = false
-                    photosPendingDeleteConfirm = listOf(photo)
-                },
-                onOpenMaps = { lat, lng, label ->
-                    Formatters.openLocationInGoogleMaps(context, lat, lng, label)
-                },
-                onNavigateMaps = { lat, lng ->
-                    Formatters.navigateInGoogleMaps(context, lat, lng)
-                },
-                onRequestExif = { viewModel.loadExifForPhoto(it) }
-            )
-        }
-
-        val editingPhoto = uiState.editingPhoto
-        if (editingPhoto != null) {
-            PhotoEditorOverlay(
-                photo = editingPhoto,
-                isSaving = uiState.isSavingEditedPhoto,
-                errorMessage = uiState.editorErrorMessage,
-                onDismissError = { viewModel.clearEditorError() },
-                onClose = { viewModel.closePhotoEditor() },
-                onSaveCopy = { recipe -> viewModel.saveEditedPhoto(recipe) }
             )
         }
 
         if (showSettingsOverlay) {
             SettingsAndLoggerOverlay(
                 darkTheme = uiState.darkTheme,
-                hdrViewingEnabled = uiState.hdrViewingEnabled,
                 includeSubfolders = uiState.includeSubfolders,
                 smartQualityFilter = uiState.smartQualityFilter,
                 filteredLowQualityCount = uiState.filteredLowQualityCount,
+                photoCount = uiState.photoOnlyCount,
+                videoCount = uiState.videoCount,
+                foldersCount = uiState.scannedFolders.size,
+                totalSizeBytes = uiState.totalSizeBytes,
+                hasPhoneStorageConnected = uiState.hasPhoneStorageConnected,
+                hasDefaultCameraConnected = uiState.hasDefaultCameraConnected,
                 loggerConfig = uiState.loggerConfig,
                 isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
                 googlePhotosCount = uiState.googlePhotosCount,
@@ -718,7 +725,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 skipDuplicatesOnGooglePhotos = uiState.skipDuplicatesOnGooglePhotos,
                 autoSyncGooglePhotosCheck = uiState.autoSyncGooglePhotosCheck,
                 onToggleDarkTheme = { viewModel.toggleDarkTheme() },
-                onToggleHdrViewing = { viewModel.toggleHdrViewing() },
                 onToggleIncludeSubfolders = { viewModel.toggleIncludeSubfolders(it) },
                 onToggleSmartQualityFilter = { viewModel.toggleSmartQualityFilter(it) },
                 onToggleKeepHigherQuality = { viewModel.setKeepHigherQualityOnGooglePhotos(it) },
@@ -727,6 +733,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 onUpdateLoggerConfig = { viewModel.updateLoggerConfig(it) },
                 onClearLogs = { viewModel.clearAppLogs() },
                 onEmitTestLog = { viewModel.emitDiagnosticTestLog() },
+                onOpenScanner = {
+                    showSettingsOverlay = false
+                    viewModel.selectDestination(MainDestination.SCANNER)
+                },
                 onOpenGooglePhotosSync = {
                     showSettingsOverlay = false
                     showGooglePhotosSyncSheet = true
@@ -947,6 +957,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
 @Composable
 private fun FloatingBottomDockContainer(
     uiState: GalleryUiState,
+    dockDestinations: List<MainDestination>,
     onSelectDestination: (MainDestination) -> Unit,
     onTakePhoto: () -> Unit,
     onRecordVideo: () -> Unit,
@@ -955,262 +966,266 @@ private fun FloatingBottomDockContainer(
     onDeleteSelected: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 6.dp,
+        shadowElevation = 12.dp,
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 14.dp),
-        contentAlignment = Alignment.Center
+            .testTag("floating_bottom_dock")
     ) {
-        AnimatedContent(
-            targetState = uiState.isSelectionMode && uiState.destination == MainDestination.GALLERY,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "floatingDockTransition"
-        ) { inSelectionMode ->
-            if (inSelectionMode) {
-                val hasSelected = uiState.selectedPhotoIds.isNotEmpty()
-                Surface(
-                    shape = RoundedCornerShape(32.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 8.dp,
-                    shadowElevation = 10.dp,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                    ),
-                    modifier = Modifier.testTag("floating_selection_dock")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "${uiState.selectedPhotoIds.size}",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        )
-
-                        Surface(
-                            onClick = onExportGooglePhotos,
-                            enabled = hasSelected,
-                            shape = RoundedCornerShape(50),
-                            color = if (hasSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                            contentColor = if (hasSelected) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            },
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("dock_export_google_photos_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CloudUpload,
-                                    contentDescription = stringResource(R.string.action_export_google_photos),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.action_export_google_photos_short),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = onShareSelected,
-                            enabled = hasSelected,
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = if (hasSelected) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            },
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("dock_share_selected_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Share,
-                                    contentDescription = stringResource(R.string.action_share),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Share",
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = onDeleteSelected,
-                            enabled = hasSelected,
-                            shape = RoundedCornerShape(50),
-                            color = if (hasSelected) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                            contentColor = if (hasSelected) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            },
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("dock_delete_selected_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
-                                    contentDescription = stringResource(R.string.action_delete),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.action_delete),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(32.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        tonalElevation = 8.dp,
-                        shadowElevation = 10.dp,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                        ),
-                        modifier = Modifier.testTag("floating_bottom_dock")
-                    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                AnimatedContent(
+                    targetState = uiState.isSelectionMode && uiState.destination == MainDestination.GALLERY,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "wideDockTransition"
+                ) { inSelectionMode ->
+                    if (inSelectionMode) {
+                        val hasSelected = uiState.selectedPhotoIds.isNotEmpty()
                         Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("floating_selection_dock"),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            MainDestination.entries.forEach { dest ->
-                                val selected = uiState.destination == dest
-                                Surface(
-                                    onClick = { onSelectDestination(dest) },
-                                    shape = RoundedCornerShape(24.dp),
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        Color.Transparent
-                                    },
-                                    contentColor = if (selected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("nav_tab_${dest.name.lowercase()}")
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            ) {
+                                Text(
+                                    text = "${uiState.selectedPhotoIds.size}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+
+                            Surface(
+                                onClick = onExportGooglePhotos,
+                                enabled = hasSelected,
+                                shape = RoundedCornerShape(50),
+                                color = if (hasSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (hasSelected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dock_export_google_photos_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(
-                                            horizontal = if (selected) 12.dp else 10.dp
-                                        ),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    Icon(
+                                        imageVector = Icons.Filled.CloudUpload,
+                                        contentDescription = stringResource(R.string.action_export_google_photos),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.action_export_google_photos_short),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = onShareSelected,
+                                enabled = hasSelected,
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = if (hasSelected) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dock_share_selected_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Share,
+                                        contentDescription = stringResource(R.string.action_share),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Share",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = onDeleteSelected,
+                                enabled = hasSelected,
+                                shape = RoundedCornerShape(50),
+                                color = if (hasSelected) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (hasSelected) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dock_delete_selected_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = stringResource(R.string.action_delete),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.action_delete),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                dockDestinations.forEach { dest ->
+                                    val selected = uiState.destination == dest
+                                    Surface(
+                                        onClick = { onSelectDestination(dest) },
+                                        shape = RoundedCornerShape(24.dp),
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                        contentColor = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("nav_tab_${dest.name.lowercase()}")
                                     ) {
-                                        Icon(
-                                            imageVector = destinationIcon(dest, selected),
-                                            contentDescription = stringResource(dest.labelRes),
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        if (selected) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = destinationIcon(dest, selected),
+                                                contentDescription = stringResource(dest.labelRes),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(7.dp))
                                             Text(
                                                 text = stringResource(dest.labelRes),
                                                 style = MaterialTheme.typography.labelLarge,
-                                                maxLines = 1
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
 
-                    if (uiState.destination == MainDestination.GALLERY) {
-                        Surface(
-                            shape = RoundedCornerShape(32.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            tonalElevation = 8.dp,
-                            shadowElevation = 10.dp,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            ),
-                            modifier = Modifier.testTag("floating_capture_dock")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                            if (uiState.destination == MainDestination.GALLERY) {
                                 Surface(
-                                    onClick = onTakePhoto,
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("fab_capture_camera")
+                                    shape = RoundedCornerShape(28.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    ),
+                                    modifier = Modifier.testTag("floating_capture_dock")
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CameraAlt,
-                                            contentDescription = stringResource(R.string.action_take_photo),
-                                            modifier = Modifier.size(21.dp)
-                                        )
-                                    }
-                                }
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Surface(
+                                            onClick = onTakePhoto,
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .testTag("fab_capture_camera")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CameraAlt,
+                                                    contentDescription = stringResource(R.string.action_take_photo),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
 
-                                Surface(
-                                    onClick = onRecordVideo,
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("fab_capture_video")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Videocam,
-                                            contentDescription = stringResource(R.string.action_record_video),
-                                            modifier = Modifier.size(21.dp)
-                                        )
+                                        Surface(
+                                            onClick = onRecordVideo,
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .testTag("fab_capture_video")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Videocam,
+                                                    contentDescription = stringResource(R.string.action_record_video),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1316,6 +1331,7 @@ private fun SelectionTopBar(
 private fun ApertureTopBar(
     uiState: GalleryUiState,
     onClearFolder: () -> Unit,
+    onNavigateBackFromScanner: () -> Unit,
     onEnterSelection: () -> Unit,
     onToggleSearch: () -> Unit,
     onSearchChange: (String) -> Unit,
@@ -1329,7 +1345,17 @@ private fun ApertureTopBar(
             titleContentColor = MaterialTheme.colorScheme.onBackground
         ),
         navigationIcon = {
-            if (uiState.destination == MainDestination.GALLERY && uiState.selectedFolderPath != null && !uiState.isSearchActive) {
+            if (uiState.destination == MainDestination.SCANNER) {
+                IconButton(
+                    onClick = onNavigateBackFromScanner,
+                    modifier = Modifier.testTag("top_bar_scanner_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.action_back)
+                    )
+                }
+            } else if (uiState.destination == MainDestination.GALLERY && uiState.selectedFolderPath != null && !uiState.isSearchActive) {
                 IconButton(
                     onClick = onClearFolder,
                     modifier = Modifier.testTag("top_bar_clear_folder_button")

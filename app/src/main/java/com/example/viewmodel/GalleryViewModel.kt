@@ -36,8 +36,6 @@ import com.example.data.ScanProgress
 import com.example.data.ScannedFolder
 import com.example.data.SortOrder
 import com.example.data.TrashedMediaItem
-import com.example.editor.OfflinePhotoEditorEngine
-import com.example.editor.PhotoEditRecipe
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
 import com.example.logging.LoggerConfig
@@ -62,7 +60,6 @@ data class GalleryUiState(
     val includeSubfolders: Boolean = true,
     val smartQualityFilter: Boolean = true,
     val darkTheme: Boolean = false,
-    val hdrViewingEnabled: Boolean = true,
     val keepHigherQualityOnGooglePhotos: Boolean = true,
     val skipDuplicatesOnGooglePhotos: Boolean = true,
     val autoSyncGooglePhotosCheck: Boolean = true,
@@ -80,12 +77,6 @@ data class GalleryUiState(
     val selectedPhotoIds: Set<String> = emptySet(),
     val pendingMediaStoreDeleteUris: List<Uri> = emptyList(),
     val scanProgress: ScanProgress = ScanProgress(),
-    val activeViewerPhotoId: String? = null,
-    val inspectedExif: PhotoExifDetails? = null,
-    val isLoadingExif: Boolean = false,
-    val editingPhoto: PhotoItem? = null,
-    val isSavingEditedPhoto: Boolean = false,
-    val editorErrorMessage: String? = null,
     val statusBannerMessage: String? = null,
     val isGooglePhotosInstalled: Boolean = false,
     val trashedItems: List<TrashedMediaItem> = emptyList(),
@@ -157,12 +148,6 @@ private data class InternalState(
     val pendingMediaStoreDeleteUris: List<Uri> = emptyList(),
     val pendingMediaStoreTrashConsents: List<PendingTrashConsent> = emptyList(),
     val scanProgress: ScanProgress = ScanProgress(),
-    val activeViewerPhotoId: String? = null,
-    val inspectedExif: PhotoExifDetails? = null,
-    val isLoadingExif: Boolean = false,
-    val editingPhoto: PhotoItem? = null,
-    val isSavingEditedPhoto: Boolean = false,
-    val editorErrorMessage: String? = null,
     val statusBannerMessage: String? = null,
     val isGooglePhotosInstalled: Boolean = false,
     val trashedItems: List<TrashedMediaItem> = emptyList(),
@@ -189,14 +174,11 @@ class GalleryViewModel(
     private val internalState = MutableStateFlow(InternalState())
     private var latestPreferences = GalleryPreferences()
     private var scanJob: Job? = null
-    private var exifJob: Job? = null
     private var timestampJob: Job? = null
-    private var saveEditJob: Job? = null
     private var duplicateScanJob: Job? = null
     private var syncJob: Job? = null
     private var pendingCaptureUri: Uri? = null
     private var pendingVideoCaptureUri: Uri? = null
-    private var pendingOpenViewerUri: String? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val debouncedMediaRescan = Runnable { triggerRescan() }
 
@@ -229,7 +211,6 @@ class GalleryViewModel(
             includeSubfolders = prefs.includeSubfolders,
             smartQualityFilter = prefs.smartQualityFilter,
             darkTheme = prefs.darkTheme,
-            hdrViewingEnabled = prefs.hdrViewingEnabled,
             keepHigherQualityOnGooglePhotos = prefs.keepHigherQualityOnGooglePhotos,
             skipDuplicatesOnGooglePhotos = prefs.skipDuplicatesOnGooglePhotos,
             autoSyncGooglePhotosCheck = prefs.autoSyncGooglePhotosCheck,
@@ -247,12 +228,6 @@ class GalleryViewModel(
             selectedPhotoIds = activeSelectedIds,
             pendingMediaStoreDeleteUris = state.pendingMediaStoreDeleteUris,
             scanProgress = state.scanProgress,
-            activeViewerPhotoId = state.activeViewerPhotoId,
-            inspectedExif = state.inspectedExif,
-            isLoadingExif = state.isLoadingExif,
-            editingPhoto = state.editingPhoto,
-            isSavingEditedPhoto = state.isSavingEditedPhoto,
-            editorErrorMessage = state.editorErrorMessage,
             statusBannerMessage = state.statusBannerMessage,
             isGooglePhotosInstalled = state.isGooglePhotosInstalled,
             trashedItems = state.trashedItems,
@@ -407,14 +382,6 @@ class GalleryViewModel(
         }
     }
 
-    fun toggleHdrViewing() {
-        val next = !uiState.value.hdrViewingEnabled
-        AppLogger.i(AppLogCategory.MEDIA, "GalleryVM", "Ultra HDR viewing set to $next")
-        viewModelScope.launch {
-            preferencesRepository.setHdrViewingEnabled(next)
-        }
-    }
-
     fun setKeepHigherQualityOnGooglePhotos(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setKeepHigherQualityOnGooglePhotos(enabled)
@@ -449,7 +416,7 @@ class GalleryViewModel(
         AppLogger.i(
             AppLogCategory.APP,
             "Diagnostics",
-            "Test log recorded: media=${state.allPhotos.size} (${state.photoOnlyCount} photos, ${state.videoCount} videos), trash=${state.trashedCount}, dupGroups=${state.duplicateGroups.size}, hdr=${state.hdrViewingEnabled}"
+            "Test log recorded: media=${state.allPhotos.size} (${state.photoOnlyCount} photos, ${state.videoCount} videos), trash=${state.trashedCount}, dupGroups=${state.duplicateGroups.size}"
         )
     }
 
@@ -638,14 +605,6 @@ class GalleryViewModel(
         internalState.update { state ->
             val remaining = state.allPhotos.filterNot { it.id in removedIds }
             val remainingSelected = state.selectedPhotoIds - removedIds
-            val updatedViewerId = if (state.activeViewerPhotoId in removedIds) {
-                val currentVisible = uiState.value.visiblePhotos
-                val oldIdx = currentVisible.indexOfFirst { it.id == state.activeViewerPhotoId }
-                val nextVisible = currentVisible.filterNot { it.id in removedIds }
-                nextVisible.getOrNull(oldIdx.coerceAtMost(nextVisible.lastIndex))?.id
-            } else {
-                state.activeViewerPhotoId
-            }
 
             val updatedDupGroups = state.duplicateGroups.mapNotNull { group ->
                 val remainingCandidates = group.items.filterNot { it.photo.id in removedIds }
@@ -671,8 +630,6 @@ class GalleryViewModel(
                 allPhotos = remaining,
                 selectedPhotoIds = remainingSelected,
                 isSelectionMode = remainingSelected.isNotEmpty(),
-                activeViewerPhotoId = updatedViewerId,
-                inspectedExif = if (state.inspectedExif?.photoId in removedIds) null else state.inspectedExif,
                 trashedItems = updatedTrash,
                 duplicateGroups = updatedDupGroups,
                 googlePhotosSyncSummary = state.googlePhotosSyncSummary.copy(
@@ -1170,143 +1127,8 @@ class GalleryViewModel(
         }
     }
 
-    fun openPhotoViewer(photoId: String) {
-        AppLogger.d(AppLogCategory.NAVIGATION, "GalleryVM", "Opened full-screen viewer for $photoId")
-        internalState.update {
-            it.copy(
-                activeViewerPhotoId = photoId,
-                inspectedExif = null,
-                isLoadingExif = false
-            )
-        }
-    }
-
-    fun closePhotoViewer() {
-        AppLogger.d(AppLogCategory.NAVIGATION, "GalleryVM", "Closed full-screen viewer")
-        exifJob?.cancel()
-        saveEditJob?.cancel()
-        internalState.update {
-            it.copy(
-                activeViewerPhotoId = null,
-                inspectedExif = null,
-                isLoadingExif = false,
-                editingPhoto = null,
-                isSavingEditedPhoto = false,
-                editorErrorMessage = null
-            )
-        }
-    }
-
-    fun openPhotoEditor(photo: PhotoItem) {
-        if (photo.isVideo) return
-        AppLogger.i(AppLogCategory.PHOTO_EDITOR, "GalleryVM", "Opened Photo Editor for ${photo.displayName}")
-        saveEditJob?.cancel()
-        internalState.update {
-            it.copy(
-                editingPhoto = photo,
-                isSavingEditedPhoto = false,
-                editorErrorMessage = null
-            )
-        }
-    }
-
-    fun closePhotoEditor() {
-        saveEditJob?.cancel()
-        internalState.update {
-            it.copy(
-                editingPhoto = null,
-                isSavingEditedPhoto = false,
-                editorErrorMessage = null
-            )
-        }
-    }
-
-    fun clearEditorError() {
-        internalState.update { it.copy(editorErrorMessage = null) }
-    }
-
-    fun saveEditedPhoto(recipe: PhotoEditRecipe) {
-        val currentState = internalState.value
-        val sourcePhoto = currentState.editingPhoto ?: return
-        if (currentState.isSavingEditedPhoto) return
-
-        saveEditJob = viewModelScope.launch {
-            internalState.update { it.copy(isSavingEditedPhoto = true, editorErrorMessage = null) }
-            try {
-                val app = getApplication<Application>()
-                val fullResBase = OfflinePhotoEditorEngine.decodeBaseBitmap(
-                    context = app,
-                    uri = sourcePhoto.uri,
-                    maxEdgePx = OfflinePhotoEditorEngine.EXPORT_MAX_EDGE_PX
-                ) ?: throw IllegalStateException("Could not decode original photo for export.")
-
-                val rendered = try {
-                    OfflinePhotoEditorEngine.renderBitmap(
-                        baseBitmap = fullResBase,
-                        recipe = recipe,
-                        applyCropRect = true,
-                        includeStrokes = true
-                    )
-                } finally {
-                    fullResBase.recycle()
-                }
-
-                val savedUri = try {
-                    scanner.saveEditedPhoto(rendered, sourcePhoto.displayName, suffix = "EDIT")
-                } finally {
-                    if (!rendered.isRecycled) {
-                        rendered.recycle()
-                    }
-                }
-
-                if (savedUri != null) {
-                    AppLogger.i(
-                        AppLogCategory.PHOTO_EDITOR,
-                        "GalleryVM",
-                        "Saved edited copy for ${sourcePhoto.displayName} -> $savedUri"
-                    )
-                    internalState.update {
-                        it.copy(
-                            isSavingEditedPhoto = false,
-                            editingPhoto = null,
-                            editorErrorMessage = null,
-                            statusBannerMessage = "Saved edited copy to DCIM/Camera"
-                        )
-                    }
-                    triggerRescan()
-                } else {
-                    internalState.update {
-                        it.copy(
-                            isSavingEditedPhoto = false,
-                            editorErrorMessage = "Could not save edited photo to DCIM/Camera."
-                        )
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLogger.e(AppLogCategory.PHOTO_EDITOR, "GalleryVM", "Failed to save edited photo", e)
-                internalState.update {
-                    it.copy(
-                        isSavingEditedPhoto = false,
-                        editorErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
-                            ?: "Could not export edited photo."
-                    )
-                }
-            }
-        }
-    }
-
-    fun loadExifForPhoto(photo: PhotoItem) {
-        if (internalState.value.inspectedExif?.photoId == photo.id && !internalState.value.isLoadingExif) {
-            return
-        }
-        exifJob?.cancel()
-        exifJob = viewModelScope.launch {
-            internalState.update { it.copy(isLoadingExif = true, inspectedExif = null) }
-            val exif = scanner.readExifDetails(photo)
-            internalState.update { it.copy(isLoadingExif = false, inspectedExif = exif) }
-        }
+    fun showBannerMessage(message: String) {
+        internalState.update { it.copy(statusBannerMessage = message) }
     }
 
     fun dismissBanner() {
@@ -1500,24 +1322,6 @@ class GalleryViewModel(
 
             val firstId = persisted.first()
             val alreadyInMemory = existing.any { it.id == firstId }
-            if (openFirstInViewer) {
-                if (alreadyInMemory) {
-                    internalState.update { state ->
-                        state.copy(
-                            destination = MainDestination.GALLERY,
-                            selectedFolderPath = null,
-                            mediaFilter = MediaFilter.ALL,
-                            isSearchActive = false,
-                            searchQuery = "",
-                            activeViewerPhotoId = firstId,
-                            inspectedExif = null,
-                            isLoadingExif = false
-                        )
-                    }
-                } else {
-                    pendingOpenViewerUri = firstId
-                }
-            }
 
             val existingPrefs = latestPreferences.googlePhotosUris
             preferencesRepository.addGooglePhotosUris(persisted)
@@ -1525,11 +1329,7 @@ class GalleryViewModel(
             internalState.update {
                 it.copy(
                     isAnalyzingImport = false,
-                    statusBannerMessage = if (!openFirstInViewer || persisted.size > 1) {
-                        "Imported ${persisted.size} item${if (persisted.size == 1) "" else "s"} from Google Photos"
-                    } else {
-                        it.statusBannerMessage
-                    }
+                    statusBannerMessage = "Imported ${persisted.size} item${if (persisted.size == 1) "" else "s"} from Google Photos"
                 )
             }
 
@@ -1542,8 +1342,7 @@ class GalleryViewModel(
     fun handleIncomingExternalIntent(intent: Intent?) {
         val action = intent?.action ?: return
         if (action != Intent.ACTION_SEND &&
-            action != Intent.ACTION_SEND_MULTIPLE &&
-            action != Intent.ACTION_VIEW
+            action != Intent.ACTION_SEND_MULTIPLE
         ) {
             return
         }
@@ -1558,7 +1357,7 @@ class GalleryViewModel(
         )
         importFromGooglePhotos(
             uris = uris,
-            openFirstInViewer = (action == Intent.ACTION_VIEW || uris.size == 1)
+            openFirstInViewer = false
         )
     }
 
@@ -1664,34 +1463,16 @@ class GalleryViewModel(
                 "Scan completed in ${result.durationMs}ms: found ${result.photos.size} items across ${result.folders.size} folders (filteredLowQuality=${result.filteredLowQualityCount})"
             )
 
-            val openTargetId = pendingOpenViewerUri?.takeIf { targetId ->
-                result.photos.any { it.id == targetId }
-            }
-            if (openTargetId != null) {
-                pendingOpenViewerUri = null
-            }
-
             internalState.update { state ->
-                val validSelectedFolder = if (openTargetId != null) {
-                    null
-                } else {
-                    state.selectedFolderPath?.takeIf { selected ->
-                        result.folders.any { it.path == selected }
-                    }
+                val validSelectedFolder = state.selectedFolderPath?.takeIf { selected ->
+                    result.folders.any { it.path == selected }
                 }
                 state.copy(
-                    destination = if (openTargetId != null) MainDestination.GALLERY else state.destination,
                     allPhotos = result.photos,
                     scannedFolders = result.folders,
                     connectedRoots = result.roots,
                     filteredLowQualityCount = result.filteredLowQualityCount,
                     selectedFolderPath = validSelectedFolder,
-                    mediaFilter = if (openTargetId != null) MediaFilter.ALL else state.mediaFilter,
-                    isSearchActive = if (openTargetId != null) false else state.isSearchActive,
-                    searchQuery = if (openTargetId != null) "" else state.searchQuery,
-                    activeViewerPhotoId = openTargetId ?: state.activeViewerPhotoId,
-                    inspectedExif = if (openTargetId != null) null else state.inspectedExif,
-                    isLoadingExif = if (openTargetId != null) false else state.isLoadingExif,
                     scanProgress = ScanProgress(
                         isScanning = false,
                         currentFolder = "",
