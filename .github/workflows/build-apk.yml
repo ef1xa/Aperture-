@@ -56,8 +56,19 @@ jobs:
           if [ ! -f app/google-services.json ]; then
             if [ -n "$GOOGLE_SERVICES_JSON" ]; then
               printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              if ! python3 -m json.tool app/google-services.json > /dev/null 2>&1; then
+                echo "::error::GOOGLE_SERVICES_JSON secret is not valid JSON. Copy the entire contents of app/google-services.json without extra text."
+                exit 1
+              fi
             elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-              echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+              if ! printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > app/google-services.json; then
+                echo "::error::GOOGLE_SERVICES_JSON_BASE64 secret could not be base64-decoded."
+                exit 1
+              fi
+              if ! python3 -m json.tool app/google-services.json > /dev/null 2>&1; then
+                echo "::error::GOOGLE_SERVICES_JSON_BASE64 did not decode to valid JSON."
+                exit 1
+              fi
             fi
           fi
           if [ ! -f app/google-services.json ]; then
