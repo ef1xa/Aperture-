@@ -4,12 +4,15 @@ import android.os.Build
 import android.widget.ImageView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +42,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -72,6 +76,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -89,15 +94,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -264,51 +272,12 @@ fun PhotoViewerOverlay(
                 }
 
                 if (!currentPhoto.isVideo) {
-                    val hdrBadgeContainer = when {
-                        currentHasUltraHdr && hdrViewingEnabled -> Color(0xFFFFB300).copy(alpha = 0.24f)
-                        hdrViewingEnabled -> Color.White.copy(alpha = 0.16f)
-                        else -> Color.White.copy(alpha = 0.08f)
-                    }
-                    val hdrBadgeContent = when {
-                        currentHasUltraHdr && hdrViewingEnabled -> Color(0xFFFFD54F)
-                        hdrViewingEnabled -> Color.White
-                        else -> Color.White.copy(alpha = 0.6f)
-                    }
-                    val hdrBadgeBorder = when {
-                        currentHasUltraHdr && hdrViewingEnabled -> Color(0xFFFFD54F).copy(alpha = 0.7f)
-                        else -> Color.White.copy(alpha = 0.24f)
-                    }
-
-                    Surface(
-                        onClick = onToggleHdrViewing,
-                        shape = RoundedCornerShape(50),
-                        color = hdrBadgeContainer,
-                        contentColor = hdrBadgeContent,
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .border(1.dp, hdrBadgeBorder, RoundedCornerShape(50))
-                            .testTag("viewer_hdr_toggle_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (hdrViewingEnabled) Icons.Filled.HdrOn else Icons.Filled.HdrOff,
-                                contentDescription = stringResource(R.string.hdr_toggle_cd),
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = when {
-                                    currentHasUltraHdr && hdrViewingEnabled -> stringResource(R.string.hdr_badge_ultra)
-                                    hdrViewingEnabled -> stringResource(R.string.hdr_badge_on)
-                                    else -> stringResource(R.string.hdr_badge_off)
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
-                            )
-                        }
-                    }
+                    HdrToggleButton(
+                        hdrViewingEnabled = hdrViewingEnabled,
+                        hasUltraHdr = currentHasUltraHdr,
+                        hdrBoostLabel = currentHdrBoostLabel,
+                        onToggle = onToggleHdrViewing
+                    )
                 }
 
                 IconButton(
@@ -1078,3 +1047,111 @@ private fun DetailInfoRow(
         }
     }
 }
+
+@Composable
+private fun HdrToggleButton(
+    hdrViewingEnabled: Boolean,
+    hasUltraHdr: Boolean,
+    hdrBoostLabel: String?,
+    onToggle: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val isUltraActive = hasUltraHdr && hdrViewingEnabled
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isUltraActive -> Color(0xFFFFD54F).copy(alpha = 0.9f)
+            hdrViewingEnabled -> Color.White.copy(alpha = 0.42f)
+            else -> Color.White.copy(alpha = 0.2f)
+        },
+        animationSpec = tween(220),
+        label = "hdrBorderColor"
+    )
+    val dotColor by animateColorAsState(
+        targetValue = when {
+            isUltraActive -> Color(0xFFFFD54F)
+            hdrViewingEnabled -> Color(0xFF81C784)
+            else -> Color.White.copy(alpha = 0.32f)
+        },
+        animationSpec = tween(220),
+        label = "hdrDotColor"
+    )
+    val contentTint by animateColorAsState(
+        targetValue = when {
+            isUltraActive -> Color(0xFFFFECB3)
+            hdrViewingEnabled -> Color.White
+            else -> Color.White.copy(alpha = 0.62f)
+        },
+        animationSpec = tween(220),
+        label = "hdrContentTint"
+    )
+
+    val backgroundBrush = when {
+        isUltraActive -> Brush.horizontalGradient(
+            colors = listOf(
+                Color(0xFFFFB300).copy(alpha = 0.34f),
+                Color(0xFFFF6F00).copy(alpha = 0.24f)
+            )
+        )
+        hdrViewingEnabled -> Brush.horizontalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.18f),
+                Color.White.copy(alpha = 0.12f)
+            )
+        )
+        else -> Brush.horizontalGradient(
+            colors = listOf(
+                Color.Black.copy(alpha = 0.48f),
+                Color.Black.copy(alpha = 0.36f)
+            )
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .padding(end = 4.dp)
+            .clip(RoundedCornerShape(50))
+            .background(backgroundBrush)
+            .border(width = 1.2.dp, color = borderColor, shape = RoundedCornerShape(50))
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onToggle()
+            }
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .testTag("viewer_hdr_toggle_button"),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Icon(
+                imageVector = if (hdrViewingEnabled) Icons.Filled.HdrOn else Icons.Filled.HdrOff,
+                contentDescription = stringResource(R.string.hdr_toggle_cd),
+                tint = contentTint,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = when {
+                    isUltraActive && !hdrBoostLabel.isNullOrBlank() -> "ULTRA HDR • $hdrBoostLabel"
+                    isUltraActive -> "ULTRA HDR"
+                    hdrViewingEnabled -> "HDR ON"
+                    else -> "HDR OFF"
+                },
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp
+                ),
+                color = contentTint,
+                maxLines = 1
+            )
+        }
+    }
+}
+

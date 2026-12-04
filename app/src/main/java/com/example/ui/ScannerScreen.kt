@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material.icons.filled.Tune
@@ -64,6 +66,7 @@ fun ScannerScreen(
     uiState: GalleryUiState,
     onRescan: () -> Unit,
     onConnectCameraFolder: () -> Unit,
+    onScanPhoneStorage: () -> Unit = {},
     onAddCustomFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
     onImportPhotos: () -> Unit,
@@ -74,6 +77,7 @@ fun ScannerScreen(
     onOpenDuplicateCheck: () -> Unit = {},
     onOpenCloudMediaSettings: (() -> Unit)? = null,
     onToggleSubfolders: (Boolean) -> Unit,
+    onToggleSmartQualityFilter: (Boolean) -> Unit = {},
     onDisconnectRoot: (String) -> Unit,
     onOpenFolder: (ScannedFolder) -> Unit,
     modifier: Modifier = Modifier
@@ -113,10 +117,10 @@ fun ScannerScreen(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = if (uiState.hasDefaultCameraConnected) {
-                                        "Scanning DCIM/Camera & nested subfolders"
-                                    } else {
-                                        "Default target: DCIM/Camera"
+                                    text = when {
+                                        uiState.hasPhoneStorageConnected -> "Scanning Phone Storage & nested subfolders"
+                                        uiState.hasDefaultCameraConnected -> "Scanning DCIM/Camera & nested subfolders"
+                                        else -> "Default target: DCIM/Camera"
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -193,10 +197,56 @@ fun ScannerScreen(
                             )
                         }
 
+                        if (!uiState.scanProgress.isScanning && uiState.smartQualityFilter && uiState.filteredLowQualityCount > 0) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.HighQuality,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Smart filter skipped ${uiState.filteredLowQualityCount} low-quality, thumbnail, or duplicate item${if (uiState.filteredLowQualityCount == 1) "" else "s"}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        if (!uiState.hasDefaultCameraConnected) {
+                        if (!uiState.hasPhoneStorageConnected) {
                             Button(
+                                onClick = onScanPhoneStorage,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("scanner_scan_phone_storage_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PhoneAndroid,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(stringResource(R.string.action_scan_phone_storage))
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+
+                        if (!uiState.hasDefaultCameraConnected) {
+                            OutlinedButton(
                                 onClick = onConnectCameraFolder,
                                 shape = RoundedCornerShape(50),
                                 modifier = Modifier
@@ -576,6 +626,60 @@ fun ScannerScreen(
                             checked = uiState.includeSubfolders,
                             onCheckedChange = onToggleSubfolders,
                             modifier = Modifier.testTag("recursive_subfolders_switch")
+                        )
+                    }
+                }
+            }
+
+            item(key = "smart_quality_filter_setting") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.scanner_smart_quality_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (uiState.smartQualityFilter && uiState.filteredLowQualityCount > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = "${uiState.filteredLowQualityCount} skipped",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.scanner_smart_quality_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = uiState.smartQualityFilter,
+                            onCheckedChange = onToggleSmartQualityFilter,
+                            modifier = Modifier.testTag("scanner_smart_quality_switch")
                         )
                     }
                 }

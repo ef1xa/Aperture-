@@ -1,5 +1,12 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CloudSync
@@ -43,6 +51,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -51,6 +60,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -68,6 +79,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import com.example.R
 import com.example.data.ExportMatchStatus
 import com.example.data.GooglePhotosExportAnalysis
@@ -93,10 +106,41 @@ fun GooglePhotosSyncSheet(
     onOpenGooglePhotosApp: () -> Unit,
     onOpenCloudMediaSettings: (() -> Unit)?,
     onReviewDuplicates: () -> Unit = {},
-    onDeleteLowerQualityDuplicates: (permanently: Boolean) -> Unit = {}
+    onDeleteLowerQualityDuplicates: (permanently: Boolean) -> Unit = {},
+    onAutoClose: () -> Unit = {}
 ) {
     var showCleanupConfirmDialog by remember { mutableStateOf(false) }
     var deletePermanently by remember { mutableStateOf(false) }
+    val initialCompletedSeq = remember { summary.syncCompletedSeq }
+    var syncRequestedInSheet by remember { mutableStateOf(summary.isSyncing) }
+    var showSyncFinishedCard by remember { mutableStateOf(false) }
+
+    LaunchedEffect(summary.isSyncing) {
+        if (summary.isSyncing) {
+            syncRequestedInSheet = true
+            showSyncFinishedCard = false
+        }
+    }
+
+    LaunchedEffect(summary.isSyncing, summary.syncCompletedSeq, syncRequestedInSheet) {
+        if (syncRequestedInSheet && !summary.isSyncing && summary.syncCompletedSeq > initialCompletedSeq) {
+            showSyncFinishedCard = true
+            delay(750L)
+            onAutoClose()
+        }
+    }
+
+    val rawProgress = when {
+        showSyncFinishedCard -> 1f
+        summary.syncTotalCount > 0 ->
+            (summary.syncProcessedCount.toFloat() / summary.syncTotalCount.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val animatedSyncProgress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(durationMillis = 220),
+        label = "googlePhotosSyncProgress"
+    )
 
     Column(
         modifier = Modifier
@@ -139,6 +183,111 @@ fun GooglePhotosSyncSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = summary.isSyncing || showSyncFinishedCard,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (showSyncFinishedCard) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (showSyncFinishedCard) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp)
+                    .testTag("gp_sync_progress_card")
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (showSyncFinishedCard) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = if (showSyncFinishedCard) {
+                                    "Sync complete"
+                                } else {
+                                    summary.syncPhaseLabel.ifBlank { "Syncing library & checking duplicates…" }
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (summary.syncTotalCount > 0 || showSyncFinishedCard) {
+                                "${(animatedSyncProgress * 100f).roundToInt()}%"
+                            } else {
+                                "Working…"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    if (summary.syncTotalCount > 0 || showSyncFinishedCard) {
+                        LinearProgressIndicator(
+                            progress = { animatedSyncProgress },
+                            strokeCap = StrokeCap.Round,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(50))
+                                .testTag("gp_sync_progress_bar")
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (showSyncFinishedCard) {
+                                "Checked ${summary.syncTotalCount} step(s) • Closing automatically"
+                            } else {
+                                "${summary.syncProcessedCount} of ${summary.syncTotalCount} items analyzed"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(50))
+                                .testTag("gp_sync_progress_bar")
+                        )
+                    }
+                }
             }
         }
 

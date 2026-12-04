@@ -267,6 +267,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         folderTreeLauncher.launch(CameraFolderScanner.DEFAULT_CAMERA_INITIAL_URI)
     }
 
+    val launchScanPhoneStorage = {
+        folderTreeLauncher.launch(CameraFolderScanner.PHONE_STORAGE_INITIAL_URI)
+    }
+
     val launchAddCustomFolder = {
         folderTreeLauncher.launch(null)
     }
@@ -399,24 +403,39 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 visible = useNavigationRail &&
                                     showChromeBars &&
                                     uiState.destination == MainDestination.GALLERY &&
-                                    uiState.allPhotos.isNotEmpty() &&
                                     !uiState.isSelectionMode,
                                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
                             ) {
-                                FloatingActionButton(
-                                    onClick = openCaptureChooser,
-                                    shape = RoundedCornerShape(18.dp),
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier
-                                        .navigationBarsPadding()
-                                        .testTag("fab_capture_camera")
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.navigationBarsPadding()
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CameraAlt,
-                                        contentDescription = stringResource(R.string.action_capture_media)
-                                    )
+                                    FloatingActionButton(
+                                        onClick = launchTakePhoto,
+                                        shape = CircleShape,
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.testTag("fab_capture_camera")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CameraAlt,
+                                            contentDescription = stringResource(R.string.action_take_photo)
+                                        )
+                                    }
+                                    FloatingActionButton(
+                                        onClick = launchRecordVideo,
+                                        shape = CircleShape,
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.testTag("fab_capture_video")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Videocam,
+                                            contentDescription = stringResource(R.string.action_record_video)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -484,6 +503,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         uiState = uiState,
                                         onRescan = { viewModel.triggerRescan() },
                                         onConnectCameraFolder = launchConnectCameraFolder,
+                                        onScanPhoneStorage = launchScanPhoneStorage,
                                         onAddCustomFolder = launchAddCustomFolder,
                                         onCapturePhoto = openCaptureChooser,
                                         onImportPhotos = launchPhotoPicker,
@@ -494,6 +514,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onOpenDuplicateCheck = { showDuplicatesOverlay = true },
                                         onOpenCloudMediaSettings = launchCloudMediaSettings,
                                         onToggleSubfolders = { viewModel.toggleIncludeSubfolders(it) },
+                                        onToggleSmartQualityFilter = { viewModel.toggleSmartQualityFilter(it) },
                                         onDisconnectRoot = { viewModel.disconnectTreeFolder(it) },
                                         onOpenFolder = { folder ->
                                             viewModel.selectFolder(folder.path, switchToGallery = true)
@@ -561,6 +582,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                     visible = uiState.scanProgress.isScanning ||
                                         uiState.isAnalyzingExport ||
                                         uiState.isAnalyzingImport ||
+                                        uiState.googlePhotosSyncSummary.isSyncing ||
                                         uiState.isTrashActionRunning
                                 ) {
                                     LinearProgressIndicator(
@@ -584,7 +606,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                             FloatingBottomDockContainer(
                                 uiState = uiState,
                                 onSelectDestination = { viewModel.selectDestination(it) },
-                                onCapturePhoto = openCaptureChooser,
+                                onTakePhoto = launchTakePhoto,
+                                onRecordVideo = launchRecordVideo,
                                 onExportGooglePhotos = {
                                     if (uiState.selectedPhotos.isNotEmpty()) {
                                         viewModel.requestGooglePhotosExport(uiState.selectedPhotos)
@@ -683,6 +706,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 darkTheme = uiState.darkTheme,
                 hdrViewingEnabled = uiState.hdrViewingEnabled,
                 includeSubfolders = uiState.includeSubfolders,
+                smartQualityFilter = uiState.smartQualityFilter,
+                filteredLowQualityCount = uiState.filteredLowQualityCount,
                 loggerConfig = uiState.loggerConfig,
                 isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
                 googlePhotosCount = uiState.googlePhotosCount,
@@ -695,6 +720,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 onToggleDarkTheme = { viewModel.toggleDarkTheme() },
                 onToggleHdrViewing = { viewModel.toggleHdrViewing() },
                 onToggleIncludeSubfolders = { viewModel.toggleIncludeSubfolders(it) },
+                onToggleSmartQualityFilter = { viewModel.toggleSmartQualityFilter(it) },
                 onToggleKeepHigherQuality = { viewModel.setKeepHigherQualityOnGooglePhotos(it) },
                 onToggleSkipDuplicates = { viewModel.setSkipDuplicatesOnGooglePhotos(it) },
                 onToggleAutoSyncCheck = { viewModel.setAutoSyncGooglePhotosCheck(it) },
@@ -790,7 +816,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 },
                 onDeleteLowerQualityDuplicates = { permanently ->
                     viewModel.cleanAllLowerQualityDuplicates(permanently)
-                }
+                },
+                onAutoClose = { showGooglePhotosSyncSheet = false }
             )
         }
     }
@@ -921,7 +948,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
 private fun FloatingBottomDockContainer(
     uiState: GalleryUiState,
     onSelectDestination: (MainDestination) -> Unit,
-    onCapturePhoto: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onRecordVideo: () -> Unit,
     onExportGooglePhotos: () -> Unit,
     onShareSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
@@ -931,7 +959,7 @@ private fun FloatingBottomDockContainer(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 12.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
         AnimatedContent(
@@ -1071,7 +1099,7 @@ private fun FloatingBottomDockContainer(
             } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(32.dp),
@@ -1085,9 +1113,9 @@ private fun FloatingBottomDockContainer(
                         modifier = Modifier.testTag("floating_bottom_dock")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             MainDestination.entries.forEach { dest ->
                                 val selected = uiState.destination == dest
@@ -1110,15 +1138,15 @@ private fun FloatingBottomDockContainer(
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(
-                                            horizontal = if (selected) 16.dp else 12.dp
+                                            horizontal = if (selected) 12.dp else 10.dp
                                         ),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Icon(
                                             imageVector = destinationIcon(dest, selected),
                                             contentDescription = stringResource(dest.labelRes),
-                                            modifier = Modifier.size(21.dp)
+                                            modifier = Modifier.size(20.dp)
                                         )
                                         if (selected) {
                                             Text(
@@ -1133,21 +1161,59 @@ private fun FloatingBottomDockContainer(
                         }
                     }
 
-                    if (uiState.destination == MainDestination.GALLERY && uiState.allPhotos.isNotEmpty()) {
-                        FloatingActionButton(
-                            onClick = onCapturePhoto,
-                            shape = CircleShape,
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 8.dp),
-                            modifier = Modifier
-                                .size(56.dp)
-                                .testTag("fab_capture_camera")
+                    if (uiState.destination == MainDestination.GALLERY) {
+                        Surface(
+                            shape = RoundedCornerShape(32.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            tonalElevation = 8.dp,
+                            shadowElevation = 10.dp,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier.testTag("floating_capture_dock")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.CameraAlt,
-                                contentDescription = stringResource(R.string.action_take_photo)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    onClick = onTakePhoto,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("fab_capture_camera")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CameraAlt,
+                                            contentDescription = stringResource(R.string.action_take_photo),
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = onRecordVideo,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("fab_capture_video")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Videocam,
+                                            contentDescription = stringResource(R.string.action_record_video),
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

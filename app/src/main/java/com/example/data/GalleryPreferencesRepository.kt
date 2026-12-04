@@ -35,7 +35,8 @@ data class GalleryPreferences(
     val skipDuplicatesOnGooglePhotos: Boolean = true,
     val autoSyncGooglePhotosCheck: Boolean = true,
     val lastGooglePhotosSyncMillis: Long = 0L,
-    val exportedGooglePhotosRecords: List<ExportedGooglePhotoRecord> = emptyList()
+    val exportedGooglePhotosRecords: List<ExportedGooglePhotoRecord> = emptyList(),
+    val smartQualityFilter: Boolean = true
 )
 
 class GalleryPreferencesRepository(private val context: Context) {
@@ -62,6 +63,7 @@ class GalleryPreferencesRepository(private val context: Context) {
         val AUTO_SYNC_GOOGLE_PHOTOS_CHECK = booleanPreferencesKey("auto_sync_google_photos_check")
         val LAST_GOOGLE_PHOTOS_SYNC_MILLIS = longPreferencesKey("last_google_photos_sync_millis")
         val EXPORTED_GOOGLE_PHOTOS_RECORDS = stringPreferencesKey("exported_google_photos_records")
+        val SMART_QUALITY_FILTER = booleanPreferencesKey("smart_quality_filter")
     }
 
     val preferencesFlow: Flow<GalleryPreferences> = context.galleryDataStore.data.map { prefs ->
@@ -114,7 +116,8 @@ class GalleryPreferencesRepository(private val context: Context) {
             skipDuplicatesOnGooglePhotos = prefs[Keys.SKIP_DUPLICATES_GOOGLE_PHOTOS] ?: true,
             autoSyncGooglePhotosCheck = prefs[Keys.AUTO_SYNC_GOOGLE_PHOTOS_CHECK] ?: true,
             lastGooglePhotosSyncMillis = prefs[Keys.LAST_GOOGLE_PHOTOS_SYNC_MILLIS] ?: 0L,
-            exportedGooglePhotosRecords = exportedRecords
+            exportedGooglePhotosRecords = exportedRecords,
+            smartQualityFilter = prefs[Keys.SMART_QUALITY_FILTER] ?: true
         )
     }
 
@@ -231,5 +234,9 @@ class GalleryPreferencesRepository(private val context: Context) {
             prefs[Keys.EXPORTED_GOOGLE_PHOTOS_RECORDS] =
                 ExportedGooglePhotoCodec.encode(mergedBySha.values.toList())
         }
+    }
+
+    suspend fun setSmartQualityFilter(enabled: Boolean) {
+        context.galleryDataStore.edit { it[Keys.SMART_QUALITY_FILTER] = enabled }
     }
 }

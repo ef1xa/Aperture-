@@ -31,6 +31,7 @@ class CameraFolderScanner(private val context: Context) {
 
     private val originalTimestampCache = ConcurrentHashMap<String, Long>()
     private val videoMetaCache = ConcurrentHashMap<String, ResolvedMediaMeta>()
+    private val imageBoundsCache = ConcurrentHashMap<String, Pair<Int, Int>>()
 
     data class ResolvedMediaMeta(
         val dateTakenMillis: Long? = null,
@@ -41,10 +42,15 @@ class CameraFolderScanner(private val context: Context) {
 
     companion object {
         const val DEFAULT_CAMERA_RELATIVE_PATH = "DCIM/Camera"
+        const val PHONE_STORAGE_DISPLAY_NAME = "Phone Storage"
         private const val MAX_SCAN_DEPTH = 8
 
         val DEFAULT_CAMERA_INITIAL_URI: Uri = Uri.parse(
             "content://com.android.externalstorage.documents/document/primary%3ADCIM%2FCamera"
+        )
+
+        val PHONE_STORAGE_INITIAL_URI: Uri = Uri.parse(
+            "content://com.android.externalstorage.documents/document/primary%3A"
         )
 
         private val IMAGE_EXTENSIONS = setOf(
@@ -61,8 +67,11 @@ class CameraFolderScanner(private val context: Context) {
                 ?: treeUri.lastPathSegment
                 ?: DEFAULT_CAMERA_RELATIVE_PATH
 
+            if (rawId.equals("primary:", ignoreCase = true)) {
+                return PHONE_STORAGE_DISPLAY_NAME
+            }
             val afterColon = rawId.substringAfter(':', rawId).trim('/')
-            return afterColon.ifBlank { DEFAULT_CAMERA_RELATIVE_PATH }
+            return afterColon.ifBlank { PHONE_STORAGE_DISPLAY_NAME }
         }
 
         fun isDefaultCameraPath(path: String): Boolean {
@@ -76,6 +85,7 @@ class CameraFolderScanner(private val context: Context) {
         importedPhotoUris: Set<String>,
         googlePhotosUris: Set<String> = emptySet(),
         includeSubfolders: Boolean,
+        smartQualityFilter: Boolean = true,
         onProgress: (currentFolder: String, foldersScanned: Int, photosFound: Int) -> Unit
     ): ScanResult = withContext(Dispatchers.IO) {
         val startTime = SystemClock.elapsedRealtime()
@@ -148,10 +158,18 @@ class CameraFolderScanner(private val context: Context) {
                             val lastMod = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
 
                             if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                                val childPath = "$currentPath/$name"
-                                discoveredFolderPaths.add(childPath)
-                                if (includeSubfolders && depth < MAX_SCAN_DEPTH) {
-                                    queue.add(Triple(docId, childPath, depth + 1))
+                                val childPath = if (currentPath == PHONE_STORAGE_DISPLAY_NAME) {
+                                    name
+                                } else {
+                                    "$currentPath/$name"
+                                }
+                                val skipDir = smartQualityFilter &&
+                                    SmartMediaQualityAlgorithm.isJunkOrThumbnailFolder(childPath)
+                                if (!skipDir) {
+                                    discoveredFolderPaths.add(childPath)
+                                    if (includeSubfolders && depth < MAX_SCAN_DEPTH) {
+                                        queue.add(Triple(docId, childPath, depth + 1))
+                                    }
                                 }
                             } else if (isImageFile(mime, name) || isVideoFile(mime, name)) {
                                 val isVideo = isVideoFile(mime, name)
@@ -161,6 +179,7 @@ class CameraFolderScanner(private val context: Context) {
                                     val cacheKey = buildTimestampCacheKey(docUri.toString(), size, lastMod)
                                     val cachedTaken = originalTimestampCache[cacheKey]?.takeIf { it > 0L }
                                     val cachedVideoMeta = if (isVideo) videoMetaCache[cacheKey] else null
+                                    val cachedImageBounds = if (!isVideo) imageBoundsCache[cacheKey] else null
                                     collectedPhotos.add(
                                         PhotoItem(
                                             id = docUri.toString(),
@@ -172,8 +191,8 @@ class CameraFolderScanner(private val context: Context) {
                                             dateModifiedMillis = lastMod,
                                             dateTakenMillis = cachedVideoMeta?.dateTakenMillis ?: cachedTaken,
                                             mimeType = mime.ifBlank { inferMimeType(name) },
-                                            width = cachedVideoMeta?.width ?: 0,
-                                            height = cachedVideoMeta?.height ?: 0,
+                                            width = cachedVideoMeta?.width ?: cachedImageBounds?.first ?: 0,
+                                            height = cachedVideoMeta?.height ?: cachedImageBounds?.second ?: 0,
                                             mediaType = if (isVideo) MediaType.VIDEO else MediaType.PHOTO,
                                             durationMillis = cachedVideoMeta?.durationMillis ?: 0L,
                                             source = PhotoSource.CAMERA_FOLDER_SAF
@@ -229,11 +248,29 @@ class CameraFolderScanner(private val context: Context) {
             )
         }
 
-        // 4. Aggregate folder summaries
-        val photosByFolder = collectedPhotos.groupBy { it.folderPath }
-        val allFolderPaths = (discoveredFolderPaths + photosByFolder.keys).toSet()
+        // 5. Apply smart media quality filter if enabled (removes thumbnails, junk dirs, low-res, and lower-quality copies)
+        val finalPhotos: List<PhotoItem>
+        val filteredLowQualityCount: Int
+        if (smartQualityFilter) {
+            onProgress("Smart Quality Check", foldersScannedCount, collectedPhotos.size)
+            val enriched = enrichDimensionsForSmartFilter(resolver, collectedPhotos)
+            val report = SmartMediaQualityAlgorithm.filterSmartQuality(enriched)
+            finalPhotos = report.kept
+            filteredLowQualityCount = report.rejectedCount
+        } else {
+            finalPhotos = collectedPhotos
+            filteredLowQualityCount = 0
+        }
 
-        val scannedFolders = allFolderPaths.map { path ->
+        // 6. Aggregate folder summaries
+        val photosByFolder = finalPhotos.groupBy { it.folderPath }
+        val activeFolderPaths = if (smartQualityFilter) {
+            photosByFolder.keys
+        } else {
+            (discoveredFolderPaths + photosByFolder.keys).toSet()
+        }
+
+        val scannedFolders = activeFolderPaths.map { path ->
             val items = photosByFolder[path].orEmpty()
             val newest = items.maxByOrNull { it.dateModifiedMillis }
             val normalized = path.trim('/').lowercase(Locale.US)
@@ -258,12 +295,83 @@ class CameraFolderScanner(private val context: Context) {
 
         val elapsedMs = SystemClock.elapsedRealtime() - startTime
         ScanResult(
-            photos = collectedPhotos,
+            photos = finalPhotos,
             folders = scannedFolders,
             roots = roots,
             foldersScannedCount = foldersScannedCount,
-            durationMs = elapsedMs
+            durationMs = elapsedMs,
+            filteredLowQualityCount = filteredLowQualityCount
         )
+    }
+
+    private fun enrichDimensionsForSmartFilter(
+        resolver: ContentResolver,
+        items: List<PhotoItem>
+    ): List<PhotoItem> {
+        var probedVideos = 0
+        return items.map { item ->
+            if (item.source == PhotoSource.GOOGLE_PHOTOS || (item.width > 0 && item.height > 0)) {
+                return@map item
+            }
+            if (SmartMediaQualityAlgorithm.isJunkOrThumbnailFolder(item.folderPath)) {
+                return@map item
+            }
+            val cacheKey = buildTimestampCacheKey(item.id, item.sizeBytes, item.dateModifiedMillis)
+            if (!item.isVideo) {
+                if (item.sizeBytes in 1 until SmartMediaQualityAlgorithm.MIN_PHOTO_FILE_BYTES) {
+                    return@map item
+                }
+                val cached = imageBoundsCache[cacheKey]
+                if (cached != null) {
+                    return@map item.copy(width = cached.first, height = cached.second)
+                }
+                val bounds = runCatching {
+                    resolver.openInputStream(item.uri)?.use { stream ->
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeStream(stream, null, opts)
+                        if (opts.outWidth > 0 && opts.outHeight > 0) {
+                            opts.outWidth to opts.outHeight
+                        } else {
+                            null
+                        }
+                    }
+                }.getOrNull()
+                if (bounds != null) {
+                    imageBoundsCache[cacheKey] = bounds
+                    item.copy(width = bounds.first, height = bounds.second)
+                } else {
+                    item
+                }
+            } else {
+                if (item.sizeBytes in 1 until SmartMediaQualityAlgorithm.MIN_VIDEO_FILE_BYTES) {
+                    return@map item
+                }
+                val cachedVideo = videoMetaCache[cacheKey]
+                if (cachedVideo != null && cachedVideo.width > 0 && cachedVideo.height > 0) {
+                    return@map item.copy(
+                        width = cachedVideo.width,
+                        height = cachedVideo.height,
+                        durationMillis = cachedVideo.durationMillis ?: item.durationMillis
+                    )
+                }
+                if (probedVideos >= 60) {
+                    return@map item
+                }
+                probedVideos++
+                val meta = readQuickVideoMeta(item.uri)
+                if (meta.width > 0 && meta.height > 0) {
+                    videoMetaCache[cacheKey] = meta
+                    item.copy(
+                        width = meta.width,
+                        height = meta.height,
+                        durationMillis = meta.durationMillis ?: item.durationMillis,
+                        dateTakenMillis = meta.dateTakenMillis ?: item.dateTakenMillis
+                    )
+                } else {
+                    item
+                }
+            }
+        }
     }
 
     private fun scanMediaStoreCameraFolder(

@@ -195,5 +195,6 @@ data class ScanResult(
     val folders: List<ScannedFolder>,
     val roots: List<ConnectedTreeRoot>,
     val foldersScannedCount: Int,
-    val durationMs: Long
+    val durationMs: Long,
+    val filteredLowQualityCount: Int = 0
 )

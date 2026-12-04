@@ -104,7 +104,10 @@
     <string name="scanner_title">Camera Folder Scanner</string>
     <string name="scanner_subtitle">Monitors DCIM/Camera and recursively discovers nested photo and video folders.</string>
     <string name="scanner_include_subfolders">Scan nested subfolders</string>
-    <string name="scanner_include_subfolders_desc">Recursively traverse directories inside DCIM/Camera</string>
+    <string name="scanner_include_subfolders_desc">Recursively traverse directories inside connected folders</string>
+    <string name="scanner_smart_quality_title">Smart quality filter</string>
+    <string name="scanner_smart_quality_desc">Skip tiny thumbnails, cache/sticker folders, low-res clips, and keep only the highest-quality copy across storage</string>
+    <string name="action_scan_phone_storage">Scan Phone Storage</string>
     <string name="scanner_connected_sources">Connected Scan Roots</string>
     <string name="scanner_discovered_folders">Discovered Subfolders</string>
     <string name="scanner_no_root_title">Connect Default Camera Folder</string>

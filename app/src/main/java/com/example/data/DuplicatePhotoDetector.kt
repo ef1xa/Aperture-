@@ -200,7 +200,11 @@ data class GooglePhotosSyncSummary(
     val lowerQualityGooglePhotosCount: Int = 0,
     val reclaimableDuplicateBytes: Long = 0L,
     val lastSyncMillis: Long = 0L,
-    val isSyncing: Boolean = false
+    val isSyncing: Boolean = false,
+    val syncProcessedCount: Int = 0,
+    val syncTotalCount: Int = 0,
+    val syncPhaseLabel: String = "",
+    val syncCompletedSeq: Int = 0
 )
 
 object DuplicateQualityLogic {
@@ -469,11 +473,25 @@ class DuplicatePhotoDetector(private val context: Context) {
         fp
     }
 
-    suspend fun scanLibraryDuplicates(photos: List<PhotoItem>): List<DuplicateGroup> =
+    suspend fun scanLibraryDuplicates(
+        photos: List<PhotoItem>,
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
+    ): List<DuplicateGroup> =
         withContext(Dispatchers.IO) {
-            if (photos.size < 2) return@withContext emptyList()
+            val total = photos.size
+            if (total < 2) {
+                onProgress(total, total)
+                return@withContext emptyList()
+            }
             val start = System.currentTimeMillis()
-            val paired = photos.map { photo -> photo to getFingerprint(photo) }
+            val paired = ArrayList<Pair<PhotoItem, MediaFingerprint>>(total)
+            photos.forEachIndexed { index, photo ->
+                paired.add(photo to getFingerprint(photo))
+                val processed = index + 1
+                if (processed == total || processed % 8 == 0) {
+                    onProgress(processed, total)
+                }
+            }
             val groups = DuplicateQualityLogic.findDuplicateGroups(paired)
             AppLogger.i(
                 AppLogCategory.SCANNER,
@@ -486,28 +504,60 @@ class DuplicatePhotoDetector(private val context: Context) {
     suspend fun analyzeGooglePhotosExport(
         candidates: List<PhotoItem>,
         allLibraryPhotos: List<PhotoItem>,
-        exportedRecords: List<ExportedGooglePhotoRecord>
+        exportedRecords: List<ExportedGooglePhotoRecord>,
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
     ): GooglePhotosExportAnalysis = withContext(Dispatchers.IO) {
         val googlePhotosItems = allLibraryPhotos.filter { it.source == PhotoSource.GOOGLE_PHOTOS }
         val googleItemFingerprints = googlePhotosItems.map { it to getFingerprint(it) }
+        val total = candidates.size
+        val analyzed = ArrayList<GooglePhotosExportCandidate>(total)
 
-        val analyzed = candidates.map { localPhoto ->
-            val localFp = getFingerprint(localPhoto)
-
-            // If user picked an item that is already in the Google Photos source folder
-            if (localPhoto.source == PhotoSource.GOOGLE_PHOTOS) {
-                return@map GooglePhotosExportCandidate(
-                    photo = localPhoto,
-                    localFingerprint = localFp,
-                    status = ExportMatchStatus.EXACT_ALREADY_ON_GOOGLE_PHOTOS,
-                    matchedGooglePhotoItem = localPhoto,
-                    matchedCloudPixels = localFp.pixelCount,
-                    matchedCloudWidth = localFp.width,
-                    matchedCloudHeight = localFp.height,
-                    matchedCloudSizeBytes = localFp.sizeBytes,
-                    statusDetail = "Already in synced Google Photos library"
-                )
+        candidates.forEachIndexed { idx, localPhoto ->
+            val candidate = analyzeSingleExportCandidate(
+                localPhoto = localPhoto,
+                googleItemFingerprints = googleItemFingerprints,
+                exportedRecords = exportedRecords
+            )
+            analyzed.add(candidate)
+            val processed = idx + 1
+            if (processed == total || processed % 10 == 0) {
+                onProgress(processed, total)
             }
+        }
+        if (total == 0) {
+            onProgress(0, 0)
+        }
+
+        GooglePhotosExportAnalysis(
+            candidates = analyzed,
+            newCount = analyzed.count { it.status == ExportMatchStatus.NEW_TO_GOOGLE_PHOTOS },
+            upgradeCount = analyzed.count { it.status == ExportMatchStatus.HIGHER_QUALITY_UPGRADE },
+            lowerQualityLocalCount = analyzed.count { it.status == ExportMatchStatus.LOWER_QUALITY_LOCAL },
+            exactDuplicateCount = analyzed.count { it.status == ExportMatchStatus.EXACT_ALREADY_ON_GOOGLE_PHOTOS }
+        )
+    }
+
+    private suspend fun analyzeSingleExportCandidate(
+        localPhoto: PhotoItem,
+        googleItemFingerprints: List<Pair<PhotoItem, MediaFingerprint>>,
+        exportedRecords: List<ExportedGooglePhotoRecord>
+    ): GooglePhotosExportCandidate {
+        val localFp = getFingerprint(localPhoto)
+
+        // If user picked an item that is already in the Google Photos source folder
+        if (localPhoto.source == PhotoSource.GOOGLE_PHOTOS) {
+            return GooglePhotosExportCandidate(
+                photo = localPhoto,
+                localFingerprint = localFp,
+                status = ExportMatchStatus.EXACT_ALREADY_ON_GOOGLE_PHOTOS,
+                matchedGooglePhotoItem = localPhoto,
+                matchedCloudPixels = localFp.pixelCount,
+                matchedCloudWidth = localFp.width,
+                matchedCloudHeight = localFp.height,
+                matchedCloudSizeBytes = localFp.sizeBytes,
+                statusDetail = "Already in synced Google Photos library"
+            )
+        }
 
             // 1. Check against synced GOOGLE_PHOTOS items
             var matchedCloudPhoto: PhotoItem? = null
@@ -547,104 +597,95 @@ class DuplicatePhotoDetector(private val context: Context) {
                         "Google Photos has higher quality (${DuplicateQualityLogic.formatQualityLabel(matchedCloudFp)}) vs Local (${DuplicateQualityLogic.formatQualityLabel(localFp)})"
                     ExportMatchStatus.NEW_TO_GOOGLE_PHOTOS -> ""
                 }
-                return@map GooglePhotosExportCandidate(
-                    photo = localPhoto,
-                    localFingerprint = localFp,
-                    status = status,
-                    matchedGooglePhotoItem = matchedCloudPhoto,
-                    matchedCloudPixels = matchedCloudFp.pixelCount,
-                    matchedCloudWidth = matchedCloudFp.width,
-                    matchedCloudHeight = matchedCloudFp.height,
-                    matchedCloudSizeBytes = matchedCloudFp.sizeBytes,
-                    statusDetail = detail
-                )
-            }
-
-            // 2. Check against persisted export history records
-            var matchedRecord: ExportedGooglePhotoRecord? = null
-            var recordExact = false
-            for (rec in exportedRecords) {
-                val recAsFp = MediaFingerprint(
-                    id = rec.sha256,
-                    displayName = rec.displayName,
-                    sha256 = rec.sha256,
-                    dHash = rec.dHash,
-                    width = rec.width,
-                    height = rec.height,
-                    sizeBytes = rec.sizeBytes,
-                    dateTakenMillis = null,
-                    mediaType = rec.mediaType,
-                    source = PhotoSource.GOOGLE_PHOTOS
-                )
-                val match = DuplicateQualityLogic.isDuplicateMatch(localFp, recAsFp)
-                if (match != null) {
-                    matchedRecord = rec
-                    recordExact = (match == DuplicateMatchType.EXACT_FILE)
-                    if (recordExact) break
-                }
-            }
-
-            if (matchedRecord != null) {
-                val cmp = DuplicateQualityLogic.compareQuality(
-                    localFp.width,
-                    localFp.height,
-                    localFp.sizeBytes,
-                    matchedRecord.width,
-                    matchedRecord.height,
-                    matchedRecord.sizeBytes
-                )
-                val status = when {
-                    recordExact || cmp == 0 -> ExportMatchStatus.EXACT_ALREADY_ON_GOOGLE_PHOTOS
-                    cmp > 0 -> ExportMatchStatus.HIGHER_QUALITY_UPGRADE
-                    else -> ExportMatchStatus.LOWER_QUALITY_LOCAL
-                }
-                val cloudDesc = buildString {
-                    if (matchedRecord.width > 0 && matchedRecord.height > 0) {
-                        append("${matchedRecord.width}×${matchedRecord.height} • ")
-                    }
-                    append(DuplicateQualityLogic.formatCompactBytes(matchedRecord.sizeBytes))
-                }
-                val detail = when (status) {
-                    ExportMatchStatus.EXACT_ALREADY_ON_GOOGLE_PHOTOS ->
-                        "Already exported to Google Photos ($cloudDesc)"
-                    ExportMatchStatus.HIGHER_QUALITY_UPGRADE ->
-                        "Local (${DuplicateQualityLogic.formatQualityLabel(localFp)}) upgrades previous export ($cloudDesc)"
-                    ExportMatchStatus.LOWER_QUALITY_LOCAL ->
-                        "Google Photos already received higher quality ($cloudDesc)"
-                    ExportMatchStatus.NEW_TO_GOOGLE_PHOTOS -> ""
-                }
-                return@map GooglePhotosExportCandidate(
-                    photo = localPhoto,
-                    localFingerprint = localFp,
-                    status = status,
-                    matchedGooglePhotoItem = null,
-                    matchedCloudPixels = matchedRecord.pixelCount,
-                    matchedCloudWidth = matchedRecord.width,
-                    matchedCloudHeight = matchedRecord.height,
-                    matchedCloudSizeBytes = matchedRecord.sizeBytes,
-                    statusDetail = detail
-                )
-            }
-
-            GooglePhotosExportCandidate(
+            return GooglePhotosExportCandidate(
                 photo = localPhoto,
                 localFingerprint = localFp,
-                status = ExportMatchStatus.NEW_TO_GOOGLE_PHOTOS,
-                matchedGooglePhotoItem = null,
-                matchedCloudPixels = 0L,
-                matchedCloudWidth = 0,
-                matchedCloudHeight = 0,
-                matchedCloudSizeBytes = 0L,
-                statusDetail = "Not yet exported to Google Photos (${DuplicateQualityLogic.formatQualityLabel(localFp)})"
+                status = status,
+                matchedGooglePhotoItem = matchedCloudPhoto,
+                matchedCloudPixels = matchedCloudFp.pixelCount,
+                matchedCloudWidth = matchedCloudFp.width,
+                matchedCloudHeight = matchedCloudFp.height,
+                matchedCloudSizeBytes = matchedCloudFp.sizeBytes,
+                statusDetail = detail
             )
         }
 
-        GooglePhotosExportAnalysis(
-            candidates = analyzed,
-            newCount = analyzed.count { it.status == ExportMatchStatus.NEW_TO_GOOGLE_PHOTOS },
-            upgradeCount = analyzed.count { it.status == ExportMatchStatus.HIGHER_QUALITY_UPGRADE },
-            lowerQualityLocalCount = analyzed.count { it.status == ExportMatchStatus.LOWER_QUALITY_LOCAL },
-            exactDuplicateCount = analyzed.count { it.status == ExportMatchStatus.EXACT_ALREADY_ON_GOOGLE_PHOTOS }
+        // 2. Check against persisted export history records
+        var matchedRecord: ExportedGooglePhotoRecord? = null
+        var recordExact = false
+        for (rec in exportedRecords) {
+            val recAsFp = MediaFingerprint(
+                id = rec.sha256,
+                displayName = rec.displayName,
+                sha256 = rec.sha256,
+                dHash = rec.dHash,
+                width = rec.width,
+                height = rec.height,
+                sizeBytes = rec.sizeBytes,
+                dateTakenMillis = null,
+                mediaType = rec.mediaType,
+                source = PhotoSource.GOOGLE_PHOTOS
+            )
+            val match = DuplicateQualityLogic.isDuplicateMatch(localFp, recAsFp)
+            if (match != null) {
+                matchedRecord = rec
+                recordExact = (match == DuplicateMatchType.EXACT_FILE)
+                if (recordExact) break
+            }
+        }
+
+        if (matchedRecord != null) {
+            val cmp = DuplicateQualityLogic.compareQuality(
+                localFp.width,
+                localFp.height,
+                localFp.sizeBytes,
+                matchedRecord.width,
+                matchedRecord.height,
+                matchedRecord.sizeBytes
+            )
+            val status = when {
+                recordExact || cmp == 0 -> ExportMatchStatus.EXACT_ALREADY_ON_GOOGLE_PHOTOS
+                cmp > 0 -> ExportMatchStatus.HIGHER_QUALITY_UPGRADE
+                else -> ExportMatchStatus.LOWER_QUALITY_LOCAL
+            }
+            val cloudDesc = buildString {
+                if (matchedRecord.width > 0 && matchedRecord.height > 0) {
+                    append("${matchedRecord.width}×${matchedRecord.height} • ")
+                }
+                append(DuplicateQualityLogic.formatCompactBytes(matchedRecord.sizeBytes))
+            }
+            val detail = when (status) {
+                ExportMatchStatus.EXACT_ALREADY_ON_GOOGLE_PHOTOS ->
+                    "Already exported to Google Photos ($cloudDesc)"
+                ExportMatchStatus.HIGHER_QUALITY_UPGRADE ->
+                    "Local (${DuplicateQualityLogic.formatQualityLabel(localFp)}) upgrades previous export ($cloudDesc)"
+                ExportMatchStatus.LOWER_QUALITY_LOCAL ->
+                    "Google Photos already received higher quality ($cloudDesc)"
+                ExportMatchStatus.NEW_TO_GOOGLE_PHOTOS -> ""
+            }
+            return GooglePhotosExportCandidate(
+                photo = localPhoto,
+                localFingerprint = localFp,
+                status = status,
+                matchedGooglePhotoItem = null,
+                matchedCloudPixels = matchedRecord.pixelCount,
+                matchedCloudWidth = matchedRecord.width,
+                matchedCloudHeight = matchedRecord.height,
+                matchedCloudSizeBytes = matchedRecord.sizeBytes,
+                statusDetail = detail
+            )
+        }
+
+        return GooglePhotosExportCandidate(
+            photo = localPhoto,
+            localFingerprint = localFp,
+            status = ExportMatchStatus.NEW_TO_GOOGLE_PHOTOS,
+            matchedGooglePhotoItem = null,
+            matchedCloudPixels = 0L,
+            matchedCloudWidth = 0,
+            matchedCloudHeight = 0,
+            matchedCloudSizeBytes = 0L,
+            statusDetail = "Not yet exported to Google Photos (${DuplicateQualityLogic.formatQualityLabel(localFp)})"
         )
     }
 
@@ -652,13 +693,15 @@ class DuplicatePhotoDetector(private val context: Context) {
         allLibraryPhotos: List<PhotoItem>,
         exportedRecords: List<ExportedGooglePhotoRecord>,
         lastSyncMillis: Long,
-        duplicateGroups: List<DuplicateGroup> = emptyList()
+        duplicateGroups: List<DuplicateGroup> = emptyList(),
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
     ): GooglePhotosSyncSummary = withContext(Dispatchers.IO) {
         val localCandidates = allLibraryPhotos.filter { it.source != PhotoSource.GOOGLE_PHOTOS }
         val exportAnalysis = analyzeGooglePhotosExport(
             candidates = localCandidates,
             allLibraryPhotos = allLibraryPhotos,
-            exportedRecords = exportedRecords
+            exportedRecords = exportedRecords,
+            onProgress = onProgress
         )
         var lowerPhone = 0
         var lowerGoogle = 0

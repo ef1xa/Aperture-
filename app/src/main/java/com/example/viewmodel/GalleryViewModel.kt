@@ -60,6 +60,7 @@ data class GalleryUiState(
     val gridColumns: Int = 0,
     val sortOrder: SortOrder = SortOrder.NEWEST,
     val includeSubfolders: Boolean = true,
+    val smartQualityFilter: Boolean = true,
     val darkTheme: Boolean = false,
     val hdrViewingEnabled: Boolean = true,
     val keepHigherQualityOnGooglePhotos: Boolean = true,
@@ -70,6 +71,7 @@ data class GalleryUiState(
     val visiblePhotos: List<PhotoItem> = emptyList(),
     val scannedFolders: List<ScannedFolder> = emptyList(),
     val connectedRoots: List<ConnectedTreeRoot> = emptyList(),
+    val filteredLowQualityCount: Int = 0,
     val selectedFolderPath: String? = null,
     val mediaFilter: MediaFilter = MediaFilter.ALL,
     val searchQuery: String = "",
@@ -98,8 +100,16 @@ data class GalleryUiState(
     val isAnalyzingImport: Boolean = false,
     val googlePhotosSyncSummary: GooglePhotosSyncSummary = GooglePhotosSyncSummary()
 ) {
+    val hasPhoneStorageConnected: Boolean
+        get() = connectedRoots.any {
+            it.displayPath == CameraFolderScanner.PHONE_STORAGE_DISPLAY_NAME && it.isPermissionValid
+        }
+
     val hasDefaultCameraConnected: Boolean
-        get() = connectedRoots.any { it.isDefaultCamera && it.isPermissionValid }
+        get() = connectedRoots.any {
+            (it.isDefaultCamera || it.displayPath == CameraFolderScanner.PHONE_STORAGE_DISPLAY_NAME) &&
+                it.isPermissionValid
+        }
 
     val cameraSubfoldersCount: Int
         get() = scannedFolders.count { it.isSubfolderOfCamera }
@@ -137,6 +147,7 @@ private data class InternalState(
     val allPhotos: List<PhotoItem> = emptyList(),
     val scannedFolders: List<ScannedFolder> = emptyList(),
     val connectedRoots: List<ConnectedTreeRoot> = emptyList(),
+    val filteredLowQualityCount: Int = 0,
     val selectedFolderPath: String? = null,
     val mediaFilter: MediaFilter = MediaFilter.ALL,
     val searchQuery: String = "",
@@ -216,6 +227,7 @@ class GalleryViewModel(
             gridColumns = prefs.gridColumns,
             sortOrder = prefs.sortOrder,
             includeSubfolders = prefs.includeSubfolders,
+            smartQualityFilter = prefs.smartQualityFilter,
             darkTheme = prefs.darkTheme,
             hdrViewingEnabled = prefs.hdrViewingEnabled,
             keepHigherQualityOnGooglePhotos = prefs.keepHigherQualityOnGooglePhotos,
@@ -226,6 +238,7 @@ class GalleryViewModel(
             visiblePhotos = filtered,
             scannedFolders = state.scannedFolders,
             connectedRoots = state.connectedRoots,
+            filteredLowQualityCount = state.filteredLowQualityCount,
             selectedFolderPath = state.selectedFolderPath,
             mediaFilter = state.mediaFilter,
             searchQuery = state.searchQuery,
@@ -296,6 +309,7 @@ class GalleryViewModel(
                 .collect { prefs ->
                     val shouldRescan = !hasStartedInitialScan ||
                         latestPreferences.includeSubfolders != prefs.includeSubfolders ||
+                        latestPreferences.smartQualityFilter != prefs.smartQualityFilter ||
                         latestPreferences.connectedTreeUris != prefs.connectedTreeUris ||
                         latestPreferences.importedPhotoUris != prefs.importedPhotoUris ||
                         latestPreferences.googlePhotosUris != prefs.googlePhotosUris
@@ -375,6 +389,13 @@ class GalleryViewModel(
         AppLogger.i(AppLogCategory.SCANNER, "GalleryVM", "Include subfolders set to $include")
         viewModelScope.launch {
             preferencesRepository.setIncludeSubfolders(include)
+        }
+    }
+
+    fun toggleSmartQualityFilter(enabled: Boolean) {
+        AppLogger.i(AppLogCategory.SCANNER, "GalleryVM", "Smart quality filter set to $enabled")
+        viewModelScope.launch {
+            preferencesRepository.setSmartQualityFilter(enabled)
         }
     }
 
@@ -844,24 +865,63 @@ class GalleryViewModel(
     fun syncWithGooglePhotos() {
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
+            val photos = internalState.value.allPhotos
+            val localCount = photos.count { it.source != PhotoSource.GOOGLE_PHOTOS }
+            val totalSteps = (photos.size + localCount).coerceAtLeast(1)
+            val nextSeq = internalState.value.googlePhotosSyncSummary.syncCompletedSeq + 1
+
             internalState.update {
                 it.copy(
-                    googlePhotosSyncSummary = it.googlePhotosSyncSummary.copy(isSyncing = true),
+                    googlePhotosSyncSummary = it.googlePhotosSyncSummary.copy(
+                        isSyncing = true,
+                        syncProcessedCount = 0,
+                        syncTotalCount = totalSteps,
+                        syncPhaseLabel = "Comparing photos & checking duplicates…"
+                    ),
                     isScanningDuplicates = true
                 )
             }
             refreshGooglePhotosAvailability()
-            val photos = internalState.value.allPhotos
             val prefs = latestPreferences
             val now = System.currentTimeMillis()
             preferencesRepository.setLastGooglePhotosSyncMillis(now)
-            val groups = duplicateDetector.scanLibraryDuplicates(photos)
+
+            val groups = duplicateDetector.scanLibraryDuplicates(photos) { processed, _ ->
+                internalState.update { state ->
+                    state.copy(
+                        googlePhotosSyncSummary = state.googlePhotosSyncSummary.copy(
+                            isSyncing = true,
+                            syncProcessedCount = processed.coerceAtMost(photos.size),
+                            syncTotalCount = totalSteps,
+                            syncPhaseLabel = "Comparing photos & checking duplicates…"
+                        )
+                    )
+                }
+            }
+
             val summary = duplicateDetector.computeSyncSummary(
                 allLibraryPhotos = photos,
                 exportedRecords = prefs.exportedGooglePhotosRecords,
                 lastSyncMillis = now,
                 duplicateGroups = groups
+            ) { processed, _ ->
+                internalState.update { state ->
+                    state.copy(
+                        googlePhotosSyncSummary = state.googlePhotosSyncSummary.copy(
+                            isSyncing = true,
+                            syncProcessedCount = (photos.size + processed).coerceAtMost(totalSteps),
+                            syncTotalCount = totalSteps,
+                            syncPhaseLabel = "Checking Google Photos backup & quality…"
+                        )
+                    )
+                }
+            }.copy(
+                syncProcessedCount = totalSteps,
+                syncTotalCount = totalSteps,
+                syncPhaseLabel = "Sync complete",
+                syncCompletedSeq = nextSeq
             )
+
             val banner = buildString {
                 append("Sync checked: ${summary.pendingUploadCount} new, ${summary.upgradesAvailableCount} upgrades")
                 if (summary.lowerQualityDuplicateCount > 0) {
@@ -893,12 +953,13 @@ class GalleryViewModel(
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
             val timestamp = if (recordSyncTime) System.currentTimeMillis() else prefs.lastGooglePhotosSyncMillis
+            val existingSeq = internalState.value.googlePhotosSyncSummary.syncCompletedSeq
             val summary = duplicateDetector.computeSyncSummary(
                 allLibraryPhotos = photos,
                 exportedRecords = prefs.exportedGooglePhotosRecords,
                 lastSyncMillis = timestamp,
                 duplicateGroups = internalState.value.duplicateGroups
-            )
+            ).copy(syncCompletedSeq = existingSeq)
             internalState.update { it.copy(googlePhotosSyncSummary = summary) }
         }
     }
@@ -1271,10 +1332,16 @@ class GalleryViewModel(
             }
         }
         val decoded = CameraFolderScanner.decodeTreePath(treeUri)
+        val banner = if (decoded == CameraFolderScanner.PHONE_STORAGE_DISPLAY_NAME) {
+            "Scanning Phone Storage with smart quality filter"
+        } else {
+            "Connected $decoded for folder scanning"
+        }
+        AppLogger.i(AppLogCategory.SCANNER, "GalleryVM", "Granted folder tree access: $decoded")
         viewModelScope.launch {
             preferencesRepository.addConnectedTreeUri(treeUri.toString())
             internalState.update {
-                it.copy(statusBannerMessage = "Connected $decoded for folder scanning")
+                it.copy(statusBannerMessage = banner)
             }
         }
     }
@@ -1558,7 +1625,7 @@ class GalleryViewModel(
             AppLogger.i(
                 AppLogCategory.SCANNER,
                 "GalleryVM",
-                "Starting scan (roots=${prefs.connectedTreeUris.size}, imported=${prefs.importedPhotoUris.size}, googlePhotos=${prefs.googlePhotosUris.size}, subfolders=${prefs.includeSubfolders})"
+                "Starting scan (roots=${prefs.connectedTreeUris.size}, imported=${prefs.importedPhotoUris.size}, googlePhotos=${prefs.googlePhotosUris.size}, subfolders=${prefs.includeSubfolders}, smartQuality=${prefs.smartQualityFilter})"
             )
             internalState.update { state ->
                 state.copy(
@@ -1576,6 +1643,7 @@ class GalleryViewModel(
                 importedPhotoUris = prefs.importedPhotoUris,
                 googlePhotosUris = prefs.googlePhotosUris,
                 includeSubfolders = prefs.includeSubfolders,
+                smartQualityFilter = prefs.smartQualityFilter,
                 onProgress = { folder, foldersScanned, photosFound ->
                     internalState.update { state ->
                         state.copy(
@@ -1593,7 +1661,7 @@ class GalleryViewModel(
             AppLogger.i(
                 AppLogCategory.SCANNER,
                 "GalleryVM",
-                "Scan completed in ${result.durationMs}ms: found ${result.photos.size} items across ${result.folders.size} folders"
+                "Scan completed in ${result.durationMs}ms: found ${result.photos.size} items across ${result.folders.size} folders (filteredLowQuality=${result.filteredLowQualityCount})"
             )
 
             val openTargetId = pendingOpenViewerUri?.takeIf { targetId ->
@@ -1616,6 +1684,7 @@ class GalleryViewModel(
                     allPhotos = result.photos,
                     scannedFolders = result.folders,
                     connectedRoots = result.roots,
+                    filteredLowQualityCount = result.filteredLowQualityCount,
                     selectedFolderPath = validSelectedFolder,
                     mediaFilter = if (openTargetId != null) MediaFilter.ALL else state.mediaFilter,
                     isSearchActive = if (openTargetId != null) false else state.isSearchActive,

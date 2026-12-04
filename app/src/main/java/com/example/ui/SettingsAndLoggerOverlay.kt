@@ -121,6 +121,8 @@ fun SettingsAndLoggerOverlay(
     darkTheme: Boolean,
     hdrViewingEnabled: Boolean,
     includeSubfolders: Boolean,
+    smartQualityFilter: Boolean = true,
+    filteredLowQualityCount: Int = 0,
     loggerConfig: LoggerConfig,
     isGooglePhotosInstalled: Boolean = false,
     googlePhotosCount: Int = 0,
@@ -133,6 +135,7 @@ fun SettingsAndLoggerOverlay(
     onToggleDarkTheme: () -> Unit,
     onToggleHdrViewing: () -> Unit,
     onToggleIncludeSubfolders: (Boolean) -> Unit,
+    onToggleSmartQualityFilter: (Boolean) -> Unit = {},
     onToggleKeepHigherQuality: (Boolean) -> Unit = {},
     onToggleSkipDuplicates: (Boolean) -> Unit = {},
     onToggleAutoSyncCheck: (Boolean) -> Unit = {},
@@ -285,6 +288,8 @@ fun SettingsAndLoggerOverlay(
                     darkTheme = darkTheme,
                     hdrViewingEnabled = hdrViewingEnabled,
                     includeSubfolders = includeSubfolders,
+                    smartQualityFilter = smartQualityFilter,
+                    filteredLowQualityCount = filteredLowQualityCount,
                     loggerConfig = loggerConfig,
                     isGooglePhotosInstalled = isGooglePhotosInstalled,
                     googlePhotosCount = googlePhotosCount,
@@ -299,6 +304,7 @@ fun SettingsAndLoggerOverlay(
                     onToggleDarkTheme = onToggleDarkTheme,
                     onToggleHdrViewing = onToggleHdrViewing,
                     onToggleIncludeSubfolders = onToggleIncludeSubfolders,
+                    onToggleSmartQualityFilter = onToggleSmartQualityFilter,
                     onToggleKeepHigherQuality = onToggleKeepHigherQuality,
                     onToggleSkipDuplicates = onToggleSkipDuplicates,
                     onToggleAutoSyncCheck = onToggleAutoSyncCheck,
@@ -347,6 +353,8 @@ private fun LoggerSettingsTab(
     darkTheme: Boolean,
     hdrViewingEnabled: Boolean,
     includeSubfolders: Boolean,
+    smartQualityFilter: Boolean,
+    filteredLowQualityCount: Int,
     loggerConfig: LoggerConfig,
     isGooglePhotosInstalled: Boolean,
     googlePhotosCount: Int,
@@ -361,6 +369,7 @@ private fun LoggerSettingsTab(
     onToggleDarkTheme: () -> Unit,
     onToggleHdrViewing: () -> Unit,
     onToggleIncludeSubfolders: (Boolean) -> Unit,
+    onToggleSmartQualityFilter: (Boolean) -> Unit,
     onToggleKeepHigherQuality: (Boolean) -> Unit,
     onToggleSkipDuplicates: (Boolean) -> Unit,
     onToggleAutoSyncCheck: (Boolean) -> Unit,
@@ -426,6 +435,25 @@ private fun LoggerSettingsTab(
                 checked = includeSubfolders,
                 testTag = "settings_subfolders_switch",
                 onCheckedChange = onToggleIncludeSubfolders
+            )
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(vertical = 4.dp)
+            )
+
+            val smartQualitySubtitle = if (smartQualityFilter && filteredLowQualityCount > 0) {
+                "${stringResource(R.string.scanner_smart_quality_desc)} ($filteredLowQualityCount skipped)"
+            } else {
+                stringResource(R.string.scanner_smart_quality_desc)
+            }
+            SettingsSwitchRow(
+                icon = Icons.Filled.HighQuality,
+                title = stringResource(R.string.scanner_smart_quality_title),
+                subtitle = smartQualitySubtitle,
+                checked = smartQualityFilter,
+                testTag = "settings_smart_quality_switch",
+                onCheckedChange = onToggleSmartQualityFilter
             )
 
             HorizontalDivider(
