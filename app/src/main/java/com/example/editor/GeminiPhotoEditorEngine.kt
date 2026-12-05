@@ -401,13 +401,23 @@ object GeminiPhotoEditorEngine {
                 TAG,
                 "App Check failure context: $appCheckDiag | probe: ${probe.summary}"
             )
-            val detailSuffix = probe.errorDetail?.take(160)?.let { " ($it)" }.orEmpty()
-            val debugHint = if (BuildConfig.DEBUG) {
-                " You can inspect or set a Firebase Console debug token in Settings → Diagnostics → Gemini AI & App Check."
-            } else {
-                ""
+            val probeDetail = probe.errorDetail.orEmpty()
+            val detailLower = probeDetail.lowercase()
+            return when {
+                "too many attempts" in detailLower && BuildConfig.DEBUG ->
+                    "App Check is in retry cooldown after a rejected token. Register your debug UUID in Firebase Console → App Check → Apps → Manage debug tokens, then tap \"Use Debug Token\" in Settings → Diagnostics → Gemini AI & App Check."
+                ("403" in detailLower || "attestation failed" in detailLower) && BuildConfig.DEBUG ->
+                    "App Check attestation was rejected (403). On this device/debug APK, register the UUID from Settings → Diagnostics → Gemini AI & App Check in Firebase Console → App Check → Apps → Manage debug tokens, then tap \"Use Debug Token\"."
+                else -> {
+                    val detailSuffix = probeDetail.take(160).takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                    val debugHint = if (BuildConfig.DEBUG) {
+                        " Open Settings → Diagnostics → Gemini AI & App Check to verify or register a debug token."
+                    } else {
+                        ""
+                    }
+                    "$rawMessage$detailSuffix$debugHint"
+                }
             }
-            return "$rawMessage$detailSuffix$debugHint"
         }
         return formatUserErrorMessage(error, timeoutSeconds)
     }

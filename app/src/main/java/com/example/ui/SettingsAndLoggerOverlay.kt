@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -116,16 +117,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.VerifiedUser
 import com.example.BuildConfig
 import com.example.R
 import com.example.ai.AppCheckTokenProbeResult
 import com.example.ai.applyCustomDebugAppCheckToken
 import com.example.ai.clearCustomDebugAppCheckToken
+import com.example.ai.getFirebaseAppCheckConsoleUrl
 import com.example.ai.getLastAppCheckInitStatus
 import com.example.ai.getOrCreateDebugTokenCandidate
 import com.example.ai.getSavedCustomDebugToken
 import com.example.ai.probeAppCheckTokenStatus
+import com.example.ai.resetAppCheckProviderBackoff
 import com.example.data.AppThemeConfig
 import com.example.data.ConnectedTreeRoot
 import com.example.data.GooglePhotosSyncSummary
@@ -1239,6 +1243,8 @@ private fun LoggerSettingsTab(
                             if (!isTestingAppCheck) {
                                 isTestingAppCheck = true
                                 scope.launch {
+                                    // Reinstall active provider first to clear any prior "Too many attempts" backoff.
+                                    appCheckStatus = resetAppCheckProviderBackoff(context)
                                     val result = probeAppCheckTokenStatus(forceRefresh = true)
                                     appCheckProbeResult = result
                                     if (result.success) {
@@ -1267,6 +1273,30 @@ private fun LoggerSettingsTab(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        val consoleUrl = remember { getFirebaseAppCheckConsoleUrl() }
+                        if (consoleUrl != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(consoleUrl))
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_open_firebase_console_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.settings_app_check_open_console))
+                            }
+                        }
                         OutlinedTextField(
                             value = debugTokenInput,
                             onValueChange = { debugTokenInput = it },

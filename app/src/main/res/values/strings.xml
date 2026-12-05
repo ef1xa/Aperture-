@@ -289,7 +289,8 @@
     <string name="settings_app_check_title">Gemini AI &amp; App Check</string>
     <string name="settings_app_check_desc">Verify attestation status or set a Firebase Console debug token</string>
     <string name="settings_app_check_test_button">Test App Check Token</string>
-    <string name="settings_app_check_debug_hint">On sideloaded debug builds where reCAPTCHA fails attestation, register this UUID in Firebase Console → App Check → Apps → Manage debug tokens, then tap Use Debug Token.</string>
+    <string name="settings_app_check_debug_hint">1. Copy this UUID below.\n2. Open Firebase Console → App Check → Apps → com.aistudio.aperturegallery.k7m4vx → ⋮ Manage debug tokens → Add debug token → Save.\n3. Return here and tap Use Debug Token.</string>
+    <string name="settings_app_check_open_console">Open Firebase Console</string>
     <string name="settings_app_check_apply_debug">Use Debug Token</string>
     <string name="settings_app_check_reset_recaptcha">Use reCAPTCHA</string>
 </resources>

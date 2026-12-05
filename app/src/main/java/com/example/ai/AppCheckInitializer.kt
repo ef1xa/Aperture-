@@ -147,6 +147,26 @@ fun clearCustomDebugAppCheckToken(context: Context): AppCheckInitStatus {
 }
 
 /**
+ * Returns the direct Firebase Console App Check Apps URL for the active Firebase project.
+ */
+fun getFirebaseAppCheckConsoleUrl(): String? {
+    val projectId = runCatching { FirebaseApp.getInstance().options.projectId }
+        .getOrNull()
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: return null
+    return "https://console.firebase.google.com/project/$projectId/appcheck/apps"
+}
+
+/**
+ * Re-installs the currently active App Check provider factory so Firebase's local
+ * RetryManager backoff ("Too many attempts") is cleared before a fresh user-triggered test.
+ */
+fun resetAppCheckProviderBackoff(context: Context): AppCheckInitStatus {
+    return configureAppCheck(context.applicationContext, intent = null, forceReinstall = true)
+}
+
+/**
  * Directly queries FirebaseAppCheck for a token so any underlying reCAPTCHA / Play Services /
  * backend attestation exception is captured instead of hidden behind a generic Gemini 403.
  */
