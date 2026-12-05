@@ -85,4 +85,18 @@ class ThemeConfigTest {
         assertEquals(com.example.data.ThemeMode.SYSTEM, defaultConfig.themeMode)
         assertEquals(ThemePalettePreset.DYNAMIC, defaultConfig.palettePreset)
     }
+
+    @Test
+    fun popularThemeCatalog_providesFiveDistinctCuratedThemesAndMatchesAccurately() {
+        val themes = com.example.data.PopularThemeCatalog.topFiveThemes
+        assertEquals(5, themes.size)
+        assertEquals(5, themes.map { it.id }.toSet().size)
+        assertEquals(5, themes.map { it.config.palettePreset }.toSet().size)
+        assertTrue(themes.any { it.config.themeMode == com.example.data.ThemeMode.DARK })
+        assertTrue(themes.any { it.config.themeMode == com.example.data.ThemeMode.LIGHT })
+
+        val first = themes.first().config
+        assertTrue(com.example.data.PopularThemeCatalog.matches(first, first))
+        assertTrue(!com.example.data.PopularThemeCatalog.matches(first, themes.last().config))
+    }
 }

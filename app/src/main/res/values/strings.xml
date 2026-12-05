@@ -266,6 +266,9 @@
     <string name="theme_tinted_surfaces_title">Tinted surfaces</string>
     <string name="theme_tinted_surfaces_desc">Blend accent tone softly into cards and backgrounds</string>
     <string name="theme_reset">Reset</string>
+    <string name="popular_themes_title">Popular Themes</string>
+    <string name="popular_themes_subtitle">Live Material Design 3 preview (5 themes)</string>
+    <string name="popular_themes_row_title">Preview 5 Popular Themes</string>
 
     <!-- Collections in Photos & Post-Sync Storage Retention -->
     <string name="collections_see_all">See all</string>
@@ -317,5 +320,7 @@
     <string name="action_select_items_in_folder">Select items in folder</string>
     <string name="collections_drag_to_reorder">Drag to reorder</string>
     <string name="collections_reset_order">Reset</string>
+    <string name="action_add_sample_photos">Add 20 Random Photos</string>
+    <string name="action_adding_sample_photos">Adding 20 photos…</string>
 </resources>
 

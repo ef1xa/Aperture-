@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -163,6 +164,7 @@ fun SettingsAndLoggerOverlay(
     onToggleDarkTheme: () -> Unit,
     onUpdateThemeConfig: (AppThemeConfig) -> Unit = {},
     onResetThemeConfig: () -> Unit = {},
+    onOpenPopularThemes: () -> Unit = {},
     onToggleIncludeSubfolders: (Boolean) -> Unit,
     onToggleSmartQualityFilter: (Boolean) -> Unit = {},
     onToggleKeepHigherQuality: (Boolean) -> Unit = {},
@@ -185,6 +187,8 @@ fun SettingsAndLoggerOverlay(
     onOpenRecycleBin: () -> Unit = {},
     onImportGooglePhotos: () -> Unit = {},
     onExportToGooglePhotos: () -> Unit = {},
+    isGeneratingSamplePhotos: Boolean = false,
+    onGenerateSamplePhotos: () -> Unit = {},
     onOpenCloudMediaSettings: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
@@ -343,6 +347,7 @@ fun SettingsAndLoggerOverlay(
                     logFileSizeBytes = logFileSizeBytes,
                     onToggleDarkTheme = onToggleDarkTheme,
                     onUpdateThemeConfig = onUpdateThemeConfig,
+                    onOpenPopularThemes = onOpenPopularThemes,
                     onOpenThemeCustomizer = { showThemeCustomizer = true },
                     onToggleIncludeSubfolders = onToggleIncludeSubfolders,
                     onToggleSmartQualityFilter = onToggleSmartQualityFilter,
@@ -377,6 +382,8 @@ fun SettingsAndLoggerOverlay(
                     onOpenRecycleBin = onOpenRecycleBin,
                     onImportGooglePhotos = onImportGooglePhotos,
                     onExportToGooglePhotos = onExportToGooglePhotos,
+                    isGeneratingSamplePhotos = isGeneratingSamplePhotos,
+                    onGenerateSamplePhotos = onGenerateSamplePhotos,
                     onOpenCloudMediaSettings = onOpenCloudMediaSettings
                 )
             } else {
@@ -439,6 +446,7 @@ private fun LoggerSettingsTab(
     logFileSizeBytes: Long,
     onToggleDarkTheme: () -> Unit,
     onUpdateThemeConfig: (AppThemeConfig) -> Unit,
+    onOpenPopularThemes: () -> Unit,
     onOpenThemeCustomizer: () -> Unit,
     onToggleIncludeSubfolders: (Boolean) -> Unit,
     onToggleSmartQualityFilter: (Boolean) -> Unit,
@@ -463,6 +471,8 @@ private fun LoggerSettingsTab(
     onOpenRecycleBin: () -> Unit,
     onImportGooglePhotos: () -> Unit,
     onExportToGooglePhotos: () -> Unit,
+    isGeneratingSamplePhotos: Boolean,
+    onGenerateSamplePhotos: () -> Unit,
     onOpenCloudMediaSettings: (() -> Unit)?
 ) {
     val bufferOptions = remember { listOf(200, 500, 1000, 2000) }
@@ -477,11 +487,25 @@ private fun LoggerSettingsTab(
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Appearance (quick mode, palette swatches & full Theme Studio)
+        // 1. Appearance (5 popular themes, quick mode, palette swatches & full Theme Studio)
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_display),
             icon = Icons.Filled.Palette
         ) {
+            PopularThemesSettingsStrip(
+                currentThemeConfig = themeConfig,
+                onSelectTheme = { chosen ->
+                    onUpdateThemeConfig(
+                        chosen.config.copy(fontScale = themeConfig.fontScale)
+                    )
+                },
+                onOpenFullPreview = onOpenPopularThemes
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+            SettingsRowDivider()
+            Spacer(modifier = Modifier.height(12.dp))
+
             ThemeModeSegmentedRow(
                 selectedMode = themeConfig.themeMode,
                 onSelectMode = { mode ->
@@ -769,6 +793,35 @@ private fun LoggerSettingsTab(
                     Spacer(modifier = Modifier.width(5.dp))
                     Text("Import", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            FilledTonalButton(
+                onClick = onGenerateSamplePhotos,
+                enabled = !isGeneratingSamplePhotos,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_add_sample_photos_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(
+                        if (isGeneratingSamplePhotos) {
+                            R.string.action_adding_sample_photos
+                        } else {
+                            R.string.action_add_sample_photos
+                        }
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             if (connectedRoots.isNotEmpty()) {

@@ -198,6 +198,21 @@ fun ThemeCustomizerOverlay(
                 // Live Miniature Preview Card reflecting MaterialTheme dynamically
                 ThemeLivePreviewCard(themeConfig = themeConfig)
 
+                // Curated 5 Popular Themes one-tap selector
+                ThemeOptionCard(
+                    title = stringResource(R.string.popular_themes_title),
+                    icon = Icons.Filled.Palette
+                ) {
+                    PopularThemesSettingsStrip(
+                        currentThemeConfig = themeConfig,
+                        onSelectTheme = { chosen ->
+                            onUpdateThemeConfig(
+                                chosen.config.copy(fontScale = themeConfig.fontScale)
+                            )
+                        }
+                    )
+                }
+
                 // 1. Theme Mode (System / Light / Dark)
                 ThemeOptionCard(
                     title = stringResource(R.string.theme_mode_title),

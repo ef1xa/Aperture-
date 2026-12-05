@@ -189,3 +189,100 @@ object ThemeColorMath {
         return 0xFF000000L or rgb
     }
 }
+
+data class PopularThemeShowcaseItem(
+    val id: String,
+    val name: String,
+    val tagline: String,
+    val badge: String,
+    val config: AppThemeConfig
+)
+
+object PopularThemeCatalog {
+    val topFiveThemes: List<PopularThemeShowcaseItem> = listOf(
+        PopularThemeShowcaseItem(
+            id = "amoled_ocean",
+            name = "AMOLED Ocean",
+            tagline = "Pure OLED black canvas with vibrant sapphire Material 3 accents",
+            badge = "OLED Dark",
+            config = AppThemeConfig(
+                themeMode = ThemeMode.DARK,
+                palettePreset = ThemePalettePreset.OCEAN_BLUE,
+                customSeedColorArgb = ThemePalettePreset.OCEAN_BLUE.seedColorArgb,
+                darkSurfaceStyle = DarkSurfaceStyle.AMOLED_BLACK,
+                cornerStyle = CornerStyle.ROUNDED,
+                fontScale = FontScaleOption.STANDARD,
+                tintedSurfaces = true
+            )
+        ),
+        PopularThemeShowcaseItem(
+            id = "midnight_iris",
+            name = "Midnight Iris",
+            tagline = "Deep twilight blue-slate surfaces paired with soft iris violet",
+            badge = "Material You",
+            config = AppThemeConfig(
+                themeMode = ThemeMode.DARK,
+                palettePreset = ThemePalettePreset.IRIS_VIOLET,
+                customSeedColorArgb = ThemePalettePreset.IRIS_VIOLET.seedColorArgb,
+                darkSurfaceStyle = DarkSurfaceStyle.MIDNIGHT,
+                cornerStyle = CornerStyle.BALANCED,
+                fontScale = FontScaleOption.STANDARD,
+                tintedSurfaces = true
+            )
+        ),
+        PopularThemeShowcaseItem(
+            id = "botanical_sage",
+            name = "Botanical Sage",
+            tagline = "Airy organic daylight surfaces with calming forest sage tones",
+            badge = "Organic Light",
+            config = AppThemeConfig(
+                themeMode = ThemeMode.LIGHT,
+                palettePreset = ThemePalettePreset.FOREST_SAGE,
+                customSeedColorArgb = ThemePalettePreset.FOREST_SAGE.seedColorArgb,
+                darkSurfaceStyle = DarkSurfaceStyle.CHARCOAL,
+                cornerStyle = CornerStyle.ROUNDED,
+                fontScale = FontScaleOption.STANDARD,
+                tintedSurfaces = true
+            )
+        ),
+        PopularThemeShowcaseItem(
+            id = "sunset_terracotta",
+            name = "Sunset Terracotta",
+            tagline = "Warm editorial charcoal elevated with sunlit terracotta accents",
+            badge = "Warm Dark",
+            config = AppThemeConfig(
+                themeMode = ThemeMode.DARK,
+                palettePreset = ThemePalettePreset.SUNSET_TERRACOTTA,
+                customSeedColorArgb = ThemePalettePreset.SUNSET_TERRACOTTA.seedColorArgb,
+                darkSurfaceStyle = DarkSurfaceStyle.CHARCOAL,
+                cornerStyle = CornerStyle.BALANCED,
+                fontScale = FontScaleOption.STANDARD,
+                tintedSurfaces = true
+            )
+        ),
+        PopularThemeShowcaseItem(
+            id = "gallery_mono",
+            name = "Gallery Mono",
+            tagline = "Crisp museum-white surfaces and slate precision that put photos first",
+            badge = "Minimal Light",
+            config = AppThemeConfig(
+                themeMode = ThemeMode.LIGHT,
+                palettePreset = ThemePalettePreset.MONOCHROME,
+                customSeedColorArgb = ThemePalettePreset.MONOCHROME.seedColorArgb,
+                darkSurfaceStyle = DarkSurfaceStyle.CHARCOAL,
+                cornerStyle = CornerStyle.CRISP,
+                fontScale = FontScaleOption.STANDARD,
+                tintedSurfaces = false
+            )
+        )
+    )
+
+    fun matches(active: AppThemeConfig, candidate: AppThemeConfig): Boolean {
+        return active.themeMode == candidate.themeMode &&
+            active.palettePreset == candidate.palettePreset &&
+            active.darkSurfaceStyle == candidate.darkSurfaceStyle &&
+            active.cornerStyle == candidate.cornerStyle &&
+            active.tintedSurfaces == candidate.tintedSurfaces
+    }
+}
+

@@ -41,7 +41,8 @@ data class GalleryPreferences(
     val vaultPinSalt: String = "",
     val themeConfig: AppThemeConfig = AppThemeConfig(),
     val syncStorageRetention: SyncStorageRetention = SyncStorageRetention.KEEP_BOTH,
-    val collectionsCustomOrder: List<String> = emptyList()
+    val collectionsCustomOrder: List<String> = emptyList(),
+    val emulatorSamplesSeeded: Boolean = false
 ) {
     val hasCustomVaultPin: Boolean
         get() = vaultPinHash.isNotBlank() && vaultPinSalt.isNotBlank()
@@ -83,6 +84,7 @@ class GalleryPreferencesRepository(private val context: Context) {
         val THEME_TINTED_SURFACES = booleanPreferencesKey("theme_tinted_surfaces")
         val SYNC_STORAGE_RETENTION = stringPreferencesKey("sync_storage_retention")
         val COLLECTIONS_CUSTOM_ORDER = stringPreferencesKey("collections_custom_order")
+        val EMULATOR_SAMPLES_SEEDED = booleanPreferencesKey("emulator_samples_seeded")
     }
 
     val preferencesFlow: Flow<GalleryPreferences> = context.galleryDataStore.data.map { prefs ->
@@ -187,7 +189,8 @@ class GalleryPreferencesRepository(private val context: Context) {
             vaultPinSalt = prefs[Keys.VAULT_PIN_SALT] ?: "",
             themeConfig = themeConfig,
             syncStorageRetention = syncRetention,
-            collectionsCustomOrder = collectionsCustomOrder
+            collectionsCustomOrder = collectionsCustomOrder,
+            emulatorSamplesSeeded = prefs[Keys.EMULATOR_SAMPLES_SEEDED] ?: false
         )
     }
 
@@ -363,6 +366,12 @@ class GalleryPreferencesRepository(private val context: Context) {
     suspend fun clearCollectionsCustomOrder() {
         context.galleryDataStore.edit { prefs ->
             prefs.remove(Keys.COLLECTIONS_CUSTOM_ORDER)
+        }
+    }
+
+    suspend fun setEmulatorSamplesSeeded(seeded: Boolean) {
+        context.galleryDataStore.edit { prefs ->
+            prefs[Keys.EMULATOR_SAMPLES_SEEDED] = seeded
         }
     }
 }

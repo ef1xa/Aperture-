@@ -188,4 +188,61 @@ class ViewerMapPrintVideoTest {
             com.example.data.MediaFolderPathUtils.normalizeDestinationRelativePath("../SafeFolder//", isVideo = false)
         )
     }
+
+    @Test
+    fun emulatorSamplePhotoPlanner_detectsEmulatorsOnlyAndBuilds20VariedSpecs() {
+        // Real device (OPPO PMA110) must NOT be detected as an emulator
+        assertFalse(
+            com.example.data.EmulatorSamplePhotoPlanner.isEmulatorBuild(
+                fingerprint = "OPPO/PMA110/OP5D3BL1:17/AP4A.250105.002/S.1234:user/release-keys",
+                model = "PMA110",
+                manufacturer = "OPPO",
+                brand = "OPPO",
+                device = "OP5D3BL1",
+                product = "PMA110",
+                hardware = "qcom"
+            )
+        )
+        // Cuttlefish & Android Emulator must be detected as emulators
+        assertTrue(
+            com.example.data.EmulatorSamplePhotoPlanner.isEmulatorBuild(
+                fingerprint = "google/aosp_cf_x86_64_phone/vsoc_x86_64:15/AP2A/123:userdebug/test-keys",
+                model = "Cuttlefish x86_64 phone",
+                manufacturer = "Google",
+                brand = "google",
+                device = "vsoc_x86_64",
+                product = "aosp_cf_x86_64_phone",
+                hardware = "cutf_cvm"
+            )
+        )
+        assertTrue(
+            com.example.data.EmulatorSamplePhotoPlanner.isEmulatorBuild(
+                fingerprint = "google/sdk_gphone64_x86_64/emu64xa:15/AE3A/123:user/release-keys",
+                model = "sdk_gphone64_x86_64",
+                manufacturer = "Google",
+                brand = "google",
+                device = "emu64xa",
+                product = "sdk_gphone64_x86_64",
+                hardware = "ranchu"
+            )
+        )
+
+        val now = 1_796_480_000_000L
+        val specs = com.example.data.EmulatorSamplePhotoPlanner.buildSampleSpecs(
+            count = 20,
+            nowMillis = now,
+            seed = 42L
+        )
+        assertEquals(20, specs.size)
+        // All specs live under DCIM/Camera so MediaStore shows them even before broad permissions
+        assertTrue(specs.all { it.relativePath.startsWith("DCIM/Camera/") })
+        // Multiple distinct collections and timeline spans (today to >1 year ago)
+        assertTrue(specs.map { it.relativePath }.toSet().size >= 4)
+        val spanDays = (specs.maxOf { it.dateTakenMillis } - specs.minOf { it.dateTakenMillis }) / 86_400_000.0
+        assertTrue("Expected >300 day timeline span, got $spanDays", spanDays > 300.0)
+
+        // EXIF DMS formatting
+        assertEquals("37/1,49/1,1164/100", com.example.data.EmulatorSamplePhotoPlanner.toExifDms(37.8199))
+        assertEquals("122/1,28/1,4188/100", com.example.data.EmulatorSamplePhotoPlanner.toExifDms(-122.4783))
+    }
 }

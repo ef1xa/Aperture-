@@ -50,6 +50,7 @@ import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -95,6 +97,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -169,6 +172,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showSortSheet by remember { mutableStateOf(false) }
     var showSettingsOverlay by remember { mutableStateOf(false) }
+    var showPopularThemesOverlay by remember { mutableStateOf(false) }
+    var showDirectThemeStudio by remember { mutableStateOf(false) }
     var showRecycleBinOverlay by remember { mutableStateOf(false) }
     var showDuplicatesOverlay by remember { mutableStateOf(false) }
     var showPrivateFolderOverlay by remember { mutableStateOf(false) }
@@ -587,6 +592,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onCapturePhoto = launchStockCamera,
                                         onImportPhotos = launchPhotoPicker,
                                         onImportGooglePhotos = launchGooglePhotosImport,
+                                        onGenerateSamplePhotos = { viewModel.generateSamplePhotos(20) },
                                         isGooglePhotosInstalled = uiState.isGooglePhotosInstalled,
                                         modifier = Modifier.nestedScroll(galleryNestedScrollConnection)
                                     )
@@ -817,6 +823,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onSearchChange = { viewModel.updateSearchQuery(it) },
                                         onOpenSort = { showSortSheet = true },
                                         onRescan = { viewModel.triggerRescan() },
+                                        onOpenPopularThemes = { showPopularThemesOverlay = true },
                                         onOpenSettings = { showSettingsOverlay = true }
                                     )
                                 }
@@ -843,7 +850,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         uiState.isAnalyzingImport ||
                                         uiState.googlePhotosSyncSummary.isSyncing ||
                                         uiState.isTrashActionRunning ||
-                                        uiState.isVaultActionRunning
+                                        uiState.isVaultActionRunning ||
+                                        uiState.isGeneratingSamplePhotos
                                 ) {
                                     LinearProgressIndicator(
                                         modifier = Modifier
@@ -1042,6 +1050,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 onToggleDarkTheme = { viewModel.toggleDarkTheme() },
                 onUpdateThemeConfig = { viewModel.updateThemeConfig(it) },
                 onResetThemeConfig = { viewModel.resetThemeConfig() },
+                onOpenPopularThemes = {
+                    showSettingsOverlay = false
+                    showPopularThemesOverlay = true
+                },
                 onToggleIncludeSubfolders = { viewModel.toggleIncludeSubfolders(it) },
                 onToggleSmartQualityFilter = { viewModel.toggleSmartQualityFilter(it) },
                 onToggleKeepHigherQuality = { viewModel.setKeepHigherQualityOnGooglePhotos(it) },
@@ -1085,8 +1097,40 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     showSettingsOverlay = false
                     viewModel.requestBackupPendingToGooglePhotos()
                 },
+                isGeneratingSamplePhotos = uiState.isGeneratingSamplePhotos,
+                onGenerateSamplePhotos = {
+                    showSettingsOverlay = false
+                    viewModel.generateSamplePhotos(20)
+                },
                 onOpenCloudMediaSettings = launchCloudMediaSettings,
                 onClose = { showSettingsOverlay = false }
+            )
+        }
+
+        if (showPopularThemesOverlay) {
+            val previewSamples = remember(uiState.allPhotos) {
+                uiState.allPhotos.filter { !it.isVideo }.take(9)
+            }
+            PopularThemesPreviewOverlay(
+                currentThemeConfig = uiState.themeConfig,
+                samplePhotos = previewSamples,
+                onApplyTheme = { config ->
+                    viewModel.updateThemeConfig(config.copy(fontScale = uiState.themeConfig.fontScale))
+                },
+                onOpenThemeStudio = {
+                    showPopularThemesOverlay = false
+                    showDirectThemeStudio = true
+                },
+                onClose = { showPopularThemesOverlay = false }
+            )
+        }
+
+        if (showDirectThemeStudio) {
+            ThemeCustomizerOverlay(
+                themeConfig = uiState.themeConfig,
+                onUpdateThemeConfig = { viewModel.updateThemeConfig(it) },
+                onResetThemeConfig = { viewModel.resetThemeConfig() },
+                onClose = { showDirectThemeStudio = false }
             )
         }
 
@@ -2412,6 +2456,7 @@ private fun ApertureTopBar(
     onSearchChange: (String) -> Unit,
     onOpenSort: () -> Unit,
     onRescan: () -> Unit,
+    onOpenPopularThemes: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     TopAppBar(
@@ -2486,7 +2531,9 @@ private fun ApertureTopBar(
                             MainDestination.FOLDERS -> stringResource(R.string.nav_folders)
                         },
                         style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -2570,6 +2617,18 @@ private fun ApertureTopBar(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+
+                // Live 5 Popular Themes preview button
+                IconButton(
+                    onClick = onOpenPopularThemes,
+                    modifier = Modifier.testTag("top_bar_popular_themes_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Palette,
+                        contentDescription = stringResource(R.string.popular_themes_title),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                 }
 
                 // Settings & App Logger trigger button
@@ -3089,6 +3148,7 @@ private fun GalleryTabContent(
     onCapturePhoto: () -> Unit,
     onImportPhotos: () -> Unit,
     onImportGooglePhotos: () -> Unit,
+    onGenerateSamplePhotos: () -> Unit,
     isGooglePhotosInstalled: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -3102,6 +3162,7 @@ private fun GalleryTabContent(
                 hasCustomCollectionsOrder = uiState.hasCustomCollectionsOrder,
                 topContentPadding = topContentPadding,
                 isGooglePhotosInstalled = isGooglePhotosInstalled,
+                isGeneratingSamplePhotos = uiState.isGeneratingSamplePhotos,
                 onSelectFolder = onSelectFolder,
                 onOpenAllCollections = onOpenAllCollections,
                 onReorderFolders = onReorderFolders,
@@ -3114,7 +3175,8 @@ private fun GalleryTabContent(
                 onConnectCameraFolder = onConnectCameraFolder,
                 onCapturePhoto = onCapturePhoto,
                 onImportPhotos = onImportPhotos,
-                onImportGooglePhotos = onImportGooglePhotos
+                onImportGooglePhotos = onImportGooglePhotos,
+                onGenerateSamplePhotos = onGenerateSamplePhotos
             )
         } else {
             GalleryPhotosContent(
@@ -3149,6 +3211,7 @@ private fun ApertureEmptyState(
     hasCustomCollectionsOrder: Boolean,
     topContentPadding: Dp,
     isGooglePhotosInstalled: Boolean,
+    isGeneratingSamplePhotos: Boolean,
     onSelectFolder: (String?) -> Unit,
     onOpenAllCollections: () -> Unit,
     onReorderFolders: (List<String>) -> Unit,
@@ -3157,7 +3220,8 @@ private fun ApertureEmptyState(
     onConnectCameraFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
     onImportPhotos: () -> Unit,
-    onImportGooglePhotos: () -> Unit
+    onImportGooglePhotos: () -> Unit,
+    onGenerateSamplePhotos: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -3332,6 +3396,34 @@ private fun ApertureEmptyState(
                                     R.string.action_import_google_photos_long
                                 } else {
                                     R.string.action_cloud_picker
+                                }
+                            ),
+                            maxLines = 1
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    FilledTonalButton(
+                        onClick = onGenerateSamplePhotos,
+                        enabled = !isGeneratingSamplePhotos,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("empty_add_sample_photos_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(
+                                if (isGeneratingSamplePhotos) {
+                                    R.string.action_adding_sample_photos
+                                } else {
+                                    R.string.action_add_sample_photos
                                 }
                             ),
                             maxLines = 1

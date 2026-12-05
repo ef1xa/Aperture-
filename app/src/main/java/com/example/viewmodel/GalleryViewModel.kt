@@ -19,6 +19,8 @@ import com.example.data.CollectionFolderSorter
 import com.example.data.ConnectedTreeRoot
 import com.example.data.DuplicateGroup
 import com.example.data.DuplicatePhotoDetector
+import com.example.data.EmulatorSamplePhotoGenerator
+import com.example.data.EmulatorSamplePhotoPlanner
 import com.example.data.ExportedGooglePhotoRecord
 import com.example.data.GalleryPreferences
 import com.example.data.GalleryPreferencesRepository
@@ -119,7 +121,8 @@ data class GalleryUiState(
     val vaultItems: List<PrivateVaultItem> = emptyList(),
     val isVaultUnlocked: Boolean = false,
     val isVaultActionRunning: Boolean = false,
-    val hasCustomVaultPin: Boolean = false
+    val hasCustomVaultPin: Boolean = false,
+    val isGeneratingSamplePhotos: Boolean = false
 ) {
     val hasActiveSmartSearch: Boolean
         get() = searchQuery.isNotBlank() ||
@@ -211,7 +214,8 @@ private data class InternalState(
     val isIndexingSmartSearch: Boolean = false,
     val vaultItems: List<PrivateVaultItem> = emptyList(),
     val isVaultUnlocked: Boolean = false,
-    val isVaultActionRunning: Boolean = false
+    val isVaultActionRunning: Boolean = false,
+    val isGeneratingSamplePhotos: Boolean = false
 )
 
 class GalleryViewModel(
@@ -231,6 +235,8 @@ class GalleryViewModel(
     private var smartIndexJob: Job? = null
     private var duplicateScanJob: Job? = null
     private var syncJob: Job? = null
+    private var sampleSeedJob: Job? = null
+    private var emulatorAutoSeedAttempted: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val debouncedMediaRescan = Runnable { triggerRescan() }
 
@@ -323,7 +329,8 @@ class GalleryViewModel(
             vaultItems = state.vaultItems,
             isVaultUnlocked = state.isVaultUnlocked,
             isVaultActionRunning = state.isVaultActionRunning,
-            hasCustomVaultPin = prefs.hasCustomVaultPin
+            hasCustomVaultPin = prefs.hasCustomVaultPin,
+            isGeneratingSamplePhotos = state.isGeneratingSamplePhotos
         )
     }.stateIn(
         scope = viewModelScope,
@@ -2345,6 +2352,48 @@ class GalleryViewModel(
             indexSmartSearchTraits(result.photos)
             if (prefs.autoSyncGooglePhotosCheck) {
                 refreshGooglePhotosSyncSummary(result.photos, prefs, recordSyncTime = false)
+            }
+
+            // On Android Emulators with an empty library, auto-seed 20 varied random photos once
+            // so the user can immediately explore timeline zoom, collections, editor, print, and maps.
+            if (result.photos.isEmpty() &&
+                !prefs.emulatorSamplesSeeded &&
+                !emulatorAutoSeedAttempted &&
+                EmulatorSamplePhotoPlanner.isEmulatorBuild()
+            ) {
+                emulatorAutoSeedAttempted = true
+                generateSamplePhotos(count = 20, isAutoSeed = true)
+            }
+        }
+    }
+
+    fun generateSamplePhotos(count: Int = 20, isAutoSeed: Boolean = false) {
+        if (internalState.value.isGeneratingSamplePhotos) return
+        sampleSeedJob?.cancel()
+        sampleSeedJob = viewModelScope.launch {
+            internalState.update { it.copy(isGeneratingSamplePhotos = true) }
+            try {
+                val created = EmulatorSamplePhotoGenerator.generateSamplePhotosInMediaStore(
+                    context = getApplication(),
+                    count = count,
+                    seed = System.currentTimeMillis()
+                )
+                preferencesRepository.setEmulatorSamplesSeeded(true)
+                if (created.isNotEmpty()) {
+                    val banner = if (isAutoSeed) {
+                        "Added ${created.size} random photos for emulator"
+                    } else {
+                        "Added ${created.size} random photos to Camera & Collections"
+                    }
+                    internalState.update { it.copy(statusBannerMessage = banner) }
+                    triggerRescan()
+                } else {
+                    internalState.update {
+                        it.copy(statusBannerMessage = "Could not create sample photos")
+                    }
+                }
+            } finally {
+                internalState.update { it.copy(isGeneratingSamplePhotos = false) }
             }
         }
     }
