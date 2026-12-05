@@ -569,6 +569,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         onClearSmartSearch = { viewModel.clearSmartSearch() },
                                         onSelectFolder = { viewModel.selectFolder(it) },
                                         onOpenAllCollections = { viewModel.selectDestination(MainDestination.FOLDERS) },
+                                        onReorderFolders = { orderedPaths -> viewModel.reorderCollectionFolders(orderedPaths) },
+                                        onResetCollectionsOrder = { viewModel.resetCollectionsOrder() },
                                         onGridColumnsChange = { viewModel.setGridColumns(it) },
                                         onPhotoClick = { photo ->
                                             if (uiState.isSelectionMode) {
@@ -2983,6 +2985,8 @@ private fun GalleryTabContent(
     onClearSmartSearch: () -> Unit,
     onSelectFolder: (String?) -> Unit,
     onOpenAllCollections: () -> Unit,
+    onReorderFolders: (List<String>) -> Unit,
+    onResetCollectionsOrder: () -> Unit,
     onGridColumnsChange: (Int) -> Unit,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit,
@@ -3001,10 +3005,13 @@ private fun GalleryTabContent(
                     uiState.selectedFolderPath != null ||
                     uiState.mediaFilter != MediaFilter.ALL,
                 folders = uiState.scannedFolders,
+                hasCustomCollectionsOrder = uiState.hasCustomCollectionsOrder,
                 topContentPadding = topContentPadding,
                 isGooglePhotosInstalled = isGooglePhotosInstalled,
                 onSelectFolder = onSelectFolder,
                 onOpenAllCollections = onOpenAllCollections,
+                onReorderFolders = onReorderFolders,
+                onResetCollectionsOrder = onResetCollectionsOrder,
                 onClearFilter = {
                     onSelectFolder(null)
                     onSelectMediaFilter(MediaFilter.ALL)
@@ -3028,6 +3035,9 @@ private fun GalleryTabContent(
                 topContentPadding = topContentPadding,
                 onSelectFolder = onSelectFolder,
                 onOpenAllCollections = onOpenAllCollections,
+                onReorderFolders = onReorderFolders,
+                hasCustomCollectionsOrder = uiState.hasCustomCollectionsOrder,
+                onResetCollectionsOrder = onResetCollectionsOrder,
                 onGridColumnsChange = onGridColumnsChange,
                 onPhotoClick = onPhotoClick,
                 onPhotoLongClick = onPhotoLongClick,
@@ -3042,10 +3052,13 @@ private fun GalleryTabContent(
 private fun ApertureEmptyState(
     hasSearchOrFilter: Boolean,
     folders: List<ScannedFolder>,
+    hasCustomCollectionsOrder: Boolean,
     topContentPadding: Dp,
     isGooglePhotosInstalled: Boolean,
     onSelectFolder: (String?) -> Unit,
     onOpenAllCollections: () -> Unit,
+    onReorderFolders: (List<String>) -> Unit,
+    onResetCollectionsOrder: () -> Unit,
     onClearFilter: () -> Unit,
     onConnectCameraFolder: () -> Unit,
     onCapturePhoto: () -> Unit,
@@ -3069,6 +3082,9 @@ private fun ApertureEmptyState(
                     selectedFolderPath = null,
                     onSelectFolder = onSelectFolder,
                     onOpenAllCollections = onOpenAllCollections,
+                    onReorderFolders = onReorderFolders,
+                    hasCustomCollectionsOrder = hasCustomCollectionsOrder,
+                    onResetCollectionsOrder = onResetCollectionsOrder,
                     modifier = Modifier.padding(bottom = 16.dp)
                 )
             }

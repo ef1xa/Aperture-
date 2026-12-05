@@ -40,7 +40,8 @@ data class GalleryPreferences(
     val vaultPinHash: String = "",
     val vaultPinSalt: String = "",
     val themeConfig: AppThemeConfig = AppThemeConfig(),
-    val syncStorageRetention: SyncStorageRetention = SyncStorageRetention.KEEP_BOTH
+    val syncStorageRetention: SyncStorageRetention = SyncStorageRetention.KEEP_BOTH,
+    val collectionsCustomOrder: List<String> = emptyList()
 ) {
     val hasCustomVaultPin: Boolean
         get() = vaultPinHash.isNotBlank() && vaultPinSalt.isNotBlank()
@@ -81,6 +82,7 @@ class GalleryPreferencesRepository(private val context: Context) {
         val THEME_FONT_SCALE = stringPreferencesKey("theme_font_scale")
         val THEME_TINTED_SURFACES = booleanPreferencesKey("theme_tinted_surfaces")
         val SYNC_STORAGE_RETENTION = stringPreferencesKey("sync_storage_retention")
+        val COLLECTIONS_CUSTOM_ORDER = stringPreferencesKey("collections_custom_order")
     }
 
     val preferencesFlow: Flow<GalleryPreferences> = context.galleryDataStore.data.map { prefs ->
@@ -157,6 +159,13 @@ class GalleryPreferencesRepository(private val context: Context) {
             runCatching { SyncStorageRetention.valueOf(raw) }.getOrNull()
         } ?: SyncStorageRetention.KEEP_BOTH
 
+        val collectionsCustomOrder = prefs[Keys.COLLECTIONS_CUSTOM_ORDER]
+            ?.split('\n')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?: emptyList()
+
         GalleryPreferences(
             viewMode = viewMode,
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 0).coerceIn(0, 16),
@@ -177,7 +186,8 @@ class GalleryPreferencesRepository(private val context: Context) {
             vaultPinHash = prefs[Keys.VAULT_PIN_HASH] ?: "",
             vaultPinSalt = prefs[Keys.VAULT_PIN_SALT] ?: "",
             themeConfig = themeConfig,
-            syncStorageRetention = syncRetention
+            syncStorageRetention = syncRetention,
+            collectionsCustomOrder = collectionsCustomOrder
         )
     }
 
@@ -333,6 +343,26 @@ class GalleryPreferencesRepository(private val context: Context) {
         context.galleryDataStore.edit {
             it.remove(Keys.VAULT_PIN_SALT)
             it.remove(Keys.VAULT_PIN_HASH)
+        }
+    }
+
+    suspend fun setCollectionsCustomOrder(orderedPaths: List<String>) {
+        val cleaned = orderedPaths
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        context.galleryDataStore.edit { prefs ->
+            if (cleaned.isEmpty()) {
+                prefs.remove(Keys.COLLECTIONS_CUSTOM_ORDER)
+            } else {
+                prefs[Keys.COLLECTIONS_CUSTOM_ORDER] = cleaned.joinToString("\n")
+            }
+        }
+    }
+
+    suspend fun clearCollectionsCustomOrder() {
+        context.galleryDataStore.edit { prefs ->
+            prefs.remove(Keys.COLLECTIONS_CUSTOM_ORDER)
         }
     }
 }

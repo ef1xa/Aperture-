@@ -314,5 +314,7 @@
     <string name="rename_folder_input_label">Folder name</string>
     <string name="action_rename">Rename</string>
     <string name="action_select_items_in_folder">Select items in folder</string>
+    <string name="collections_drag_to_reorder">Drag to reorder</string>
+    <string name="collections_reset_order">Reset</string>
 </resources>
 

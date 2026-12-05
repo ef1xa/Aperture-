@@ -114,4 +114,45 @@ class CollectionFolderSorterTest {
             )
         )
     }
+
+    @Test
+    fun applyCustomOrder_restoresDraggedOrderAndAppendsNewFoldersNewestFirst() {
+        val input = listOf(
+            folder("DCIM/Camera", lastModifiedMillis = utcMillis(2026, 12, 1)),
+            folder("Pictures/Screenshots", lastModifiedMillis = utcMillis(2026, 11, 20)),
+            folder("Pictures/Google Photos/Photos from 2024", lastModifiedMillis = utcMillis(2024, 5, 18)),
+            folder("Pictures/Google Photos/Photos from 2026", lastModifiedMillis = utcMillis(2026, 6, 14)),
+            folder("Pictures/New Album 2025", lastModifiedMillis = utcMillis(2025, 8, 10))
+        )
+
+        // User dragged 2024 first, then Screenshots, then Camera; 2026 and 2025 were newly discovered later
+        val savedOrder = listOf(
+            "Pictures/Google Photos/Photos from 2024",
+            "Pictures/Screenshots",
+            "DCIM/Camera"
+        )
+        val restored = CollectionFolderSorter.applyCustomOrder(input, savedOrder)
+        assertEquals(
+            listOf(
+                "Pictures/Google Photos/Photos from 2024",
+                "Pictures/Screenshots",
+                "DCIM/Camera",
+                "Pictures/Google Photos/Photos from 2026",
+                "Pictures/New Album 2025"
+            ),
+            restored.map { it.path }
+        )
+
+        // Empty custom order falls back to Camera-first newest-to-oldest
+        val defaultRestored = CollectionFolderSorter.applyCustomOrder(input, emptyList())
+        assertEquals("DCIM/Camera", defaultRestored.first().path)
+    }
+
+    @Test
+    fun moveFolderInOrder_movesItemCleanly() {
+        val paths = listOf("A", "B", "C", "D")
+        assertEquals(listOf("B", "C", "A", "D"), CollectionFolderSorter.moveFolderInOrder(paths, 0, 2))
+        assertEquals(listOf("D", "A", "B", "C"), CollectionFolderSorter.moveFolderInOrder(paths, 3, 0))
+        assertEquals(paths, CollectionFolderSorter.moveFolderInOrder(paths, 1, 1))
+    }
 }

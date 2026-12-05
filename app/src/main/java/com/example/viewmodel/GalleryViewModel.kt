@@ -87,6 +87,7 @@ data class GalleryUiState(
     val allPhotos: List<PhotoItem> = emptyList(),
     val visiblePhotos: List<PhotoItem> = emptyList(),
     val scannedFolders: List<ScannedFolder> = emptyList(),
+    val hasCustomCollectionsOrder: Boolean = false,
     val connectedRoots: List<ConnectedTreeRoot> = emptyList(),
     val filteredLowQualityCount: Int = 0,
     val selectedFolderPath: String? = null,
@@ -263,6 +264,11 @@ class GalleryViewModel(
         val visibleIds = filtered.mapTo(HashSet()) { it.id }
         val activeSelectedIds = state.selectedPhotoIds.filterTo(HashSet()) { it in visibleIds }
 
+        val orderedFolders = CollectionFolderSorter.applyCustomOrder(
+            folders = state.scannedFolders,
+            customOrder = prefs.collectionsCustomOrder
+        )
+
         GalleryUiState(
             destination = state.destination,
             viewMode = prefs.viewMode,
@@ -279,7 +285,8 @@ class GalleryViewModel(
             loggerConfig = prefs.loggerConfig,
             allPhotos = state.allPhotos,
             visiblePhotos = filtered,
-            scannedFolders = state.scannedFolders,
+            scannedFolders = orderedFolders,
+            hasCustomCollectionsOrder = prefs.collectionsCustomOrder.isNotEmpty(),
             connectedRoots = state.connectedRoots,
             filteredLowQualityCount = state.filteredLowQualityCount,
             selectedFolderPath = state.selectedFolderPath,
@@ -607,6 +614,37 @@ class GalleryViewModel(
                 isSelectionMode = folderPhotoIds.isNotEmpty(),
                 selectedPhotoIds = folderPhotoIds
             )
+        }
+    }
+
+    fun reorderCollectionFolders(orderedPaths: List<String>) {
+        val cleaned = orderedPaths
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (cleaned.isEmpty()) return
+        val seen = cleaned.toHashSet()
+        val remaining = internalState.value.scannedFolders
+            .map { it.path }
+            .filter { it !in seen }
+        val fullOrder = cleaned + remaining
+        AppLogger.d(
+            AppLogCategory.UI,
+            "GalleryVM",
+            "Saved custom Collections order (${fullOrder.size} folders)"
+        )
+        viewModelScope.launch {
+            preferencesRepository.setCollectionsCustomOrder(fullOrder)
+        }
+    }
+
+    fun resetCollectionsOrder() {
+        AppLogger.d(AppLogCategory.UI, "GalleryVM", "Reset custom Collections order to default")
+        viewModelScope.launch {
+            preferencesRepository.clearCollectionsCustomOrder()
+            internalState.update {
+                it.copy(statusBannerMessage = "Collections reset to default order")
+            }
         }
     }
 
@@ -2224,6 +2262,15 @@ class GalleryViewModel(
             "GalleryVM",
             "Renaming folder ${folder.path} -> $targetPath (${folderPhotos.size} items)"
         )
+        val currentCustomOrder = latestPreferences.collectionsCustomOrder
+        if (currentCustomOrder.isNotEmpty() && folder.path in currentCustomOrder) {
+            val updatedOrder = currentCustomOrder.map { existing ->
+                if (existing == folder.path) targetPath else existing
+            }.distinct()
+            viewModelScope.launch {
+                preferencesRepository.setCollectionsCustomOrder(updatedOrder)
+            }
+        }
         movePhotosToFolder(folderPhotos, targetPath)
     }
 

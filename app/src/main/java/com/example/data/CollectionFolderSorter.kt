@@ -128,6 +128,55 @@ object CollectionFolderSorter {
     }
 
     /**
+     * Applies a persisted user-defined folder order on top of the canonical Camera-first
+     * timestamp order. Any newly discovered folders not yet present in [customOrder] are
+     * appended after the pinned custom sequence in their canonical newest-to-oldest order.
+     */
+    fun applyCustomOrder(
+        folders: List<ScannedFolder>,
+        customOrder: List<String>
+    ): List<ScannedFolder> {
+        val defaultSorted = sortCollections(folders)
+        if (customOrder.isEmpty() || defaultSorted.size <= 1) return defaultSorted
+
+        val rankByPath = HashMap<String, Int>(customOrder.size * 2)
+        customOrder.forEachIndexed { index, path ->
+            if (path.isNotBlank() && !rankByPath.containsKey(path)) {
+                rankByPath[path] = index
+            }
+        }
+        if (rankByPath.isEmpty()) return defaultSorted
+
+        val pinned = ArrayList<ScannedFolder>(defaultSorted.size)
+        val unpinned = ArrayList<ScannedFolder>()
+        for (folder in defaultSorted) {
+            if (rankByPath.containsKey(folder.path)) {
+                pinned += folder
+            } else {
+                unpinned += folder
+            }
+        }
+        if (pinned.isEmpty()) return defaultSorted
+        pinned.sortBy { rankByPath[it.path] ?: Int.MAX_VALUE }
+        return pinned + unpinned
+    }
+
+    fun moveFolderInOrder(
+        orderedPaths: List<String>,
+        fromIndex: Int,
+        toIndex: Int
+    ): List<String> {
+        if (orderedPaths.size <= 1) return orderedPaths
+        if (fromIndex !in orderedPaths.indices || toIndex !in orderedPaths.indices || fromIndex == toIndex) {
+            return orderedPaths
+        }
+        val mutable = orderedPaths.toMutableList()
+        val item = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, item)
+        return mutable
+    }
+
+    /**
      * Builds the sibling destination path when renaming a folder in place,
      * e.g. `Pictures/Summer` + `Beach Trip` -> `Pictures/Beach Trip`.
      */

@@ -19,6 +19,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,6 +45,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -56,6 +59,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Photo
@@ -94,12 +98,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -290,12 +296,16 @@ fun VideoDurationBadge(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FolderHighlightsCarousel(
     folders: List<ScannedFolder>,
     selectedFolderPath: String?,
     onSelectFolder: (String?) -> Unit,
     onOpenAllCollections: (() -> Unit)? = null,
+    onReorderFolders: ((List<String>) -> Unit)? = null,
+    hasCustomCollectionsOrder: Boolean = false,
+    onResetCollectionsOrder: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val highlightFolders = remember(folders) {
@@ -304,6 +314,118 @@ fun FolderHighlightsCarousel(
     if (highlightFolders.isEmpty()) return
 
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val listState = rememberLazyListState()
+    val currentOnReorder by rememberUpdatedState(onReorderFolders)
+
+    // Local live order while dragging so cards glide at 60/120fps without waiting for DataStore
+    var localFolders by remember { mutableStateOf(highlightFolders) }
+    var pendingCommittedOrder by remember { mutableStateOf<List<String>?>(null) }
+    var draggedPath by remember { mutableStateOf<String?>(null) }
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var lastPointerX by remember { mutableFloatStateOf(0f) }
+    var didReorderDuringDrag by remember { mutableStateOf(false) }
+
+    LaunchedEffect(highlightFolders, draggedPath, pendingCommittedOrder) {
+        if (draggedPath == null) {
+            val pending = pendingCommittedOrder
+            if (pending == null) {
+                localFolders = highlightFolders
+            } else {
+                val incomingPaths = highlightFolders.map { it.path }
+                if (incomingPaths == pending) {
+                    pendingCommittedOrder = null
+                    localFolders = highlightFolders
+                } else {
+                    // Keep dropped order visible until DataStore emits the saved order
+                    val byPath = highlightFolders.associateBy { it.path }
+                    val ordered = pending.mapNotNull { byPath[it] }
+                    val extras = highlightFolders.filter { it.path !in pending.toHashSet() }
+                    localFolders = ordered + extras
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(pendingCommittedOrder) {
+        if (pendingCommittedOrder != null) {
+            delay(800L)
+            pendingCommittedOrder = null
+        }
+    }
+
+    fun trySwapDraggedWithNeighbors() {
+        val activePath = draggedPath ?: return
+        val currentIdx = localFolders.indexOfFirst { it.path == activePath }
+        if (currentIdx < 0) return
+
+        val visibleItems = listState.layoutInfo.visibleItemsInfo
+        val activeKey = "highlight_$activePath"
+        val currentInfo = visibleItems.firstOrNull { it.key == activeKey } ?: return
+        val draggedCenter = currentInfo.offset + currentInfo.size / 2f + dragOffsetX
+
+        if (dragOffsetX > 0f && currentIdx < localFolders.lastIndex) {
+            val nextFolder = localFolders[currentIdx + 1]
+            val nextInfo = visibleItems.firstOrNull { it.key == "highlight_${nextFolder.path}" }
+            if (nextInfo != null && draggedCenter > nextInfo.offset + nextInfo.size / 2f) {
+                val updated = localFolders.toMutableList()
+                updated.add(currentIdx + 1, updated.removeAt(currentIdx))
+                localFolders = updated
+                dragOffsetX -= (nextInfo.offset - currentInfo.offset).toFloat()
+                didReorderDuringDrag = true
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                return
+            }
+        } else if (dragOffsetX < 0f && currentIdx > 0) {
+            val prevFolder = localFolders[currentIdx - 1]
+            val prevInfo = visibleItems.firstOrNull { it.key == "highlight_${prevFolder.path}" }
+            if (prevInfo != null && draggedCenter < prevInfo.offset + prevInfo.size / 2f) {
+                val updated = localFolders.toMutableList()
+                updated.add(currentIdx - 1, updated.removeAt(currentIdx))
+                localFolders = updated
+                dragOffsetX += (currentInfo.offset - prevInfo.offset).toFloat()
+                didReorderDuringDrag = true
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+    }
+
+    // Smooth auto-scroll when dragging a collection card near the left or right viewport edge
+    LaunchedEffect(draggedPath) {
+        if (draggedPath == null) return@LaunchedEffect
+        val edgeThresholdPx = with(density) { 52.dp.toPx() }
+        val maxScrollStepPx = with(density) { 14.dp.toPx() }
+        while (draggedPath != null) {
+            val viewportWidth = listState.layoutInfo.viewportSize.width.toFloat()
+            if (viewportWidth > 0f) {
+                val scrollDelta = when {
+                    lastPointerX > viewportWidth - edgeThresholdPx && listState.canScrollForward -> {
+                        val factor = ((lastPointerX - (viewportWidth - edgeThresholdPx)) / edgeThresholdPx)
+                            .coerceIn(0.2f, 1f)
+                        factor * maxScrollStepPx
+                    }
+                    lastPointerX < edgeThresholdPx && listState.canScrollBackward -> {
+                        val factor = ((edgeThresholdPx - lastPointerX) / edgeThresholdPx)
+                            .coerceIn(0.2f, 1f)
+                        -factor * maxScrollStepPx
+                    }
+                    else -> 0f
+                }
+                if (scrollDelta != 0f) {
+                    val consumed = listState.scrollBy(scrollDelta)
+                    if (consumed != 0f) {
+                        dragOffsetX += consumed
+                        trySwapDraggedWithNeighbors()
+                    }
+                }
+            }
+            delay(16L)
+        }
+    }
+
+    val isDragging = draggedPath != null
+
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -326,7 +448,7 @@ fun FolderHighlightsCarousel(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
                     Text(
-                        text = "${highlightFolders.size}",
+                        text = "${localFolders.size}",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -334,138 +456,301 @@ fun FolderHighlightsCarousel(
                 }
             }
 
-            if (onOpenAllCollections != null) {
-                Surface(
-                    onClick = onOpenAllCollections,
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.testTag("photos_collections_see_all_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isDragging) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.testTag("photos_collections_drag_badge")
                     ) {
-                        Text(
-                            text = stringResource(R.string.collections_see_all),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DragIndicator,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.collections_drag_to_reorder),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                } else {
+                    if (hasCustomCollectionsOrder && onResetCollectionsOrder != null) {
+                        Surface(
+                            onClick = {
+                                pendingCommittedOrder = null
+                                onResetCollectionsOrder()
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.testTag("photos_collections_reset_order_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.collections_reset_order),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                    if (onOpenAllCollections != null) {
+                        Surface(
+                            onClick = onOpenAllCollections,
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.testTag("photos_collections_see_all_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.collections_see_all),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
+        val reorderModifier = if (onReorderFolders != null && localFolders.size > 1) {
+            Modifier.pointerInput(listState) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { startOffset ->
+                        val contentX = startOffset.x + listState.layoutInfo.viewportStartOffset
+                        val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                            contentX >= item.offset && contentX <= (item.offset + item.size)
+                        }
+                        val hitKey = hit?.key as? String
+                        val hitPath = hitKey?.removePrefix("highlight_")
+                        if (hitPath != null && localFolders.any { it.path == hitPath }) {
+                            draggedPath = hitPath
+                            dragOffsetX = 0f
+                            lastPointerX = startOffset.x
+                            didReorderDuringDrag = false
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (draggedPath != null) {
+                            change.consume()
+                            lastPointerX = change.position.x
+                            dragOffsetX += dragAmount.x
+                            trySwapDraggedWithNeighbors()
+                        }
+                    },
+                    onDragEnd = {
+                        val shouldCommit = didReorderDuringDrag
+                        val finalOrder = localFolders.map { it.path }
+                        draggedPath = null
+                        dragOffsetX = 0f
+                        didReorderDuringDrag = false
+                        if (shouldCommit) {
+                            pendingCommittedOrder = finalOrder
+                            currentOnReorder?.invoke(finalOrder)
+                        }
+                    },
+                    onDragCancel = {
+                        val shouldCommit = didReorderDuringDrag
+                        val finalOrder = localFolders.map { it.path }
+                        draggedPath = null
+                        dragOffsetX = 0f
+                        didReorderDuringDrag = false
+                        if (shouldCommit) {
+                            pendingCommittedOrder = finalOrder
+                            currentOnReorder?.invoke(finalOrder)
+                        }
+                    }
+                )
+            }
+        } else {
+            Modifier
+        }
+
         LazyRow(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
+                .then(reorderModifier)
                 .testTag("folder_highlights_carousel"),
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-        items(highlightFolders, key = { "highlight_${it.path}" }) { folder ->
-            val isSelected = selectedFolderPath == folder.path
-            Box(
-                modifier = Modifier
-                    .width(126.dp)
-                    .height(164.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .clickable {
-                        onSelectFolder(if (isSelected) null else folder.path)
-                    }
-                    .testTag("highlight_card_${folder.name.lowercase()}")
-            ) {
-                if (folder.coverUri != null) {
-                    val coverRequest = remember(folder.coverUri) {
-                        ImageRequest.Builder(context)
-                            .data(folder.coverUri)
-                            .memoryCacheKey("folder_cover_${folder.path}")
-                            .size(320)
-                            .allowRgb565(true)
-                            .crossfade(false)
-                            .build()
-                    }
-                    AsyncImage(
-                        model = coverRequest,
-                        contentDescription = folder.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+            items(localFolders, key = { "highlight_${it.path}" }) { folder ->
+                val isSelected = selectedFolderPath == folder.path
+                val isDraggedItem = draggedPath == folder.path
+                val cardScale by animateFloatAsState(
+                    targetValue = if (isDraggedItem) 1.06f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "collectionCardScale"
+                )
+                val itemModifier = if (isDraggedItem) {
+                    Modifier.zIndex(10f)
                 } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Folder,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                            modifier = Modifier.size(36.dp)
+                    Modifier
+                        .zIndex(0f)
+                        .animateItem(
+                            placementSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
                         )
-                    }
                 }
 
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.12f),
-                                    Color.Black.copy(alpha = 0.72f)
+                    modifier = itemModifier
+                        .width(126.dp)
+                        .height(164.dp)
+                        .graphicsLayer {
+                            translationX = if (isDraggedItem) dragOffsetX else 0f
+                            scaleX = cardScale
+                            scaleY = cardScale
+                            shadowElevation = if (isDraggedItem) 24f else 0f
+                            alpha = if (isDraggedItem) 0.96f else 1f
+                        }
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .then(
+                            if (isDraggedItem) {
+                                Modifier.border(
+                                    width = 2.5.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = RoundedCornerShape(18.dp)
                                 )
-                            )
+                            } else {
+                                Modifier
+                            }
                         )
-                )
-
-                if (isSelected) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .size(24.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        .clickable(enabled = !isDragging) {
+                            onSelectFolder(if (isSelected) null else folder.path)
+                        }
+                        .testTag("highlight_card_${folder.name.lowercase()}")
+                ) {
+                    if (folder.coverUri != null) {
+                        val coverRequest = remember(folder.coverUri) {
+                            ImageRequest.Builder(context)
+                                .data(folder.coverUri)
+                                .memoryCacheKey("folder_cover_${folder.path}")
+                                .size(320)
+                                .allowRgb565(true)
+                                .crossfade(false)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = coverRequest,
+                            contentDescription = folder.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = "Selected folder",
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(15.dp)
+                                imageVector = Icons.Filled.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                modifier = Modifier.size(36.dp)
                             )
                         }
                     }
-                }
 
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(12.dp)
-                ) {
-                    Text(
-                        text = if (folder.isDefaultCameraRoot) "Camera" else folder.name,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.12f),
+                                        Color.Black.copy(alpha = 0.72f)
+                                    )
+                                )
+                            )
                     )
-                    Text(
-                        text = "${folder.photoCount} item${if (folder.photoCount == 1) "" else "s"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
+
+                    if (isDraggedItem) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .size(24.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.DragIndicator,
+                                    contentDescription = stringResource(R.string.collections_drag_to_reorder),
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    } else if (isSelected) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .size(24.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = "Selected folder",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = if (folder.isDefaultCameraRoot) "Camera" else folder.name,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${folder.photoCount} item${if (folder.photoCount == 1) "" else "s"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
                 }
             }
-        }
         }
     }
 }
@@ -557,6 +842,9 @@ fun GalleryPhotosContent(
     onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit,
     onOpenAllCollections: (() -> Unit)? = null,
+    onReorderFolders: ((List<String>) -> Unit)? = null,
+    hasCustomCollectionsOrder: Boolean = false,
+    onResetCollectionsOrder: (() -> Unit)? = null,
     topContentPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -629,6 +917,9 @@ fun GalleryPhotosContent(
                     },
                     onSelectFolder = onSelectFolder,
                     onOpenAllCollections = onOpenAllCollections,
+                    onReorderFolders = onReorderFolders,
+                    hasCustomCollectionsOrder = hasCustomCollectionsOrder,
+                    onResetCollectionsOrder = onResetCollectionsOrder,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
                 )
@@ -654,6 +945,9 @@ fun GalleryPhotosContent(
                     topContentPadding = topContentPadding,
                     onSelectFolder = onSelectFolder,
                     onOpenAllCollections = onOpenAllCollections,
+                    onReorderFolders = onReorderFolders,
+                    hasCustomCollectionsOrder = hasCustomCollectionsOrder,
+                    onResetCollectionsOrder = onResetCollectionsOrder,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
                 )
@@ -678,6 +972,9 @@ fun GalleryPhotosContent(
                     topContentPadding = topContentPadding,
                     onSelectFolder = onSelectFolder,
                     onOpenAllCollections = onOpenAllCollections,
+                    onReorderFolders = onReorderFolders,
+                    hasCustomCollectionsOrder = hasCustomCollectionsOrder,
+                    onResetCollectionsOrder = onResetCollectionsOrder,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
                 )
@@ -701,6 +998,9 @@ fun GalleryPhotosContent(
                     topContentPadding = topContentPadding,
                     onSelectFolder = onSelectFolder,
                     onOpenAllCollections = onOpenAllCollections,
+                    onReorderFolders = onReorderFolders,
+                    hasCustomCollectionsOrder = hasCustomCollectionsOrder,
+                    onResetCollectionsOrder = onResetCollectionsOrder,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick
                 )
@@ -719,6 +1019,9 @@ fun GalleryPhotosContent(
                     topContentPadding = topContentPadding,
                     onSelectFolder = onSelectFolder,
                     onOpenAllCollections = onOpenAllCollections,
+                    onReorderFolders = onReorderFolders,
+                    hasCustomCollectionsOrder = hasCustomCollectionsOrder,
+                    onResetCollectionsOrder = onResetCollectionsOrder,
                     onPhotoClick = onPhotoClick,
                     onPhotoLongClick = onPhotoLongClick,
                     onSharePhoto = onSharePhoto
@@ -852,6 +1155,9 @@ private fun PinchZoomTimelineGrid(
     onCommitColumns: (Int) -> Unit,
     onSelectFolder: (String?) -> Unit,
     onOpenAllCollections: (() -> Unit)?,
+    onReorderFolders: ((List<String>) -> Unit)?,
+    hasCustomCollectionsOrder: Boolean,
+    onResetCollectionsOrder: (() -> Unit)?,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit
 ) {
@@ -1314,6 +1620,9 @@ private fun PinchZoomTimelineGrid(
                                 selectedFolderPath = selectedFolderPath,
                                 onSelectFolder = onSelectFolder,
                                 onOpenAllCollections = onOpenAllCollections,
+                                onReorderFolders = onReorderFolders,
+                                hasCustomCollectionsOrder = hasCustomCollectionsOrder,
+                                onResetCollectionsOrder = onResetCollectionsOrder,
                                 modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
                             )
                         }
@@ -1484,6 +1793,9 @@ private fun TimelinePhotoGrid(
     topContentPadding: Dp,
     onSelectFolder: (String?) -> Unit,
     onOpenAllCollections: (() -> Unit)?,
+    onReorderFolders: ((List<String>) -> Unit)?,
+    hasCustomCollectionsOrder: Boolean,
+    onResetCollectionsOrder: (() -> Unit)?,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit
 ) {
@@ -1537,6 +1849,9 @@ private fun TimelinePhotoGrid(
                     selectedFolderPath = selectedFolderPath,
                     onSelectFolder = onSelectFolder,
                     onOpenAllCollections = onOpenAllCollections,
+                    onReorderFolders = onReorderFolders,
+                    hasCustomCollectionsOrder = hasCustomCollectionsOrder,
+                    onResetCollectionsOrder = onResetCollectionsOrder,
                     modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
                 )
             }
@@ -1738,6 +2053,9 @@ private fun ComfortablePhotoGrid(
     topContentPadding: Dp,
     onSelectFolder: (String?) -> Unit,
     onOpenAllCollections: (() -> Unit)?,
+    onReorderFolders: ((List<String>) -> Unit)?,
+    hasCustomCollectionsOrder: Boolean,
+    onResetCollectionsOrder: (() -> Unit)?,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit
 ) {
@@ -1765,6 +2083,9 @@ private fun ComfortablePhotoGrid(
                     selectedFolderPath = selectedFolderPath,
                     onSelectFolder = onSelectFolder,
                     onOpenAllCollections = onOpenAllCollections,
+                    onReorderFolders = onReorderFolders,
+                    hasCustomCollectionsOrder = hasCustomCollectionsOrder,
+                    onResetCollectionsOrder = onResetCollectionsOrder,
                     modifier = Modifier.padding(vertical = 4.dp)
                 )
             }
@@ -1922,6 +2243,9 @@ private fun MasonryPhotoWall(
     topContentPadding: Dp,
     onSelectFolder: (String?) -> Unit,
     onOpenAllCollections: (() -> Unit)?,
+    onReorderFolders: ((List<String>) -> Unit)?,
+    hasCustomCollectionsOrder: Boolean,
+    onResetCollectionsOrder: (() -> Unit)?,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit
 ) {
@@ -1945,6 +2269,9 @@ private fun MasonryPhotoWall(
                     selectedFolderPath = selectedFolderPath,
                     onSelectFolder = onSelectFolder,
                     onOpenAllCollections = onOpenAllCollections,
+                    onReorderFolders = onReorderFolders,
+                    hasCustomCollectionsOrder = hasCustomCollectionsOrder,
+                    onResetCollectionsOrder = onResetCollectionsOrder,
                     modifier = Modifier.padding(bottom = 4.dp)
                 )
             }
@@ -2048,6 +2375,9 @@ private fun DetailedPhotoList(
     topContentPadding: Dp,
     onSelectFolder: (String?) -> Unit,
     onOpenAllCollections: (() -> Unit)?,
+    onReorderFolders: ((List<String>) -> Unit)?,
+    hasCustomCollectionsOrder: Boolean,
+    onResetCollectionsOrder: (() -> Unit)?,
     onPhotoClick: (PhotoItem) -> Unit,
     onPhotoLongClick: (PhotoItem) -> Unit,
     onSharePhoto: (PhotoItem) -> Unit
@@ -2071,6 +2401,9 @@ private fun DetailedPhotoList(
                     selectedFolderPath = selectedFolderPath,
                     onSelectFolder = onSelectFolder,
                     onOpenAllCollections = onOpenAllCollections,
+                    onReorderFolders = onReorderFolders,
+                    hasCustomCollectionsOrder = hasCustomCollectionsOrder,
+                    onResetCollectionsOrder = onResetCollectionsOrder,
                     modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
                 )
             }
