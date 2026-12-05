@@ -305,5 +305,8 @@
     <string name="details_no_location">No GPS location embedded in this file.</string>
     <string name="details_hdr_switch_label">Ultra HDR display</string>
     <string name="details_hdr_switch_desc">Boost highlights using the embedded HDR gain map</string>
+    <string name="action_file_operations">File operations</string>
+    <string name="action_files_short">Files</string>
+    <string name="action_delete_permanently_short">Delete permanently</string>
 </resources>
 

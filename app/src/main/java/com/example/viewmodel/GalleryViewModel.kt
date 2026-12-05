@@ -2044,6 +2044,124 @@ class GalleryViewModel(
         }
     }
 
+    fun copyPhotosToFolder(
+        photos: List<PhotoItem>,
+        destinationFolderPath: String
+    ) {
+        if (photos.isEmpty()) return
+        viewModelScope.launch {
+            var copiedCount = 0
+            val firstVideo = photos.any { it.isVideo }
+            val normalizedLabel = CameraFolderScanner
+                .normalizeDestinationRelativePath(destinationFolderPath, firstVideo)
+                .trimEnd('/')
+            for (photo in photos) {
+                val uri = scanner.copyPhotoToFolder(photo, destinationFolderPath)
+                if (uri != null) copiedCount++
+            }
+            AppLogger.i(
+                AppLogCategory.MEDIA,
+                "GalleryVM",
+                "Batch copied $copiedCount/${photos.size} items to $normalizedLabel"
+            )
+            internalState.update {
+                it.copy(
+                    isSelectionMode = false,
+                    selectedPhotoIds = emptySet(),
+                    statusBannerMessage = if (copiedCount > 0) {
+                        "Copied $copiedCount item${if (copiedCount == 1) "" else "s"} to $normalizedLabel"
+                    } else {
+                        "Could not copy selected items to $normalizedLabel"
+                    }
+                )
+            }
+            if (copiedCount > 0) {
+                triggerRescan()
+            }
+        }
+    }
+
+    fun movePhotosToFolder(
+        photos: List<PhotoItem>,
+        destinationFolderPath: String
+    ) {
+        if (photos.isEmpty()) return
+        viewModelScope.launch {
+            val copiedOriginals = mutableListOf<PhotoItem>()
+            var skippedSameFolder = 0
+            val firstVideo = photos.any { it.isVideo }
+            val normalizedLabel = CameraFolderScanner
+                .normalizeDestinationRelativePath(destinationFolderPath, firstVideo)
+                .trimEnd('/')
+
+            for (photo in photos) {
+                val normalizedDest = CameraFolderScanner
+                    .normalizeDestinationRelativePath(destinationFolderPath, photo.isVideo)
+                    .trimEnd('/')
+                if (normalizedDest.equals(photo.folderPath.trim('/'), ignoreCase = true)) {
+                    skippedSameFolder++
+                    continue
+                }
+                val copiedUri = scanner.copyPhotoToFolder(photo, destinationFolderPath)
+                if (copiedUri != null) {
+                    copiedOriginals += photo
+                }
+            }
+
+            if (copiedOriginals.isEmpty()) {
+                internalState.update {
+                    it.copy(
+                        isSelectionMode = false,
+                        selectedPhotoIds = emptySet(),
+                        statusBannerMessage = if (skippedSameFolder > 0) {
+                            "Selected items are already in $normalizedLabel"
+                        } else {
+                            "Could not move selected items to $normalizedLabel"
+                        }
+                    )
+                }
+                return@launch
+            }
+
+            val deleteOutcome = scanner.deletePhotos(copiedOriginals)
+            if (deleteOutcome.removedImportedUris.isNotEmpty()) {
+                preferencesRepository.removeImportedPhotoUris(deleteOutcome.removedImportedUris)
+            }
+            if (deleteOutcome.removedGooglePhotosUris.isNotEmpty()) {
+                preferencesRepository.removeGooglePhotosUris(deleteOutcome.removedGooglePhotosUris)
+            }
+            if (deleteOutcome.deletedIds.isNotEmpty()) {
+                removeDeletedFromInMemoryState(deleteOutcome.deletedIds, internalState.value.trashedItems)
+            }
+
+            val movedNow = deleteOutcome.deletedIds.size
+            val pendingConsent = deleteOutcome.requiresMediaStoreConsentUris
+            AppLogger.i(
+                AppLogCategory.MEDIA,
+                "GalleryVM",
+                "Batch move to $normalizedLabel: copied=${copiedOriginals.size}, deletedNow=$movedNow, pendingConsent=${pendingConsent.size}"
+            )
+            internalState.update {
+                it.copy(
+                    isSelectionMode = false,
+                    selectedPhotoIds = emptySet(),
+                    pendingMediaStoreTrashConsents = emptyList(),
+                    pendingMediaStoreVaultConsents = emptyList(),
+                    pendingMediaStoreDeleteUris = pendingConsent,
+                    statusBannerMessage = when {
+                        pendingConsent.isNotEmpty() ->
+                            "Confirm to finish moving ${pendingConsent.size} item${if (pendingConsent.size == 1) "" else "s"} to $normalizedLabel"
+                        movedNow > 0 ->
+                            "Moved $movedNow item${if (movedNow == 1) "" else "s"} to $normalizedLabel"
+                        else ->
+                            "Copied ${copiedOriginals.size} item${if (copiedOriginals.size == 1) "" else "s"} to $normalizedLabel (originals kept)"
+                    }
+                )
+            }
+            triggerRescan()
+        }
+    }
+
     fun triggerRescan(overridePrefs: GalleryPreferences? = null) {
         val prefs = overridePrefs ?: latestPreferences
         scanJob?.cancel()

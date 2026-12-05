@@ -46,7 +46,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
@@ -54,7 +56,9 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HdrOn
@@ -63,9 +67,11 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Search
@@ -74,6 +80,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.outlined.Photo
@@ -173,6 +180,9 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     var photosPendingDeleteConfirm by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var photosPendingVaultConfirm by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var deletePermanentlyInstead by remember { mutableStateOf(false) }
+    var showSelectionFileOpsSheet by remember { mutableStateOf(false) }
+    var batchTransferMode by remember { mutableStateOf<FolderTransferMode?>(null) }
+    var batchTransferPhotos by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var isGalleryChromeVisible by remember { mutableStateOf(true) }
     var topChromeHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
@@ -583,11 +593,27 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 if (uiState.isSelectionMode && uiState.destination == MainDestination.GALLERY) {
+                                    val singleSelectedImage = uiState.selectedPhotos
+                                        .singleOrNull()
+                                        ?.takeIf { !it.isVideo }
                                     SelectionTopBar(
                                         selectedCount = uiState.selectedPhotoIds.size,
                                         totalCount = uiState.visiblePhotos.size,
+                                        singleSelectedImage = singleSelectedImage,
                                         onClearSelection = { viewModel.clearSelection() },
                                         onToggleSelectAll = { viewModel.toggleSelectAllVisible() },
+                                        onCopySelected = {
+                                            if (uiState.selectedPhotos.isNotEmpty()) {
+                                                batchTransferPhotos = uiState.selectedPhotos
+                                                batchTransferMode = FolderTransferMode.COPY
+                                            }
+                                        },
+                                        onMoveSelected = {
+                                            if (uiState.selectedPhotos.isNotEmpty()) {
+                                                batchTransferPhotos = uiState.selectedPhotos
+                                                batchTransferMode = FolderTransferMode.MOVE
+                                            }
+                                        },
                                         onLockSelected = {
                                             if (uiState.selectedPhotos.isNotEmpty()) {
                                                 photosPendingVaultConfirm = uiState.selectedPhotos
@@ -598,12 +624,27 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                                 viewModel.requestGooglePhotosExport(uiState.selectedPhotos)
                                             }
                                         },
+                                        onPrintSingle = { photo ->
+                                            PhotoPrintHelper.printPhoto(context, photo)
+                                        },
+                                        onSetWallpaperSingle = { photo ->
+                                            Formatters.setAsWallpaper(context, photo)
+                                        },
+                                        onSetContactAvatarSingle = { photo ->
+                                            Formatters.setAsContactAvatar(context, photo)
+                                        },
                                         onShareSelected = {
                                             Formatters.sharePhotos(context, uiState.selectedPhotos)
                                         },
                                         onDeleteSelected = {
                                             if (uiState.selectedPhotos.isNotEmpty()) {
                                                 deletePermanentlyInstead = false
+                                                photosPendingDeleteConfirm = uiState.selectedPhotos
+                                            }
+                                        },
+                                        onDeletePermanentlySelected = {
+                                            if (uiState.selectedPhotos.isNotEmpty()) {
+                                                deletePermanentlyInstead = true
                                                 photosPendingDeleteConfirm = uiState.selectedPhotos
                                             }
                                         }
@@ -710,14 +751,9 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                     showRecycleBinOverlay = true
                                 },
                                 onLaunchCamera = launchStockCamera,
-                                onLockSelected = {
+                                onOpenFileOps = {
                                     if (uiState.selectedPhotos.isNotEmpty()) {
-                                        photosPendingVaultConfirm = uiState.selectedPhotos
-                                    }
-                                },
-                                onExportGooglePhotos = {
-                                    if (uiState.selectedPhotos.isNotEmpty()) {
-                                        viewModel.requestGooglePhotosExport(uiState.selectedPhotos)
+                                        showSelectionFileOpsSheet = true
                                     }
                                 },
                                 onShareSelected = {
@@ -928,6 +964,101 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 },
                 onDismiss = {
                     editingPhoto = null
+                }
+            )
+        }
+    }
+
+    if (showSelectionFileOpsSheet && uiState.selectedPhotos.isNotEmpty()) {
+        val selectedList = uiState.selectedPhotos
+        val singleImage = selectedList.singleOrNull()?.takeIf { !it.isVideo }
+        ModalBottomSheet(
+            onDismissRequest = { showSelectionFileOpsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+        ) {
+            SelectionFileOperationsSheet(
+                selectedPhotos = selectedList,
+                singleImage = singleImage,
+                onCopyTo = {
+                    showSelectionFileOpsSheet = false
+                    batchTransferPhotos = selectedList
+                    batchTransferMode = FolderTransferMode.COPY
+                },
+                onMoveTo = {
+                    showSelectionFileOpsSheet = false
+                    batchTransferPhotos = selectedList
+                    batchTransferMode = FolderTransferMode.MOVE
+                },
+                onLockSelected = {
+                    showSelectionFileOpsSheet = false
+                    photosPendingVaultConfirm = selectedList
+                },
+                onExportGooglePhotos = {
+                    showSelectionFileOpsSheet = false
+                    viewModel.requestGooglePhotosExport(selectedList)
+                },
+                onPrintSingle = { photo ->
+                    showSelectionFileOpsSheet = false
+                    PhotoPrintHelper.printPhoto(context, photo)
+                },
+                onSetWallpaperSingle = { photo ->
+                    showSelectionFileOpsSheet = false
+                    Formatters.setAsWallpaper(context, photo)
+                },
+                onSetContactAvatarSingle = { photo ->
+                    showSelectionFileOpsSheet = false
+                    Formatters.setAsContactAvatar(context, photo)
+                },
+                onDeletePermanently = {
+                    showSelectionFileOpsSheet = false
+                    deletePermanentlyInstead = true
+                    photosPendingDeleteConfirm = selectedList
+                }
+            )
+        }
+    }
+
+    val activeBatchTransferMode = batchTransferMode
+    val activeBatchPhotos = batchTransferPhotos
+    if (activeBatchTransferMode != null && activeBatchPhotos.isNotEmpty()) {
+        val availableFolderPaths = remember(uiState.scannedFolders) {
+            uiState.scannedFolders
+                .map { it.path }
+                .filter { it.isNotBlank() && !it.equals("All Camera", ignoreCase = true) }
+                .distinct()
+        }
+        val subtitle = if (activeBatchPhotos.size == 1) {
+            activeBatchPhotos.first().displayName
+        } else {
+            "${activeBatchPhotos.size} items selected"
+        }
+        ModalBottomSheet(
+            onDismissRequest = {
+                batchTransferMode = null
+                batchTransferPhotos = emptyList()
+            },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+        ) {
+            DestinationFolderPickerSheet(
+                mode = activeBatchTransferMode,
+                photo = activeBatchPhotos.first(),
+                availableFolderPaths = availableFolderPaths,
+                subtitleOverride = subtitle,
+                isBatchSelection = activeBatchPhotos.size > 1,
+                hasAnyVideo = activeBatchPhotos.any { it.isVideo },
+                onSelectFolder = { destination ->
+                    val modeToRun = activeBatchTransferMode
+                    val itemsToRun = activeBatchPhotos
+                    batchTransferMode = null
+                    batchTransferPhotos = emptyList()
+                    when (modeToRun) {
+                        FolderTransferMode.COPY -> viewModel.copyPhotosToFolder(itemsToRun, destination)
+                        FolderTransferMode.MOVE -> viewModel.movePhotosToFolder(itemsToRun, destination)
+                    }
                 }
             )
         }
@@ -1187,8 +1318,7 @@ private fun FloatingBottomDockContainer(
     onOpenPrivateVault: () -> Unit,
     onOpenRecycleBin: () -> Unit,
     onLaunchCamera: () -> Unit,
-    onLockSelected: () -> Unit,
-    onExportGooglePhotos: () -> Unit,
+    onOpenFileOps: () -> Unit,
     onShareSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
     modifier: Modifier = Modifier
@@ -1239,30 +1369,7 @@ private fun FloatingBottomDockContainer(
                             }
 
                             Surface(
-                                onClick = onLockSelected,
-                                enabled = hasSelected,
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                contentColor = if (hasSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("dock_lock_selected_button")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Lock,
-                                        contentDescription = stringResource(R.string.action_move_to_vault),
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                onClick = onExportGooglePhotos,
+                                onClick = onOpenFileOps,
                                 enabled = hasSelected,
                                 shape = RoundedCornerShape(50),
                                 color = if (hasSelected) {
@@ -1278,7 +1385,7 @@ private fun FloatingBottomDockContainer(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
-                                    .testTag("dock_export_google_photos_button")
+                                    .testTag("dock_file_ops_button")
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp),
@@ -1286,13 +1393,13 @@ private fun FloatingBottomDockContainer(
                                     horizontalArrangement = Arrangement.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.CloudUpload,
-                                        contentDescription = stringResource(R.string.action_export_google_photos),
+                                        imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
+                                        contentDescription = stringResource(R.string.action_file_operations),
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = stringResource(R.string.action_export_google_photos_short),
+                                        text = stringResource(R.string.action_files_short),
                                         style = MaterialTheme.typography.labelLarge,
                                         maxLines = 1
                                     )
@@ -1569,13 +1676,22 @@ private fun FloatingBottomDockContainer(
 private fun SelectionTopBar(
     selectedCount: Int,
     totalCount: Int,
+    singleSelectedImage: PhotoItem?,
     onClearSelection: () -> Unit,
     onToggleSelectAll: () -> Unit,
+    onCopySelected: () -> Unit,
+    onMoveSelected: () -> Unit,
     onLockSelected: () -> Unit,
     onExportGooglePhotos: () -> Unit,
+    onPrintSingle: (PhotoItem) -> Unit,
+    onSetWallpaperSingle: (PhotoItem) -> Unit,
+    onSetContactAvatarSingle: (PhotoItem) -> Unit,
     onShareSelected: () -> Unit,
-    onDeleteSelected: () -> Unit
+    onDeleteSelected: () -> Unit,
+    onDeletePermanentlySelected: () -> Unit
 ) {
+    var showFileOpsMenu by remember { mutableStateOf(false) }
+
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -1616,26 +1732,6 @@ private fun SelectionTopBar(
                 )
             }
             IconButton(
-                onClick = onLockSelected,
-                enabled = selectedCount > 0,
-                modifier = Modifier.testTag("selection_lock_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Lock,
-                    contentDescription = stringResource(R.string.action_move_to_vault)
-                )
-            }
-            IconButton(
-                onClick = onExportGooglePhotos,
-                enabled = selectedCount > 0,
-                modifier = Modifier.testTag("selection_export_google_photos_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.CloudUpload,
-                    contentDescription = stringResource(R.string.action_export_google_photos)
-                )
-            }
-            IconButton(
                 onClick = onShareSelected,
                 enabled = selectedCount > 0,
                 modifier = Modifier.testTag("selection_share_button")
@@ -1660,8 +1756,284 @@ private fun SelectionTopBar(
                     }
                 )
             }
+            Box {
+                IconButton(
+                    onClick = { showFileOpsMenu = true },
+                    enabled = selectedCount > 0,
+                    modifier = Modifier.testTag("selection_file_ops_menu_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = stringResource(R.string.action_file_operations)
+                    )
+                }
+                DropdownMenu(
+                    expanded = showFileOpsMenu,
+                    onDismissRequest = { showFileOpsMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_copy_to)) },
+                        leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                        onClick = {
+                            showFileOpsMenu = false
+                            onCopySelected()
+                        },
+                        modifier = Modifier.testTag("selection_menu_copy_to")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_move_to)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) },
+                        onClick = {
+                            showFileOpsMenu = false
+                            onMoveSelected()
+                        },
+                        modifier = Modifier.testTag("selection_menu_move_to")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_move_to_vault)) },
+                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                        onClick = {
+                            showFileOpsMenu = false
+                            onLockSelected()
+                        },
+                        modifier = Modifier.testTag("selection_menu_lock")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_export_google_photos)) },
+                        leadingIcon = { Icon(Icons.Filled.CloudUpload, contentDescription = null) },
+                        onClick = {
+                            showFileOpsMenu = false
+                            onExportGooglePhotos()
+                        },
+                        modifier = Modifier.testTag("selection_menu_export_google_photos")
+                    )
+                    if (singleSelectedImage != null) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_print)) },
+                            leadingIcon = { Icon(Icons.Filled.Print, contentDescription = null) },
+                            onClick = {
+                                showFileOpsMenu = false
+                                onPrintSingle(singleSelectedImage)
+                            },
+                            modifier = Modifier.testTag("selection_menu_print")
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_set_as_wallpaper)) },
+                            leadingIcon = { Icon(Icons.Filled.Wallpaper, contentDescription = null) },
+                            onClick = {
+                                showFileOpsMenu = false
+                                onSetWallpaperSingle(singleSelectedImage)
+                            },
+                            modifier = Modifier.testTag("selection_menu_wallpaper")
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_set_as_contact_avatar)) },
+                            leadingIcon = { Icon(Icons.Filled.AccountCircle, contentDescription = null) },
+                            onClick = {
+                                showFileOpsMenu = false
+                                onSetContactAvatarSingle(singleSelectedImage)
+                            },
+                            modifier = Modifier.testTag("selection_menu_contact_avatar")
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.action_delete_permanently_short),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteForever,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        onClick = {
+                            showFileOpsMenu = false
+                            onDeletePermanentlySelected()
+                        },
+                        modifier = Modifier.testTag("selection_menu_delete_permanently")
+                    )
+                }
+            }
         }
     )
+}
+
+@Composable
+private fun SelectionFileOperationsSheet(
+    selectedPhotos: List<PhotoItem>,
+    singleImage: PhotoItem?,
+    onCopyTo: () -> Unit,
+    onMoveTo: () -> Unit,
+    onLockSelected: () -> Unit,
+    onExportGooglePhotos: () -> Unit,
+    onPrintSingle: (PhotoItem) -> Unit,
+    onSetWallpaperSingle: (PhotoItem) -> Unit,
+    onSetContactAvatarSingle: (PhotoItem) -> Unit,
+    onDeletePermanently: () -> Unit
+) {
+    val totalBytes = remember(selectedPhotos) { selectedPhotos.sumOf { it.sizeBytes.coerceAtLeast(0L) } }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.action_file_operations),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = buildString {
+                append("${selectedPhotos.size} item${if (selectedPhotos.size == 1) "" else "s"} selected")
+                if (totalBytes > 0L) {
+                    append("  •  ")
+                    append(Formatters.formatFileSize(totalBytes))
+                }
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FileOperationRow(
+                icon = Icons.Filled.ContentCopy,
+                title = stringResource(R.string.action_copy_to),
+                subtitle = "Keep originals and save copies into another folder",
+                onClick = onCopyTo,
+                testTag = "sheet_file_op_copy_to"
+            )
+            FileOperationRow(
+                icon = Icons.AutoMirrored.Filled.DriveFileMove,
+                title = stringResource(R.string.action_move_to),
+                subtitle = "Transfer selected items to another folder",
+                onClick = onMoveTo,
+                testTag = "sheet_file_op_move_to"
+            )
+            FileOperationRow(
+                icon = Icons.Filled.Lock,
+                title = stringResource(R.string.action_move_to_vault),
+                subtitle = "Hide behind Locked Folder authentication",
+                onClick = onLockSelected,
+                testTag = "sheet_file_op_lock"
+            )
+            FileOperationRow(
+                icon = Icons.Filled.CloudUpload,
+                title = stringResource(R.string.action_export_google_photos),
+                subtitle = "Back up or share selected items to Google Photos",
+                onClick = onExportGooglePhotos,
+                testTag = "sheet_file_op_export_google"
+            )
+            if (singleImage != null) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+                FileOperationRow(
+                    icon = Icons.Filled.Print,
+                    title = stringResource(R.string.action_print),
+                    subtitle = "Send photo to Android print service",
+                    onClick = { onPrintSingle(singleImage) },
+                    testTag = "sheet_file_op_print"
+                )
+                FileOperationRow(
+                    icon = Icons.Filled.Wallpaper,
+                    title = stringResource(R.string.action_set_as_wallpaper),
+                    subtitle = "Crop and apply to Home or Lock screen",
+                    onClick = { onSetWallpaperSingle(singleImage) },
+                    testTag = "sheet_file_op_wallpaper"
+                )
+                FileOperationRow(
+                    icon = Icons.Filled.AccountCircle,
+                    title = stringResource(R.string.action_set_as_contact_avatar),
+                    subtitle = "Assign photo to a contact profile",
+                    onClick = { onSetContactAvatarSingle(singleImage) },
+                    testTag = "sheet_file_op_contact_avatar"
+                )
+            }
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 4.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+            FileOperationRow(
+                icon = Icons.Filled.DeleteForever,
+                title = stringResource(R.string.action_delete_permanently_short),
+                subtitle = "Remove immediately without moving to Recycle Bin",
+                isDestructive = true,
+                onClick = onDeletePermanently,
+                testTag = "sheet_file_op_delete_permanently"
+            )
+        }
+    }
+}
+
+@Composable
+private fun FileOperationRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String,
+    isDestructive: Boolean = false
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (isDestructive) {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isDestructive) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (isDestructive) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

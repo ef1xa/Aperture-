@@ -138,7 +138,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-private enum class FolderTransferMode {
+internal enum class FolderTransferMode {
     COPY,
     MOVE
 }
@@ -736,27 +736,34 @@ fun PhotoViewerOverlay(
 }
 
 @Composable
-private fun DestinationFolderPickerSheet(
+internal fun DestinationFolderPickerSheet(
     mode: FolderTransferMode,
     photo: PhotoItem,
     availableFolderPaths: List<String>,
-    onSelectFolder: (String) -> Unit
+    onSelectFolder: (String) -> Unit,
+    subtitleOverride: String? = null,
+    isBatchSelection: Boolean = false,
+    hasAnyVideo: Boolean = photo.isVideo
 ) {
     var customFolderName by remember { mutableStateOf("") }
 
-    val candidateFolders = remember(availableFolderPaths, photo.isVideo) {
-        val defaults = if (photo.isVideo) {
+    val candidateFolders = remember(availableFolderPaths, hasAnyVideo) {
+        val defaults = if (hasAnyVideo) {
             listOf("DCIM/Camera", "Movies", "Pictures")
         } else {
             listOf("DCIM/Camera", "Pictures", "Pictures/Favorites")
         }
         (defaults + availableFolderPaths)
-            .map { CameraFolderScanner.normalizeDestinationRelativePath(it, photo.isVideo).trimEnd('/') }
+            .map { CameraFolderScanner.normalizeDestinationRelativePath(it, hasAnyVideo).trimEnd('/') }
             .distinct()
             .sortedWith(compareBy<String> { it != "DCIM/Camera" }.thenBy { it.lowercase() })
     }
-    val currentNormalizedFolder = remember(photo.folderPath, photo.isVideo) {
-        CameraFolderScanner.normalizeDestinationRelativePath(photo.folderPath, photo.isVideo).trimEnd('/')
+    val currentNormalizedFolder = remember(photo.folderPath, photo.isVideo, isBatchSelection) {
+        if (isBatchSelection) {
+            null
+        } else {
+            CameraFolderScanner.normalizeDestinationRelativePath(photo.folderPath, photo.isVideo).trimEnd('/')
+        }
     }
 
     Column(
@@ -777,7 +784,7 @@ private fun DestinationFolderPickerSheet(
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = photo.displayName,
+            text = subtitleOverride ?: photo.displayName,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -826,7 +833,7 @@ private fun DestinationFolderPickerSheet(
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             candidateFolders.forEach { folder ->
-                val isCurrent = folder.equals(currentNormalizedFolder, ignoreCase = true)
+                val isCurrent = currentNormalizedFolder != null && folder.equals(currentNormalizedFolder, ignoreCase = true)
                 val isDisabled = mode == FolderTransferMode.MOVE && isCurrent
                 Surface(
                     onClick = { if (!isDisabled) onSelectFolder(folder) },
