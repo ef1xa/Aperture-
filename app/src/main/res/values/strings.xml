@@ -308,5 +308,11 @@
     <string name="action_file_operations">File operations</string>
     <string name="action_files_short">Files</string>
     <string name="action_delete_permanently_short">Delete permanently</string>
+    <string name="action_folder_options">Folder file operations</string>
+    <string name="action_rename_folder">Rename folder…</string>
+    <string name="rename_folder_dialog_title">Rename folder</string>
+    <string name="rename_folder_input_label">Folder name</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_select_items_in_folder">Select items in folder</string>
 </resources>
 

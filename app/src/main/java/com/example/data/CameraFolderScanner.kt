@@ -406,27 +406,24 @@ class CameraFolderScanner(private val context: Context) {
             (discoveredFolderPaths + photosByFolder.keys).toSet()
         }
 
-        val scannedFolders = activeFolderPaths.map { path ->
-            val items = photosByFolder[path].orEmpty()
-            val newest = items.maxByOrNull { it.dateModifiedMillis }
-            val normalized = path.trim('/').lowercase(Locale.US)
-            ScannedFolder(
-                path = path,
-                name = path.substringAfterLast('/'),
-                photoCount = items.size,
-                videoCount = items.count { it.isVideo },
-                totalSizeBytes = items.sumOf { it.sizeBytes },
-                coverUri = newest?.uri,
-                coverIsVideo = newest?.isVideo == true,
-                lastModifiedMillis = newest?.dateModifiedMillis ?: 0L,
-                isDefaultCameraRoot = normalized == "dcim/camera",
-                isSubfolderOfCamera = normalized.startsWith("dcim/camera/")
-            )
-        }.sortedWith(
-            compareByDescending<ScannedFolder> { it.isDefaultCameraRoot }
-                .thenByDescending { it.isSubfolderOfCamera }
-                .thenByDescending { it.photoCount }
-                .thenBy { it.path.lowercase(Locale.US) }
+        val scannedFolders = CollectionFolderSorter.sortCollections(
+            activeFolderPaths.map { path ->
+                val items = photosByFolder[path].orEmpty()
+                val newest = items.maxByOrNull { it.effectiveOriginalTimestampMillis }
+                val normalized = path.trim('/').lowercase(Locale.US)
+                ScannedFolder(
+                    path = path,
+                    name = path.substringAfterLast('/'),
+                    photoCount = items.size,
+                    videoCount = items.count { it.isVideo },
+                    totalSizeBytes = items.sumOf { it.sizeBytes },
+                    coverUri = newest?.uri,
+                    coverIsVideo = newest?.isVideo == true,
+                    lastModifiedMillis = newest?.effectiveOriginalTimestampMillis ?: 0L,
+                    isDefaultCameraRoot = normalized == "dcim/camera",
+                    isSubfolderOfCamera = normalized.startsWith("dcim/camera/")
+                )
+            }
         )
 
         val elapsedMs = SystemClock.elapsedRealtime() - startTime

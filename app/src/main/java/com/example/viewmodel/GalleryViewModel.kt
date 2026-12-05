@@ -15,6 +15,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppThemeConfig
 import com.example.data.CameraFolderScanner
+import com.example.data.CollectionFolderSorter
 import com.example.data.ConnectedTreeRoot
 import com.example.data.DuplicateGroup
 import com.example.data.DuplicatePhotoDetector
@@ -588,6 +589,27 @@ class GalleryViewModel(
         }
     }
 
+    fun openFolderAndSelectAll(folderPath: String) {
+        val folderPhotoIds = internalState.value.allPhotos
+            .asSequence()
+            .filter { it.folderPath == folderPath }
+            .map { it.id }
+            .toCollection(LinkedHashSet())
+        AppLogger.d(
+            AppLogCategory.NAVIGATION,
+            "GalleryVM",
+            "Opened folder=$folderPath with ${folderPhotoIds.size} item(s) selected"
+        )
+        internalState.update { state ->
+            state.copy(
+                selectedFolderPath = folderPath,
+                destination = MainDestination.GALLERY,
+                isSelectionMode = folderPhotoIds.isNotEmpty(),
+                selectedPhotoIds = folderPhotoIds
+            )
+        }
+    }
+
     fun setMediaFilter(filter: MediaFilter) {
         internalState.update { state ->
             state.copy(
@@ -822,8 +844,15 @@ class GalleryViewModel(
             val remainingAllGpIds = state.googlePhotosSyncSummary.allGooglePhotoIds.filterNot { it in removedIds }
             val remainingById = remaining.associateBy { it.id }
 
+            val updatedFolders = rebuildScannedFolders(state.scannedFolders, remaining)
+            val validSelectedFolder = state.selectedFolderPath?.takeIf { selected ->
+                updatedFolders.any { it.path == selected }
+            }
+
             state.copy(
                 allPhotos = remaining,
+                scannedFolders = updatedFolders,
+                selectedFolderPath = validSelectedFolder,
                 selectedPhotoIds = remainingSelected,
                 isSelectionMode = remainingSelected.isNotEmpty(),
                 trashedItems = updatedTrash,
@@ -855,8 +884,14 @@ class GalleryViewModel(
                     internalState.update { state ->
                         val remaining = state.allPhotos.filterNot { it.id in movedIds }
                         val remainingSelected = state.selectedPhotoIds - movedIds
+                        val updatedFolders = rebuildScannedFolders(state.scannedFolders, remaining)
+                        val validSelectedFolder = state.selectedFolderPath?.takeIf { selected ->
+                            updatedFolders.any { it.path == selected }
+                        }
                         state.copy(
                             allPhotos = remaining,
+                            scannedFolders = updatedFolders,
+                            selectedFolderPath = validSelectedFolder,
                             selectedPhotoIds = remainingSelected,
                             isSelectionMode = remainingSelected.isNotEmpty(),
                             vaultItems = updatedVault,
@@ -2162,6 +2197,36 @@ class GalleryViewModel(
         }
     }
 
+    fun renameFolder(
+        folder: ScannedFolder,
+        newName: String
+    ) {
+        val folderPhotos = internalState.value.allPhotos.filter { it.folderPath == folder.path }
+        if (folderPhotos.isEmpty()) {
+            internalState.update {
+                it.copy(statusBannerMessage = "Folder \"${folder.name}\" has no media files to move")
+            }
+            return
+        }
+        val targetPath = CollectionFolderSorter.buildSiblingRenamedPath(
+            currentFolderPath = folder.path,
+            newFolderName = newName,
+            hasAnyVideo = folderPhotos.any { it.isVideo }
+        )
+        if (targetPath == null) {
+            internalState.update {
+                it.copy(statusBannerMessage = "Enter a different valid folder name")
+            }
+            return
+        }
+        AppLogger.i(
+            AppLogCategory.MEDIA,
+            "GalleryVM",
+            "Renaming folder ${folder.path} -> $targetPath (${folderPhotos.size} items)"
+        )
+        movePhotosToFolder(folderPhotos, targetPath)
+    }
+
     fun triggerRescan(overridePrefs: GalleryPreferences? = null) {
         val prefs = overridePrefs ?: latestPreferences
         scanJob?.cancel()
@@ -2272,9 +2337,49 @@ class GalleryViewModel(
                         item
                     }
                 }
-                state.copy(allPhotos = updatedPhotos)
+                val updatedFolders = rebuildScannedFolders(state.scannedFolders, updatedPhotos)
+                state.copy(
+                    allPhotos = updatedPhotos,
+                    scannedFolders = updatedFolders
+                )
             }
         }
+    }
+
+    private fun rebuildScannedFolders(
+        existingFolders: List<ScannedFolder>,
+        photos: List<PhotoItem>
+    ): List<ScannedFolder> {
+        val photosByFolder = photos.groupBy { it.folderPath }
+        val existingByPath = existingFolders.associateBy { it.path }
+        val activePaths = if (latestPreferences.smartQualityFilter) {
+            photosByFolder.keys
+        } else {
+            (existingByPath.keys + photosByFolder.keys)
+        }
+        return CollectionFolderSorter.sortCollections(
+            activePaths.mapNotNull { path ->
+                val items = photosByFolder[path].orEmpty()
+                val existing = existingByPath[path]
+                if (items.isEmpty() && latestPreferences.smartQualityFilter) {
+                    return@mapNotNull null
+                }
+                val newest = items.maxByOrNull { it.effectiveOriginalTimestampMillis }
+                val normalized = path.trim('/').lowercase(java.util.Locale.US)
+                ScannedFolder(
+                    path = path,
+                    name = existing?.name ?: path.substringAfterLast('/'),
+                    photoCount = items.size,
+                    videoCount = items.count { it.isVideo },
+                    totalSizeBytes = items.sumOf { it.sizeBytes },
+                    coverUri = newest?.uri,
+                    coverIsVideo = newest?.isVideo == true,
+                    lastModifiedMillis = newest?.effectiveOriginalTimestampMillis ?: existing?.lastModifiedMillis ?: 0L,
+                    isDefaultCameraRoot = normalized == "dcim/camera",
+                    isSubfolderOfCamera = normalized.startsWith("dcim/camera/")
+                )
+            }
+        )
     }
 
     private fun filterAndSortPhotos(

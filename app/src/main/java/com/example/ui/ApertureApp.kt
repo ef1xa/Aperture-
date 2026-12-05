@@ -183,12 +183,36 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     var showSelectionFileOpsSheet by remember { mutableStateOf(false) }
     var batchTransferMode by remember { mutableStateOf<FolderTransferMode?>(null) }
     var batchTransferPhotos by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
+    var isFolderSelectionMode by remember { mutableStateOf(false) }
+    var selectedFolderPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var folderOpsTargets by remember { mutableStateOf<List<ScannedFolder>>(emptyList()) }
+    var folderPendingRename by remember { mutableStateOf<ScannedFolder?>(null) }
     var isGalleryChromeVisible by remember { mutableStateOf(true) }
     var topChromeHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
 
+    val selectedFoldersList = remember(uiState.scannedFolders, selectedFolderPaths) {
+        if (selectedFolderPaths.isEmpty()) emptyList()
+        else uiState.scannedFolders.filter { it.path in selectedFolderPaths }
+    }
+    val selectedFoldersPhotos = remember(uiState.allPhotos, selectedFoldersList) {
+        if (selectedFoldersList.isEmpty()) emptyList()
+        else {
+            val activePaths = selectedFoldersList.mapTo(HashSet()) { it.path }
+            uiState.allPhotos.filter { it.folderPath in activePaths }
+        }
+    }
+
+    LaunchedEffect(uiState.destination) {
+        if (uiState.destination != MainDestination.FOLDERS && isFolderSelectionMode) {
+            isFolderSelectionMode = false
+            selectedFolderPaths = emptySet()
+        }
+    }
+
     val forceChromeVisible = uiState.destination != MainDestination.GALLERY ||
         uiState.isSelectionMode ||
+        isFolderSelectionMode ||
         uiState.isSearchActive ||
         uiState.hasActiveSmartSearch ||
         uiState.visiblePhotos.isEmpty()
@@ -199,6 +223,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         uiState.selectedFolderPath,
         uiState.mediaFilter,
         uiState.isSelectionMode,
+        isFolderSelectionMode,
         uiState.isSearchActive,
         uiState.hasActiveSmartSearch
     ) {
@@ -370,6 +395,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
             !showRecycleBinOverlay &&
             !showDuplicatesOverlay &&
             (uiState.isSelectionMode ||
+                isFolderSelectionMode ||
                 uiState.isSearchActive ||
                 uiState.hasActiveSmartSearch ||
                 uiState.mediaFilter != MediaFilter.ALL ||
@@ -377,6 +403,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 uiState.destination != MainDestination.GALLERY)
     ) {
         when {
+            isFolderSelectionMode -> {
+                isFolderSelectionMode = false
+                selectedFolderPaths = emptySet()
+            }
             uiState.isSelectionMode -> viewModel.clearSelection()
             uiState.isSearchActive || uiState.hasActiveSmartSearch -> viewModel.clearSmartSearch()
             uiState.mediaFilter != MediaFilter.ALL -> viewModel.setMediaFilter(MediaFilter.ALL)
@@ -563,8 +593,25 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 MainDestination.FOLDERS -> {
                                     FoldersScreen(
                                         folders = uiState.scannedFolders,
+                                        isSelectionMode = isFolderSelectionMode,
+                                        selectedFolderPaths = selectedFolderPaths,
                                         onFolderClick = { folder ->
-                                            viewModel.selectFolder(folder.path, switchToGallery = true)
+                                            if (isFolderSelectionMode) {
+                                                selectedFolderPaths = if (folder.path in selectedFolderPaths) {
+                                                    selectedFolderPaths - folder.path
+                                                } else {
+                                                    selectedFolderPaths + folder.path
+                                                }
+                                            } else {
+                                                viewModel.selectFolder(folder.path, switchToGallery = true)
+                                            }
+                                        },
+                                        onFolderLongClick = { folder ->
+                                            isFolderSelectionMode = true
+                                            selectedFolderPaths = selectedFolderPaths + folder.path
+                                        },
+                                        onOpenFolderOptions = { folder ->
+                                            folderOpsTargets = listOf(folder)
                                         },
                                         onConnectCameraFolder = launchScanPhoneStorage,
                                         modifier = Modifier.padding(top = topChromePadding)
@@ -649,6 +696,75 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                             }
                                         }
                                     )
+                                } else if (isFolderSelectionMode && uiState.destination == MainDestination.FOLDERS) {
+                                    SelectionTopBar(
+                                        selectedCount = selectedFoldersList.size,
+                                        totalCount = uiState.scannedFolders.size,
+                                        singleSelectedImage = null,
+                                        onClearSelection = {
+                                            isFolderSelectionMode = false
+                                            selectedFolderPaths = emptySet()
+                                        },
+                                        onToggleSelectAll = {
+                                            val allPaths = uiState.scannedFolders.mapTo(LinkedHashSet()) { it.path }
+                                            val allSelected = allPaths.isNotEmpty() && allPaths.all { it in selectedFolderPaths }
+                                            selectedFolderPaths = if (allSelected) emptySet() else allPaths
+                                        },
+                                        onCopySelected = {
+                                            if (selectedFoldersPhotos.isNotEmpty()) {
+                                                isFolderSelectionMode = false
+                                                selectedFolderPaths = emptySet()
+                                                batchTransferPhotos = selectedFoldersPhotos
+                                                batchTransferMode = FolderTransferMode.COPY
+                                            }
+                                        },
+                                        onMoveSelected = {
+                                            if (selectedFoldersPhotos.isNotEmpty()) {
+                                                isFolderSelectionMode = false
+                                                selectedFolderPaths = emptySet()
+                                                batchTransferPhotos = selectedFoldersPhotos
+                                                batchTransferMode = FolderTransferMode.MOVE
+                                            }
+                                        },
+                                        onLockSelected = {
+                                            if (selectedFoldersPhotos.isNotEmpty()) {
+                                                isFolderSelectionMode = false
+                                                selectedFolderPaths = emptySet()
+                                                photosPendingVaultConfirm = selectedFoldersPhotos
+                                            }
+                                        },
+                                        onExportGooglePhotos = {
+                                            if (selectedFoldersPhotos.isNotEmpty()) {
+                                                isFolderSelectionMode = false
+                                                selectedFolderPaths = emptySet()
+                                                viewModel.requestGooglePhotosExport(selectedFoldersPhotos)
+                                            }
+                                        },
+                                        onPrintSingle = {},
+                                        onSetWallpaperSingle = {},
+                                        onSetContactAvatarSingle = {},
+                                        onShareSelected = {
+                                            if (selectedFoldersPhotos.isNotEmpty()) {
+                                                Formatters.sharePhotos(context, selectedFoldersPhotos)
+                                            }
+                                        },
+                                        onDeleteSelected = {
+                                            if (selectedFoldersPhotos.isNotEmpty()) {
+                                                isFolderSelectionMode = false
+                                                selectedFolderPaths = emptySet()
+                                                deletePermanentlyInstead = false
+                                                photosPendingDeleteConfirm = selectedFoldersPhotos
+                                            }
+                                        },
+                                        onDeletePermanentlySelected = {
+                                            if (selectedFoldersPhotos.isNotEmpty()) {
+                                                isFolderSelectionMode = false
+                                                selectedFolderPaths = emptySet()
+                                                deletePermanentlyInstead = true
+                                                photosPendingDeleteConfirm = selectedFoldersPhotos
+                                            }
+                                        }
+                                    )
                                 } else {
                                     ApertureTopBar(
                                         uiState = uiState,
@@ -678,7 +794,13 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         },
                                         onBackToPhotos = { viewModel.selectDestination(MainDestination.GALLERY) },
                                         onClearFolder = { viewModel.selectFolder(null) },
-                                        onEnterSelection = { viewModel.enterSelectionMode() },
+                                        onEnterSelection = {
+                                            if (uiState.destination == MainDestination.FOLDERS) {
+                                                isFolderSelectionMode = true
+                                            } else {
+                                                viewModel.enterSelectionMode()
+                                            }
+                                        },
                                         onToggleSearch = { viewModel.setSearchActive(!uiState.isSearchActive) },
                                         onSearchChange = { viewModel.updateSearchQuery(it) },
                                         onOpenSort = { showSortSheet = true },
@@ -731,11 +853,26 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 .fillMaxWidth()
                                 .align(Alignment.BottomCenter)
                         ) {
+                            val dockInSelectionMode = (uiState.isSelectionMode && uiState.destination == MainDestination.GALLERY) ||
+                                (isFolderSelectionMode && uiState.destination == MainDestination.FOLDERS)
+                            val dockSelectionCount = if (uiState.destination == MainDestination.FOLDERS) {
+                                selectedFoldersList.size
+                            } else {
+                                uiState.selectedPhotoIds.size
+                            }
+                            val dockSelectionEnabled = if (uiState.destination == MainDestination.FOLDERS) {
+                                selectedFoldersPhotos.isNotEmpty()
+                            } else {
+                                uiState.selectedPhotoIds.isNotEmpty()
+                            }
                             FloatingBottomDockContainer(
                                 uiState = uiState,
                                 dockDestinations = dockDestinations,
                                 isPrivateVaultOpen = showPrivateFolderOverlay,
                                 isRecycleBinOpen = showRecycleBinOverlay,
+                                inSelectionMode = dockInSelectionMode,
+                                selectionCount = dockSelectionCount,
+                                selectionEnabled = dockSelectionEnabled,
                                 onSelectDestination = {
                                     showPrivateFolderOverlay = false
                                     showRecycleBinOverlay = false
@@ -752,15 +889,32 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 },
                                 onLaunchCamera = launchStockCamera,
                                 onOpenFileOps = {
-                                    if (uiState.selectedPhotos.isNotEmpty()) {
+                                    if (uiState.destination == MainDestination.FOLDERS) {
+                                        if (selectedFoldersList.isNotEmpty()) {
+                                            folderOpsTargets = selectedFoldersList
+                                        }
+                                    } else if (uiState.selectedPhotos.isNotEmpty()) {
                                         showSelectionFileOpsSheet = true
                                     }
                                 },
                                 onShareSelected = {
-                                    Formatters.sharePhotos(context, uiState.selectedPhotos)
+                                    if (uiState.destination == MainDestination.FOLDERS) {
+                                        if (selectedFoldersPhotos.isNotEmpty()) {
+                                            Formatters.sharePhotos(context, selectedFoldersPhotos)
+                                        }
+                                    } else {
+                                        Formatters.sharePhotos(context, uiState.selectedPhotos)
+                                    }
                                 },
                                 onDeleteSelected = {
-                                    if (uiState.selectedPhotos.isNotEmpty()) {
+                                    if (uiState.destination == MainDestination.FOLDERS) {
+                                        if (selectedFoldersPhotos.isNotEmpty()) {
+                                            isFolderSelectionMode = false
+                                            selectedFolderPaths = emptySet()
+                                            deletePermanentlyInstead = false
+                                            photosPendingDeleteConfirm = selectedFoldersPhotos
+                                        }
+                                    } else if (uiState.selectedPhotos.isNotEmpty()) {
                                         deletePermanentlyInstead = false
                                         photosPendingDeleteConfirm = uiState.selectedPhotos
                                     }
@@ -1018,6 +1172,110 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 }
             )
         }
+    }
+
+    if (folderOpsTargets.isNotEmpty()) {
+        val targetPaths = remember(folderOpsTargets) { folderOpsTargets.mapTo(HashSet()) { it.path } }
+        val targetPhotos = remember(uiState.allPhotos, targetPaths) {
+            uiState.allPhotos.filter { it.folderPath in targetPaths }
+        }
+        val totalVideos = remember(targetPhotos) { targetPhotos.count { it.isVideo } }
+        val totalBytes = remember(targetPhotos) { targetPhotos.sumOf { it.sizeBytes.coerceAtLeast(0L) } }
+        ModalBottomSheet(
+            onDismissRequest = { folderOpsTargets = emptyList() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+        ) {
+            FolderFileOperationsSheet(
+                targetFolders = folderOpsTargets,
+                totalItemCount = targetPhotos.size,
+                totalVideoCount = totalVideos,
+                totalSizeBytes = totalBytes,
+                onCopyTo = {
+                    folderOpsTargets = emptyList()
+                    isFolderSelectionMode = false
+                    selectedFolderPaths = emptySet()
+                    if (targetPhotos.isNotEmpty()) {
+                        batchTransferPhotos = targetPhotos
+                        batchTransferMode = FolderTransferMode.COPY
+                    }
+                },
+                onMoveTo = {
+                    folderOpsTargets = emptyList()
+                    isFolderSelectionMode = false
+                    selectedFolderPaths = emptySet()
+                    if (targetPhotos.isNotEmpty()) {
+                        batchTransferPhotos = targetPhotos
+                        batchTransferMode = FolderTransferMode.MOVE
+                    }
+                },
+                onRenameSingle = { folder ->
+                    folderOpsTargets = emptyList()
+                    isFolderSelectionMode = false
+                    selectedFolderPaths = emptySet()
+                    folderPendingRename = folder
+                },
+                onSelectItemsInSingle = { folder ->
+                    folderOpsTargets = emptyList()
+                    isFolderSelectionMode = false
+                    selectedFolderPaths = emptySet()
+                    viewModel.openFolderAndSelectAll(folder.path)
+                },
+                onShareAll = {
+                    folderOpsTargets = emptyList()
+                    if (targetPhotos.isNotEmpty()) {
+                        Formatters.sharePhotos(context, targetPhotos)
+                    }
+                },
+                onLockAll = {
+                    folderOpsTargets = emptyList()
+                    isFolderSelectionMode = false
+                    selectedFolderPaths = emptySet()
+                    if (targetPhotos.isNotEmpty()) {
+                        photosPendingVaultConfirm = targetPhotos
+                    }
+                },
+                onExportGooglePhotos = {
+                    folderOpsTargets = emptyList()
+                    isFolderSelectionMode = false
+                    selectedFolderPaths = emptySet()
+                    if (targetPhotos.isNotEmpty()) {
+                        viewModel.requestGooglePhotosExport(targetPhotos)
+                    }
+                },
+                onMoveToBin = {
+                    folderOpsTargets = emptyList()
+                    isFolderSelectionMode = false
+                    selectedFolderPaths = emptySet()
+                    if (targetPhotos.isNotEmpty()) {
+                        deletePermanentlyInstead = false
+                        photosPendingDeleteConfirm = targetPhotos
+                    }
+                },
+                onDeletePermanently = {
+                    folderOpsTargets = emptyList()
+                    isFolderSelectionMode = false
+                    selectedFolderPaths = emptySet()
+                    if (targetPhotos.isNotEmpty()) {
+                        deletePermanentlyInstead = true
+                        photosPendingDeleteConfirm = targetPhotos
+                    }
+                }
+            )
+        }
+    }
+
+    val renameTarget = folderPendingRename
+    if (renameTarget != null) {
+        RenameFolderDialog(
+            folder = renameTarget,
+            onDismiss = { folderPendingRename = null },
+            onConfirmRename = { newName ->
+                folderPendingRename = null
+                viewModel.renameFolder(renameTarget, newName)
+            }
+        )
     }
 
     val activeBatchTransferMode = batchTransferMode
@@ -1314,6 +1572,9 @@ private fun FloatingBottomDockContainer(
     dockDestinations: List<MainDestination>,
     isPrivateVaultOpen: Boolean,
     isRecycleBinOpen: Boolean,
+    inSelectionMode: Boolean,
+    selectionCount: Int,
+    selectionEnabled: Boolean,
     onSelectDestination: (MainDestination) -> Unit,
     onOpenPrivateVault: () -> Unit,
     onOpenRecycleBin: () -> Unit,
@@ -1343,12 +1604,12 @@ private fun FloatingBottomDockContainer(
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 AnimatedContent(
-                    targetState = uiState.isSelectionMode && uiState.destination == MainDestination.GALLERY,
+                    targetState = inSelectionMode,
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
                     label = "wideDockTransition"
-                ) { inSelectionMode ->
-                    if (inSelectionMode) {
-                        val hasSelected = uiState.selectedPhotoIds.isNotEmpty()
+                ) { activeSelectionMode ->
+                    if (activeSelectionMode) {
+                        val hasSelected = selectionEnabled
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1361,7 +1622,7 @@ private fun FloatingBottomDockContainer(
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                             ) {
                                 Text(
-                                    text = "${uiState.selectedPhotoIds.size}",
+                                    text = "$selectionCount",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -2191,6 +2452,18 @@ private fun ApertureTopBar(
                         )
                     }
                 } else {
+                    if (uiState.scannedFolders.isNotEmpty()) {
+                        IconButton(
+                            onClick = onEnterSelection,
+                            modifier = Modifier.testTag("top_bar_select_folders_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Checklist,
+                                contentDescription = stringResource(R.string.action_select),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onRescan,
                         modifier = Modifier.testTag("top_bar_rescan_button")
