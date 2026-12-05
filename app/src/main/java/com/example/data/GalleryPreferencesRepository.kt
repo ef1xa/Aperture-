@@ -118,14 +118,18 @@ class GalleryPreferencesRepository(private val context: Context) {
             ExportedGooglePhotoCodec.decode(raw)
         } ?: emptyList()
 
-        val legacyDark = prefs[Keys.DARK_THEME] ?: false
+        val legacyDark = prefs[Keys.DARK_THEME]
         val themeMode = prefs[Keys.THEME_MODE]?.let { raw ->
             runCatching { ThemeMode.valueOf(raw) }.getOrNull()
-        } ?: if (legacyDark) ThemeMode.DARK else ThemeMode.LIGHT
+        } ?: when (legacyDark) {
+            true -> ThemeMode.DARK
+            false -> ThemeMode.LIGHT
+            null -> ThemeMode.SYSTEM
+        }
 
         val palettePreset = prefs[Keys.THEME_PALETTE_PRESET]?.let { raw ->
             runCatching { ThemePalettePreset.valueOf(raw) }.getOrNull()
-        } ?: ThemePalettePreset.OCEAN_BLUE
+        } ?: ThemePalettePreset.DYNAMIC
 
         val darkSurfaceStyle = prefs[Keys.THEME_DARK_SURFACE_STYLE]?.let { raw ->
             runCatching { DarkSurfaceStyle.valueOf(raw) }.getOrNull()

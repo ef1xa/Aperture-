@@ -20,6 +20,8 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.example.logging.AppLogCategory
+import com.example.logging.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -29,6 +31,38 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
+
+object MediaFolderPathUtils {
+    fun normalizeDestinationRelativePath(rawFolderPath: String, isVideo: Boolean): String {
+        val cleaned = rawFolderPath
+            .trim()
+            .replace('\\', '/')
+            .split('/')
+            .map { segment ->
+                segment.replace(Regex("[^A-Za-z0-9._ -]"), "").trim()
+            }
+            .filter { it.isNotEmpty() && it != "." && it != ".." }
+            .joinToString("/")
+
+        val defaultRoot = if (isVideo) "Movies" else "Pictures"
+        if (cleaned.isEmpty()) return "$defaultRoot/"
+
+        val allowedRoots = if (isVideo) {
+            listOf("DCIM", "Movies", "Pictures")
+        } else {
+            listOf("DCIM", "Pictures")
+        }
+        val firstSegment = cleaned.substringBefore('/')
+        val normalized = if (allowedRoots.any { it.equals(firstSegment, ignoreCase = true) }) {
+            val matchedRoot = allowedRoots.first { it.equals(firstSegment, ignoreCase = true) }
+            val remainder = cleaned.substringAfter('/', "")
+            if (remainder.isEmpty()) matchedRoot else "$matchedRoot/$remainder"
+        } else {
+            "$defaultRoot/$cleaned"
+        }
+        return if (normalized.endsWith("/")) normalized else "$normalized/"
+    }
+}
 
 class CameraFolderScanner(private val context: Context) {
 
@@ -63,6 +97,9 @@ class CameraFolderScanner(private val context: Context) {
         private val VIDEO_EXTENSIONS = setOf(
             "mp4", "mov", "mkv", "webm", "3gp", "m4v", "avi", "ts", "mts"
         )
+
+        fun normalizeDestinationRelativePath(rawFolderPath: String, isVideo: Boolean): String =
+            MediaFolderPathUtils.normalizeDestinationRelativePath(rawFolderPath, isVideo)
 
         fun decodeTreePath(treeUri: Uri): String {
             val rawId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }
@@ -1019,6 +1056,102 @@ class CameraFolderScanner(private val context: Context) {
                 }.getOrNull()
             }
         }
+
+    /**
+     * Losslessly copies a photo or video into a destination relative folder (e.g. `Pictures/Favorites`, `DCIM/Camera`),
+     * preserving original EXIF / GPS / Ultra HDR gainmap bytes.
+     */
+    suspend fun copyPhotoToFolder(
+        photo: PhotoItem,
+        destinationFolderPath: String
+    ): Uri? = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val isVideo = photo.isVideo
+        val relativePath = normalizeDestinationRelativePath(destinationFolderPath, isVideo)
+        val mime = photo.mimeType.ifBlank {
+            if (isVideo) "video/mp4" else inferMimeType(photo.displayName)
+        }
+        val cleanName = photo.displayName
+            .substringAfterLast('/')
+            .ifBlank { if (isVideo) "VID_${System.currentTimeMillis()}.mp4" else "IMG_${System.currentTimeMillis()}.jpg" }
+
+        val sourceUri = resolveOriginalLocationUri(context, photo.uri)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val collection = if (isVideo) {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                if (photo.effectiveOriginalTimestampMillis > 0L) {
+                    put(MediaStore.MediaColumns.DATE_TAKEN, photo.effectiveOriginalTimestampMillis)
+                }
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val insertedUri = runCatching {
+                resolver.insert(collection, values)
+            }.onFailure { err ->
+                AppLogger.e(AppLogCategory.MEDIA, "CameraScanner", "Failed to create destination entry in $relativePath", err)
+            }.getOrNull() ?: return@withContext null
+
+            val copied = runCatching {
+                val inputStream = resolver.openInputStream(sourceUri)
+                    ?: resolver.openInputStream(photo.uri)
+                    ?: return@runCatching false
+                inputStream.use { input ->
+                    resolver.openOutputStream(insertedUri)?.use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                        output.flush()
+                        true
+                    } ?: false
+                }
+            }.onFailure { err ->
+                AppLogger.e(AppLogCategory.MEDIA, "CameraScanner", "Failed streaming bytes for $cleanName to $relativePath", err)
+            }.getOrDefault(false)
+
+            if (copied) {
+                val finalizeValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                runCatching { resolver.update(insertedUri, finalizeValues, null, null) }
+                insertedUri
+            } else {
+                deletePendingUriIfEmpty(insertedUri)
+                null
+            }
+        } else {
+            runCatching {
+                val collection = if (isVideo) {
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                } else {
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    if (photo.effectiveOriginalTimestampMillis > 0L) {
+                        put(MediaStore.MediaColumns.DATE_TAKEN, photo.effectiveOriginalTimestampMillis)
+                    }
+                }
+                val insertedUri = resolver.insert(collection, values) ?: return@runCatching null
+                val wrote = resolver.openInputStream(photo.uri)?.use { input ->
+                    resolver.openOutputStream(insertedUri)?.use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                        output.flush()
+                        true
+                    } ?: false
+                } ?: false
+                if (wrote) insertedUri else {
+                    deletePendingUriIfEmpty(insertedUri)
+                    null
+                }
+            }.getOrNull()
+        }
+    }
 
     data class DeleteOutcome(
         val deletedIds: Set<String>,

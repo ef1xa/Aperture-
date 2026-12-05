@@ -1,10 +1,12 @@
 package com.example.ui
 
 import android.app.Activity
+import android.app.WallpaperManager
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.provider.MediaStore
+import androidx.compose.runtime.Immutable
 import com.example.data.PhotoItem
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -20,6 +22,7 @@ enum class PhotoGroupingMode {
     ALL_PHOTOS
 }
 
+@Immutable
 data class PhotoDateGroup(
     val headerKey: String,
     val title: String,
@@ -233,6 +236,9 @@ object Formatters {
 
         val mapsIntent = Intent(Intent.ACTION_VIEW, geoUri).apply {
             setPackage("com.google.android.apps.maps")
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
         val openedMaps = runCatching {
             context.startActivity(mapsIntent)
@@ -240,18 +246,15 @@ object Formatters {
         }.getOrDefault(false)
 
         if (!openedMaps) {
-            val genericGeo = Intent(Intent.ACTION_VIEW, geoUri)
-            val openedGeneric = runCatching {
-                context.startActivity(genericGeo)
-                true
-            }.getOrDefault(false)
-
-            if (!openedGeneric) {
-                val webUri = android.net.Uri.parse(
-                    "https://www.google.com/maps/search/?api=1&query=$latitude,$longitude"
-                )
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
+            val webUri = android.net.Uri.parse(
+                "https://www.google.com/maps/search/?api=1&query=$latitude,$longitude"
+            )
+            val webIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
+            runCatching { context.startActivity(webIntent) }
         }
     }
 
@@ -263,6 +266,9 @@ object Formatters {
         val navUri = android.net.Uri.parse("google.navigation:q=$latitude,$longitude")
         val mapsNavIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
             setPackage("com.google.android.apps.maps")
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
         val openedNav = runCatching {
             context.startActivity(mapsNavIntent)
@@ -273,8 +279,81 @@ object Formatters {
             val webDirectionsUri = android.net.Uri.parse(
                 "https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude"
             )
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, webDirectionsUri)) }
+            val webIntent = Intent(Intent.ACTION_VIEW, webDirectionsUri).apply {
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            runCatching { context.startActivity(webIntent) }
         }
+    }
+
+    fun setAsWallpaper(context: Context, photo: PhotoItem): Boolean {
+        if (photo.isVideo) return false
+        val mime = photo.mimeType.ifBlank { "image/jpeg" }
+        val cropWallpaperIntent = runCatching {
+            WallpaperManager.getInstance(context).getCropAndSetWallpaperIntent(photo.uri).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }.getOrNull()
+
+        if (cropWallpaperIntent != null && runCatching { context.startActivity(cropWallpaperIntent); true }.getOrDefault(false)) {
+            return true
+        }
+
+        val attachIntent = Intent(Intent.ACTION_ATTACH_DATA).apply {
+            setDataAndType(photo.uri, mime)
+            putExtra("mimeType", mime)
+            clipData = ClipData.newRawUri(photo.displayName, photo.uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(Intent.createChooser(attachIntent, "Set as wallpaper"))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun setAsContactAvatar(context: Context, photo: PhotoItem): Boolean {
+        if (photo.isVideo) return false
+        val mime = photo.mimeType.ifBlank { "image/jpeg" }
+
+        fun buildAttachIntent(targetPackage: String? = null): Intent {
+            return Intent(Intent.ACTION_ATTACH_DATA).apply {
+                addCategory(Intent.CATEGORY_DEFAULT)
+                setDataAndType(photo.uri, mime)
+                putExtra("mimeType", mime)
+                clipData = ClipData.newRawUri(photo.displayName, photo.uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (targetPackage != null) {
+                    setPackage(targetPackage)
+                }
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+
+        // Prefer Google Contacts / Android Contacts directly if available, then fall back to system chooser
+        val preferredPackages = listOf(
+            "com.google.android.contacts",
+            "com.android.contacts",
+            "com.oplus.contacts",
+            "com.coloros.contacts"
+        )
+        for (pkg in preferredPackages) {
+            val intent = buildAttachIntent(pkg)
+            val canResolve = runCatching {
+                context.packageManager.resolveActivity(intent, 0) != null
+            }.getOrDefault(false)
+            if (canResolve && runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+
+        return runCatching {
+            context.startActivity(Intent.createChooser(buildAttachIntent(), "Set as contact avatar"))
+            true
+        }.getOrDefault(false)
     }
 
     fun openInSystemMediaViewer(context: Context, photo: PhotoItem): Boolean {

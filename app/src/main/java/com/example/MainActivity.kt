@@ -14,7 +14,11 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.ImageLoader
+import coil.decode.BitmapFactoryDecoder
 import coil.decode.VideoFrameDecoder
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import com.example.data.MediaStoreThumbnailFetcher
 import com.example.data.ThemeMode
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
@@ -38,9 +42,23 @@ class MainActivity : FragmentActivity() {
         Coil.setImageLoader {
             ImageLoader.Builder(applicationContext)
                 .components {
+                    add(MediaStoreThumbnailFetcher.Factory(applicationContext))
+                    add(BitmapFactoryDecoder.Factory(maxParallelism = 8))
                     add(VideoFrameDecoder.Factory())
                 }
-                .crossfade(true)
+                .memoryCache {
+                    MemoryCache.Builder(applicationContext)
+                        .maxSizePercent(0.35)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(applicationContext.cacheDir.resolve("coil_thumb_cache"))
+                        .maxSizeBytes(250L * 1024L * 1024L)
+                        .build()
+                }
+                .allowRgb565(true)
+                .crossfade(false)
                 .build()
         }
         enableEdgeToEdge()

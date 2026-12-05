@@ -107,4 +107,35 @@ class ViewerMapPrintVideoTest {
         )
         assertEquals(1080f / 1920f, aspect, 0.001f)
     }
+
+    @Test
+    fun mapTileMath_buildsGoogleMapsTileUrlSafely() {
+        val url = MapTileMath.buildGoogleMapsTileUrl(tileX = 5242, tileY = 12661, zoom = 15)
+        assertTrue(url.startsWith("https://mt"))
+        assertTrue(url.contains(".google.com/vt/lyrs=m&hl=en&x=5242&y=12661&z=15"))
+
+        // Negative tileX wraps around world bounds cleanly
+        val wrapped = MapTileMath.buildGoogleMapsTileUrl(tileX = -1, tileY = -5, zoom = 4)
+        assertTrue(wrapped.contains("&x=15&y=0&z=4"))
+    }
+
+    @Test
+    fun normalizeDestinationRelativePath_sanitizesAndPreservesAllowedMediaRoots() {
+        assertEquals(
+            "DCIM/Camera/",
+            com.example.data.MediaFolderPathUtils.normalizeDestinationRelativePath("DCIM/Camera", isVideo = false)
+        )
+        assertEquals(
+            "Pictures/Vacation/",
+            com.example.data.MediaFolderPathUtils.normalizeDestinationRelativePath("Vacation", isVideo = false)
+        )
+        assertEquals(
+            "Movies/Clips/",
+            com.example.data.MediaFolderPathUtils.normalizeDestinationRelativePath("Clips", isVideo = true)
+        )
+        assertEquals(
+            "Pictures/SafeFolder/",
+            com.example.data.MediaFolderPathUtils.normalizeDestinationRelativePath("../SafeFolder//", isVideo = false)
+        )
+    }
 }

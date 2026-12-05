@@ -2,6 +2,7 @@ package com.example.data
 
 import android.net.Uri
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import com.example.R
 
 enum class GalleryViewMode(@StringRes val labelRes: Int) {
@@ -58,6 +59,7 @@ enum class MediaStorageAccess {
     FULL
 }
 
+@Immutable
 data class PhotoItem(
     val id: String,
     val uri: Uri,
@@ -90,6 +92,7 @@ data class PhotoItem(
         }
 }
 
+@Immutable
 data class ScannedFolder(
     val path: String,
     val name: String,
@@ -119,6 +122,7 @@ data class ScanProgress(
     val lastScanDurationMs: Long = 0L
 )
 
+@Immutable
 data class PhotoExifDetails(
     val photoId: String = "",
     val isVideo: Boolean = false,

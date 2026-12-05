@@ -51,8 +51,8 @@ enum class FontScaleOption(val label: String, val multiplier: Float) {
 }
 
 data class AppThemeConfig(
-    val themeMode: ThemeMode = ThemeMode.LIGHT,
-    val palettePreset: ThemePalettePreset = ThemePalettePreset.OCEAN_BLUE,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val palettePreset: ThemePalettePreset = ThemePalettePreset.DYNAMIC,
     val customSeedColorArgb: Long = 0xFF0B57D0L,
     val darkSurfaceStyle: DarkSurfaceStyle = DarkSurfaceStyle.CHARCOAL,
     val cornerStyle: CornerStyle = CornerStyle.BALANCED,

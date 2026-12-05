@@ -389,108 +389,6 @@ fun PhotoEditorOverlay(
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                // Toggleable Auto-Enhance with clear visual active state
-                val autoAppliedMsg = stringResource(R.string.editor_auto_enhance_applied)
-                val autoRemovedMsg = stringResource(R.string.editor_auto_enhance_removed)
-                IconButton(
-                    onClick = {
-                        val src = baseBitmap ?: return@IconButton
-                        if (isAutoEnhancing || isSaving) return@IconButton
-                        if (isAutoEnhanced) {
-                            val baseline = preAutoEnhanceRecipe ?: PhotoEditRecipe()
-                            val reverted = recipe.copy(
-                                exposure = baseline.exposure,
-                                contrast = baseline.contrast,
-                                highlights = baseline.highlights,
-                                shadows = baseline.shadows,
-                                blackPoint = baseline.blackPoint,
-                                vibrance = baseline.vibrance,
-                                saturation = baseline.saturation,
-                                warmth = baseline.warmth,
-                                sharpen = baseline.sharpen
-                            )
-                            isAutoEnhanced = false
-                            preAutoEnhanceRecipe = null
-                            pushRecipeUpdate(reverted)
-                            editorToastMessage = autoRemovedMsg
-                            AppLogger.i(AppLogCategory.PHOTO_EDITOR, "PhotoEditor", "Auto-Enhance toggled off")
-                        } else {
-                            isAutoEnhancing = true
-                            val snapshotBefore = recipe
-                            scope.launch {
-                                val enhanced = try {
-                                    OfflinePhotoEditorEngine.computeAutoEnhance(src, snapshotBefore)
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (err: Throwable) {
-                                    AppLogger.e(AppLogCategory.PHOTO_EDITOR, "PhotoEditor", "Auto-Enhance failed", err)
-                                    snapshotBefore
-                                }
-                                preAutoEnhanceRecipe = snapshotBefore
-                                isAutoEnhanced = true
-                                pushRecipeUpdate(enhanced)
-                                editorToastMessage = autoAppliedMsg
-                                isAutoEnhancing = false
-                            }
-                        }
-                    },
-                    enabled = baseBitmap != null && !isSaving,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isAutoEnhanced) Color(0xFFFBBF24).copy(alpha = 0.22f) else Color.Transparent
-                        )
-                        .then(
-                            if (isAutoEnhanced) {
-                                Modifier.border(1.dp, Color(0xFFFBBF24).copy(alpha = 0.75f), CircleShape)
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .testTag("editor_auto_enhance_button")
-                ) {
-                    if (isAutoEnhancing) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.AutoFixHigh,
-                            contentDescription = stringResource(R.string.editor_auto_enhance),
-                            tint = if (isAutoEnhanced) Color(0xFFFDE047) else Color(0xFFFBBF24)
-                        )
-                    }
-                }
-
-                // Hold to compare Original
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .pointerInput(hasAnyEdits) {
-                            detectTapGestures(
-                                onPress = {
-                                    isComparingOriginal = true
-                                    tryAwaitRelease()
-                                    isComparingOriginal = false
-                                }
-                            )
-                        }
-                        .testTag("editor_compare_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Compare,
-                        contentDescription = stringResource(R.string.editor_compare),
-                        tint = if (isComparingOriginal) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.9f)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(4.dp))
-
                 Button(
                     onClick = {
                         if (isSaving) return@Button
@@ -1078,6 +976,161 @@ fun PhotoEditorOverlay(
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
+
+                    // Bottom Quick Actions Row: Auto-Enhance & Hold-to-Compare
+                    val autoAppliedMsg = stringResource(R.string.editor_auto_enhance_applied)
+                    val autoRemovedMsg = stringResource(R.string.editor_auto_enhance_removed)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        // Toggleable Auto-Enhance pill
+                        Surface(
+                            onClick = {
+                                val src = baseBitmap ?: return@Surface
+                                if (isAutoEnhancing || isSaving) return@Surface
+                                if (isAutoEnhanced) {
+                                    val baseline = preAutoEnhanceRecipe ?: PhotoEditRecipe()
+                                    val reverted = recipe.copy(
+                                        exposure = baseline.exposure,
+                                        contrast = baseline.contrast,
+                                        highlights = baseline.highlights,
+                                        shadows = baseline.shadows,
+                                        blackPoint = baseline.blackPoint,
+                                        vibrance = baseline.vibrance,
+                                        saturation = baseline.saturation,
+                                        warmth = baseline.warmth,
+                                        sharpen = baseline.sharpen
+                                    )
+                                    isAutoEnhanced = false
+                                    preAutoEnhanceRecipe = null
+                                    pushRecipeUpdate(reverted)
+                                    editorToastMessage = autoRemovedMsg
+                                    AppLogger.i(AppLogCategory.PHOTO_EDITOR, "PhotoEditor", "Auto-Enhance toggled off")
+                                } else {
+                                    isAutoEnhancing = true
+                                    val snapshotBefore = recipe
+                                    scope.launch {
+                                        val enhanced = try {
+                                            OfflinePhotoEditorEngine.computeAutoEnhance(src, snapshotBefore)
+                                        } catch (cancel: CancellationException) {
+                                            throw cancel
+                                        } catch (err: Throwable) {
+                                            AppLogger.e(AppLogCategory.PHOTO_EDITOR, "PhotoEditor", "Auto-Enhance failed", err)
+                                            snapshotBefore
+                                        }
+                                        preAutoEnhanceRecipe = snapshotBefore
+                                        isAutoEnhanced = true
+                                        pushRecipeUpdate(enhanced)
+                                        editorToastMessage = autoAppliedMsg
+                                        isAutoEnhancing = false
+                                    }
+                                }
+                            },
+                            enabled = baseBitmap != null && !isSaving,
+                            shape = CircleShape,
+                            color = if (isAutoEnhanced) {
+                                Color(0xFFFBBF24).copy(alpha = 0.22f)
+                            } else {
+                                Color.White.copy(alpha = 0.08f)
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isAutoEnhanced) {
+                                    Color(0xFFFBBF24).copy(alpha = 0.8f)
+                                } else {
+                                    Color.White.copy(alpha = 0.16f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
+                                .testTag("editor_auto_enhance_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                            ) {
+                                if (isAutoEnhancing) {
+                                    CircularProgressIndicator(
+                                        color = Color(0xFFFBBF24),
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoFixHigh,
+                                        contentDescription = stringResource(R.string.editor_auto_enhance),
+                                        tint = if (isAutoEnhanced) Color(0xFFFDE047) else Color(0xFFFBBF24),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.editor_auto_enhance),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isAutoEnhanced) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (isAutoEnhanced) Color(0xFFFDE047) else Color.White
+                                )
+                            }
+                        }
+
+                        // Hold-to-Compare Original pill
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isComparingOriginal) {
+                                Color(0xFFFBBF24).copy(alpha = 0.22f)
+                            } else {
+                                Color.White.copy(alpha = 0.08f)
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isComparingOriginal) {
+                                    Color(0xFFFBBF24).copy(alpha = 0.8f)
+                                } else {
+                                    Color.White.copy(alpha = 0.16f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
+                                .clip(CircleShape)
+                                .pointerInput(hasAnyEdits) {
+                                    detectTapGestures(
+                                        onPress = {
+                                            isComparingOriginal = true
+                                            tryAwaitRelease()
+                                            isComparingOriginal = false
+                                        }
+                                    )
+                                }
+                                .testTag("editor_compare_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Compare,
+                                    contentDescription = stringResource(R.string.editor_compare),
+                                    tint = if (isComparingOriginal) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.editor_compare),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isComparingOriginal) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (isComparingOriginal) Color(0xFFFDE047) else Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                     Spacer(modifier = Modifier.height(4.dp))
 

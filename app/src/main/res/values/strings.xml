@@ -278,20 +278,32 @@
     <string name="duplicates_action_keep_google">Keep Google</string>
     <string name="duplicates_action_keep_both">Keep Both</string>
 
-    <!-- Viewer Map, Print, Rotate & Fullscreen -->
+    <!-- Viewer Map, Print, Rotate, Fullscreen & Options Menu -->
     <string name="action_print">Print</string>
     <string name="action_print_photo">Print Photo</string>
     <string name="action_fullscreen">Fullscreen</string>
     <string name="action_rotate_screen">Rotate screen</string>
-    <string name="action_directions_short">Directions</string>
+    <string name="action_more_options">More options</string>
+    <string name="action_copy_to">Copy to…</string>
+    <string name="action_move_to">Move to…</string>
+    <string name="action_set_as_wallpaper">Set as wallpaper</string>
+    <string name="action_set_as_contact_avatar">Set as contact avatar</string>
+    <string name="folder_picker_copy_title">Copy to folder</string>
+    <string name="folder_picker_move_title">Move to folder</string>
+    <string name="folder_picker_new_folder_hint">New folder name (optional)</string>
+    <string name="folder_picker_use_new_folder">Use new folder</string>
+    <string name="action_open_google_maps">Open in Google Maps</string>
+    <string name="action_directions_short">Navigate</string>
     <string name="action_interactive_map">Full Map</string>
     <string name="map_overlay_title">Photo Location</string>
     <string name="map_zoom_in">Zoom in</string>
     <string name="map_zoom_out">Zoom out</string>
     <string name="map_recenter">Recenter on photo</string>
     <string name="details_location_permission_title">Location metadata blocked</string>
-    <string name="details_location_permission_body">Grant Media Location access so Aperture can read GPS coordinates embedded in your photos and display them on a map.</string>
+    <string name="details_location_permission_body">Grant Media Location access so Aperture can read GPS coordinates embedded in your photos and display them on Google Maps.</string>
     <string name="details_location_permission_action">Allow Location Metadata</string>
     <string name="details_no_location">No GPS location embedded in this file.</string>
+    <string name="details_hdr_switch_label">Ultra HDR display</string>
+    <string name="details_hdr_switch_desc">Boost highlights using the embedded HDR gain map</string>
 </resources>
 

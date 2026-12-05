@@ -1951,6 +1951,99 @@ class GalleryViewModel(
         }
     }
 
+    fun copyPhotoToFolder(
+        photo: PhotoItem,
+        destinationFolderPath: String,
+        onCompleted: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val copiedUri = scanner.copyPhotoToFolder(photo, destinationFolderPath)
+            val normalizedLabel = CameraFolderScanner
+                .normalizeDestinationRelativePath(destinationFolderPath, photo.isVideo)
+                .trimEnd('/')
+            if (copiedUri != null) {
+                AppLogger.i(
+                    AppLogCategory.MEDIA,
+                    "GalleryVM",
+                    "Copied ${photo.displayName} to $normalizedLabel ($copiedUri)"
+                )
+                internalState.update {
+                    it.copy(statusBannerMessage = "Copied to $normalizedLabel")
+                }
+                triggerRescan()
+                onCompleted(true)
+            } else {
+                internalState.update {
+                    it.copy(statusBannerMessage = "Could not copy to $normalizedLabel")
+                }
+                onCompleted(false)
+            }
+        }
+    }
+
+    fun movePhotoToFolder(
+        photo: PhotoItem,
+        destinationFolderPath: String,
+        onCompleted: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val normalizedDest = CameraFolderScanner
+                .normalizeDestinationRelativePath(destinationFolderPath, photo.isVideo)
+                .trimEnd('/')
+            if (normalizedDest.equals(photo.folderPath.trim('/'), ignoreCase = true)) {
+                internalState.update {
+                    it.copy(statusBannerMessage = "Already in $normalizedDest")
+                }
+                onCompleted(false)
+                return@launch
+            }
+
+            val copiedUri = scanner.copyPhotoToFolder(photo, destinationFolderPath)
+            if (copiedUri == null) {
+                internalState.update {
+                    it.copy(statusBannerMessage = "Could not move to $normalizedDest")
+                }
+                onCompleted(false)
+                return@launch
+            }
+
+            val deleteOutcome = scanner.deletePhotos(listOf(photo))
+            if (deleteOutcome.removedImportedUris.isNotEmpty()) {
+                preferencesRepository.removeImportedPhotoUris(deleteOutcome.removedImportedUris)
+            }
+            if (deleteOutcome.removedGooglePhotosUris.isNotEmpty()) {
+                preferencesRepository.removeGooglePhotosUris(deleteOutcome.removedGooglePhotosUris)
+            }
+
+            if (deleteOutcome.deletedIds.isNotEmpty()) {
+                removeDeletedFromInMemoryState(deleteOutcome.deletedIds, internalState.value.trashedItems)
+                internalState.update {
+                    it.copy(statusBannerMessage = "Moved to $normalizedDest")
+                }
+                triggerRescan()
+                onCompleted(true)
+            } else if (deleteOutcome.requiresMediaStoreConsentUris.isNotEmpty()) {
+                // Scoped Storage (Android 11+): destination copy succeeded; request OS confirmation to remove original
+                internalState.update {
+                    it.copy(
+                        pendingMediaStoreTrashConsents = emptyList(),
+                        pendingMediaStoreVaultConsents = emptyList(),
+                        pendingMediaStoreDeleteUris = deleteOutcome.requiresMediaStoreConsentUris,
+                        statusBannerMessage = "Confirm to finish moving to $normalizedDest"
+                    )
+                }
+                triggerRescan()
+                onCompleted(true)
+            } else {
+                internalState.update {
+                    it.copy(statusBannerMessage = "Copied to $normalizedDest (original kept)")
+                }
+                triggerRescan()
+                onCompleted(true)
+            }
+        }
+    }
+
     fun triggerRescan(overridePrefs: GalleryPreferences? = null) {
         val prefs = overridePrefs ?: latestPreferences
         scanJob?.cancel()

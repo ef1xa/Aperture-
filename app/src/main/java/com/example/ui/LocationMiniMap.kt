@@ -172,6 +172,18 @@ object MapTileMath {
             y = (dy * tileSizePx).toFloat()
         )
     }
+
+    /**
+     * Builds a Google Maps raster tile URL (`mt0..mt3.google.com`) for slippy tile `(x, y, zoom)`.
+     */
+    fun buildGoogleMapsTileUrl(tileX: Int, tileY: Int, zoom: Int): String {
+        val z = clampZoom(zoom)
+        val n = 1 shl z
+        val safeX = ((tileX % n) + n) % n
+        val safeY = tileY.coerceIn(0, n - 1)
+        val shard = (safeX + safeY) and 3
+        return "https://mt$shard.google.com/vt/lyrs=m&hl=en&x=$safeX&y=$safeY&z=$z"
+    }
 }
 
 /**
@@ -238,16 +250,16 @@ fun LocationMiniMap(
             )
         }
 
-        // 3x3 real slippy map tile mosaic aligned so (latitude, longitude) sits dead center
+        // 3x3 Google Maps tile mosaic aligned so (latitude, longitude) sits dead center
         for (dy in -1..1) {
             val ty = (tileSpec.centerY + dy).coerceIn(0, tileSpec.maxTileIndex - 1)
             for (dx in -1..1) {
                 val tx = ((tileSpec.centerX + dx) % tileSpec.maxTileIndex + tileSpec.maxTileIndex) % tileSpec.maxTileIndex
-                val tileUrl = if (isDarkSurface) {
-                    "https://a.basemaps.cartocdn.com/dark_all/${tileSpec.zoom}/$tx/$ty.png"
-                } else {
-                    "https://a.basemaps.cartocdn.com/rastertiles/voyager/${tileSpec.zoom}/$tx/$ty.png"
-                }
+                val tileUrl = MapTileMath.buildGoogleMapsTileUrl(
+                    tileX = tx,
+                    tileY = ty,
+                    zoom = tileSpec.zoom
+                )
 
                 val leftPx = (boxWidthPx / 2f) + ((dx - tileSpec.fracX) * tileSizePx)
                 val topPx = (boxHeightPx / 2f) + ((dy - tileSpec.fracY) * tileSizePx)
@@ -255,7 +267,6 @@ fun LocationMiniMap(
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(tileUrl)
-                        .addHeader("User-Agent", "AperturePhotoGallery/1.0 (Android)")
                         .crossfade(true)
                         .build(),
                     contentDescription = null,
@@ -319,19 +330,19 @@ fun LocationMiniMap(
             )
         }
 
-        // Subtle attribution badge required for OSM/CARTO map tiles
+        // Google Maps badge
         Surface(
             shape = RoundedCornerShape(6.dp),
-            color = Color.Black.copy(alpha = 0.45f),
+            color = Color.Black.copy(alpha = 0.52f),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(8.dp)
         ) {
             Text(
-                text = "© OSM · CARTO",
+                text = "Google Maps",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.88f),
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                color = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
             )
         }
     }
@@ -430,24 +441,23 @@ fun PhotoMapOverlay(
                     }
                 }
 
-                // Dynamic slippy tile grid covering viewport
+                // Dynamic Google Maps tile grid covering viewport
                 for (dy in -halfRows..halfRows) {
                     val rawY = tileSpec.centerY + dy
                     if (rawY < 0 || rawY >= tileSpec.maxTileIndex) continue
                     for (dx in -halfCols..halfCols) {
                         val tx = ((tileSpec.centerX + dx) % tileSpec.maxTileIndex + tileSpec.maxTileIndex) % tileSpec.maxTileIndex
-                        val tileUrl = if (isDarkSurface) {
-                            "https://a.basemaps.cartocdn.com/dark_all/${tileSpec.zoom}/$tx/$rawY.png"
-                        } else {
-                            "https://a.basemaps.cartocdn.com/rastertiles/voyager/${tileSpec.zoom}/$tx/$rawY.png"
-                        }
+                        val tileUrl = MapTileMath.buildGoogleMapsTileUrl(
+                            tileX = tx,
+                            tileY = rawY,
+                            zoom = tileSpec.zoom
+                        )
                         val leftPx = (boxWidthPx / 2f) + ((dx - tileSpec.fracX) * tileSizePx)
                         val topPx = (boxHeightPx / 2f) + ((dy - tileSpec.fracY) * tileSizePx)
 
                         AsyncImage(
                             model = ImageRequest.Builder(context)
                                 .data(tileUrl)
-                                .addHeader("User-Agent", "AperturePhotoGallery/1.0 (Android)")
                                 .crossfade(false)
                                 .build(),
                             contentDescription = null,
@@ -666,7 +676,7 @@ fun PhotoMapOverlay(
                             color = MaterialTheme.colorScheme.surfaceContainerHighest
                         ) {
                             Text(
-                                text = "© OSM · CARTO",
+                                text = "Google Maps",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)

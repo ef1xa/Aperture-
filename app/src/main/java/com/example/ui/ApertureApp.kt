@@ -878,9 +878,22 @@ fun ApertureApp(viewModel: GalleryViewModel) {
             val viewerPhotos = remember(uiState.visiblePhotos, uiState.allPhotos, viewerUsesAllPhotos) {
                 if (viewerUsesAllPhotos) uiState.allPhotos else uiState.visiblePhotos
             }
+            val availableFolderPaths = remember(uiState.scannedFolders) {
+                uiState.scannedFolders
+                    .map { it.path }
+                    .filter { it.isNotBlank() && !it.equals("All Camera", ignoreCase = true) }
+                    .distinct()
+            }
             PhotoViewerOverlay(
                 photos = viewerPhotos,
                 initialPhotoId = viewerPhotoId,
+                availableFolderPaths = availableFolderPaths,
+                onCopyPhotoToFolder = { photo, destination ->
+                    viewModel.copyPhotoToFolder(photo, destination)
+                },
+                onMovePhotoToFolder = { photo, destination ->
+                    viewModel.movePhotoToFolder(photo, destination)
+                },
                 onEditPhoto = { photo ->
                     editingPhoto = photo
                 },

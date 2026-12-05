@@ -28,7 +28,6 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,7 +35,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -53,34 +51,41 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.HdrOff
-import androidx.compose.material.icons.filled.HdrOn
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -133,6 +138,11 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+private enum class FolderTransferMode {
+    COPY,
+    MOVE
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhotoViewerOverlay(
@@ -144,6 +154,9 @@ fun PhotoViewerOverlay(
     onLoadDetails: suspend (PhotoItem) -> PhotoExifDetails,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    availableFolderPaths: List<String> = emptyList(),
+    onCopyPhotoToFolder: ((PhotoItem, String) -> Unit)? = null,
+    onMovePhotoToFolder: ((PhotoItem, String) -> Unit)? = null,
     onMoveToVault: ((PhotoItem) -> Unit)? = null,
     onRestoreFromVault: ((PhotoItem) -> Unit)? = null
 ) {
@@ -183,7 +196,8 @@ fun PhotoViewerOverlay(
     val currentPhoto = photos.getOrElse(pagerState.currentPage) { photos.first() }
     var showChrome by remember { mutableStateOf(true) }
     var showDetailsSheet by remember { mutableStateOf(false) }
-    var showMapOverlay by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var pendingFolderTransferMode by remember { mutableStateOf<FolderTransferMode?>(null) }
     var hdrEnabled by remember { mutableStateOf(true) }
     var isCurrentPageZoomed by remember { mutableStateOf(false) }
     var requestedOrientationOverride by remember {
@@ -244,7 +258,7 @@ fun PhotoViewerOverlay(
     }
 
     // True immersive fullscreen: hide Android status & navigation bars whenever chrome is hidden
-    val isImmersiveFullscreen = !showChrome && !showDetailsSheet && !showMapOverlay
+    val isImmersiveFullscreen = !showChrome && !showDetailsSheet && pendingFolderTransferMode == null
     LaunchedEffect(activity, view, isImmersiveFullscreen) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, view)
@@ -270,7 +284,7 @@ fun PhotoViewerOverlay(
         mutableStateOf(false)
     }
 
-    // Preload photo/video metadata (including GPS coordinates) so the Map action appears immediately
+    // Preload photo/video metadata (including GPS coordinates) so Details opens instantly
     LaunchedEffect(currentPhoto.id, mediaLocationVersion) {
         isLoadingDetails = true
         detailsForCurrentPhoto = runCatching { onLoadDetails(currentPhoto) }.getOrNull()
@@ -279,7 +293,8 @@ fun PhotoViewerOverlay(
 
     BackHandler(enabled = true) {
         when {
-            showMapOverlay -> showMapOverlay = false
+            pendingFolderTransferMode != null -> pendingFolderTransferMode = null
+            showOverflowMenu -> showOverflowMenu = false
             showDetailsSheet -> showDetailsSheet = false
             !showChrome -> showChrome = true
             else -> onClose()
@@ -417,14 +432,6 @@ fun PhotoViewerOverlay(
                         )
                     }
 
-                    if (currentHasGainmap) {
-                        HdrTogglePill(
-                            enabled = hdrEnabled,
-                            onToggle = { hdrEnabled = !hdrEnabled },
-                            modifier = Modifier.padding(end = 4.dp)
-                        )
-                    }
-
                     IconButton(
                         onClick = {
                             val isCurrentlyLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -457,11 +464,148 @@ fun PhotoViewerOverlay(
                             tint = Color.White
                         )
                     }
+
+                    // Top-right 3-dots Options Menu
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("viewer_more_options_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = stringResource(R.string.action_more_options),
+                                tint = Color.White
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            if (onCopyPhotoToFolder != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_copy_to)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.ContentCopy,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        pendingFolderTransferMode = FolderTransferMode.COPY
+                                    },
+                                    modifier = Modifier.testTag("viewer_menu_copy_to")
+                                )
+                            }
+                            if (onMovePhotoToFolder != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_move_to)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        pendingFolderTransferMode = FolderTransferMode.MOVE
+                                    },
+                                    modifier = Modifier.testTag("viewer_menu_move_to")
+                                )
+                            }
+                            if (!currentPhoto.isVideo) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_set_as_wallpaper)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Wallpaper,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        Formatters.setAsWallpaper(context, currentPhoto)
+                                    },
+                                    modifier = Modifier.testTag("viewer_menu_wallpaper")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_set_as_contact_avatar)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.AccountCircle,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        Formatters.setAsContactAvatar(context, currentPhoto)
+                                    },
+                                    modifier = Modifier.testTag("viewer_menu_contact_avatar")
+                                )
+                            }
+                            HorizontalDivider()
+                            if (onMoveToVault != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_lock_short)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Lock,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onMoveToVault(currentPhoto)
+                                    },
+                                    modifier = Modifier.testTag("viewer_menu_lock")
+                                )
+                            }
+                            if (onRestoreFromVault != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.recycle_bin_restore)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.LockOpen,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onRestoreFromVault(currentPhoto)
+                                    },
+                                    modifier = Modifier.testTag("viewer_menu_unlock")
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.action_delete),
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onDeletePhoto(currentPhoto)
+                                },
+                                modifier = Modifier.testTag("viewer_menu_delete")
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Bottom translucent action bar
+        // Clean single-row Bottom Action Dock (Print integrated here; no floating pills above)
         AnimatedVisibility(
             visible = showChrome,
             enter = fadeIn(tween(180)),
@@ -470,10 +614,6 @@ fun PhotoViewerOverlay(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
         ) {
-            val hasLocation = detailsForCurrentPhoto?.hasLocation == true
-            val locationChipLabel = detailsForCurrentPhoto?.locationLabel?.takeIf { it.isNotBlank() }
-                ?: stringResource(R.string.action_open_maps)
-
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -487,124 +627,57 @@ fun PhotoViewerOverlay(
                         )
                     )
                     .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                Row(
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    // Quick-access pill row: Location Map (when GPS exists), Print (for photos), and Swipe-up Details
-                    if (!currentPhoto.isVideo || hasLocation) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(bottom = 2.dp)
-                        ) {
-                            if (hasLocation) {
-                                ViewerQuickPill(
-                                    icon = Icons.Filled.LocationOn,
-                                    label = locationChipLabel,
-                                    highlighted = true,
-                                    onClick = { showMapOverlay = true },
-                                    tag = "viewer_quick_map_pill"
-                                )
-                            }
-                            if (!currentPhoto.isVideo) {
-                                ViewerQuickPill(
-                                    icon = Icons.Filled.Print,
-                                    label = stringResource(R.string.action_print),
-                                    highlighted = false,
-                                    onClick = { PhotoPrintHelper.printPhoto(context, currentPhoto) },
-                                    tag = "viewer_quick_print_pill"
-                                )
-                                ViewerQuickPill(
-                                    icon = Icons.Filled.KeyboardArrowUp,
-                                    label = stringResource(R.string.viewer_pull_up_hint),
-                                    highlighted = false,
-                                    onClick = { showDetailsSheet = true },
-                                    tag = "viewer_quick_details_pill"
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (!currentPhoto.isVideo && onRestoreFromVault == null) {
-                            ViewerBottomActionButton(
-                                icon = Icons.Filled.Edit,
-                                label = stringResource(R.string.action_edit),
-                                onClick = { onEditPhoto(currentPhoto) },
-                                tag = "viewer_edit_button"
-                            )
-                        }
-                        if (onMoveToVault != null) {
-                            ViewerBottomActionButton(
-                                icon = Icons.Filled.Lock,
-                                label = stringResource(R.string.action_lock_short),
-                                onClick = { onMoveToVault(currentPhoto) },
-                                tag = "viewer_lock_button"
-                            )
-                        }
-                        if (onRestoreFromVault != null) {
-                            ViewerBottomActionButton(
-                                icon = Icons.Filled.LockOpen,
-                                label = stringResource(R.string.recycle_bin_restore),
-                                onClick = { onRestoreFromVault(currentPhoto) },
-                                tag = "viewer_unlock_button"
-                            )
-                        }
+                    if (!currentPhoto.isVideo && onRestoreFromVault == null) {
                         ViewerBottomActionButton(
-                            icon = Icons.Filled.Share,
-                            label = stringResource(R.string.action_share),
-                            onClick = { onSharePhoto(currentPhoto) },
-                            tag = "viewer_share_button"
-                        )
-                        ViewerBottomActionButton(
-                            icon = Icons.Outlined.Info,
-                            label = stringResource(R.string.action_details),
-                            onClick = { showDetailsSheet = true },
-                            tag = "viewer_details_button"
-                        )
-                        ViewerBottomActionButton(
-                            icon = Icons.Filled.DeleteOutline,
-                            label = stringResource(R.string.action_delete),
-                            onClick = { onDeletePhoto(currentPhoto) },
-                            tag = "viewer_delete_button"
+                            icon = Icons.Filled.Edit,
+                            label = stringResource(R.string.action_edit),
+                            onClick = { onEditPhoto(currentPhoto) },
+                            tag = "viewer_edit_button"
                         )
                     }
+                    if (onRestoreFromVault != null) {
+                        ViewerBottomActionButton(
+                            icon = Icons.Filled.LockOpen,
+                            label = stringResource(R.string.recycle_bin_restore),
+                            onClick = { onRestoreFromVault(currentPhoto) },
+                            tag = "viewer_unlock_button"
+                        )
+                    }
+                    ViewerBottomActionButton(
+                        icon = Icons.Filled.Share,
+                        label = stringResource(R.string.action_share),
+                        onClick = { onSharePhoto(currentPhoto) },
+                        tag = "viewer_share_button"
+                    )
+                    if (!currentPhoto.isVideo) {
+                        ViewerBottomActionButton(
+                            icon = Icons.Filled.Print,
+                            label = stringResource(R.string.action_print),
+                            onClick = { PhotoPrintHelper.printPhoto(context, currentPhoto) },
+                            tag = "viewer_print_button"
+                        )
+                    }
+                    ViewerBottomActionButton(
+                        icon = Icons.Outlined.Info,
+                        label = stringResource(R.string.action_details),
+                        onClick = { showDetailsSheet = true },
+                        tag = "viewer_details_button"
+                    )
+                    ViewerBottomActionButton(
+                        icon = Icons.Filled.DeleteOutline,
+                        label = stringResource(R.string.action_delete),
+                        onClick = { onDeletePhoto(currentPhoto) },
+                        tag = "viewer_delete_button"
+                    )
                 }
             }
-        }
-
-        // Full-screen interactive Map Overlay for current photo/video
-        val activeDetails = detailsForCurrentPhoto
-        if (showMapOverlay && activeDetails != null && activeDetails.hasLocation) {
-            val lat = activeDetails.latitude!!
-            val lng = activeDetails.longitude!!
-            val mapLabel = activeDetails.locationLabel?.takeIf { it.isNotBlank() } ?: currentPhoto.displayName
-            PhotoMapOverlay(
-                photoTitle = currentPhoto.displayName,
-                capturedDateText = Formatters.formatDateTime(
-                    activeDetails.dateTakenMillis ?: currentPhoto.effectiveOriginalTimestampMillis
-                ),
-                latitude = lat,
-                longitude = lng,
-                placeLabel = activeDetails.locationLabel,
-                coordinatesText = activeDetails.formattedCoordinates ?: "",
-                onOpenInExternalMaps = {
-                    Formatters.openLocationInGoogleMaps(context, lat, lng, mapLabel)
-                },
-                onNavigateInMaps = {
-                    Formatters.navigateInGoogleMaps(context, lat, lng)
-                },
-                onClose = { showMapOverlay = false }
-            )
         }
     }
 
@@ -619,140 +692,192 @@ fun PhotoViewerOverlay(
                 photo = currentPhoto,
                 details = detailsForCurrentPhoto,
                 isLoading = isLoadingDetails,
-                hdrActive = hdrEnabled && currentHasGainmap,
+                hasUltraHdrGainmap = currentHasGainmap,
+                hdrEnabled = hdrEnabled,
+                onToggleHdr = { hdrEnabled = it },
                 hasMediaLocationPermission = hasMediaLocationPermission,
                 onRequestMediaLocationPermission = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         mediaLocationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
                     }
                 },
-                onPrintPhoto = {
-                    showDetailsSheet = false
-                    PhotoPrintHelper.printPhoto(context, currentPhoto)
-                },
-                onOpenInteractiveMap = {
-                    showDetailsSheet = false
-                    showMapOverlay = true
-                },
-                onOpenInMaps = { lat, lng, label ->
+                onOpenInGoogleMaps = { lat, lng, label ->
                     Formatters.openLocationInGoogleMaps(context, lat, lng, label)
                 },
-                onNavigateInMaps = { lat, lng ->
+                onNavigateInGoogleMaps = { lat, lng ->
                     Formatters.navigateInGoogleMaps(context, lat, lng)
                 }
             )
         }
     }
-}
 
-@Composable
-private fun ViewerQuickPill(
-    icon: ImageVector,
-    label: String,
-    highlighted: Boolean,
-    onClick: () -> Unit,
-    tag: String
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
-            .testTag(tag)
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = if (highlighted) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
-            } else {
-                Color.White.copy(alpha = 0.14f)
-            },
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (highlighted) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    Color.White.copy(alpha = 0.22f)
+    val activeTransferMode = pendingFolderTransferMode
+    if (activeTransferMode != null) {
+        ModalBottomSheet(
+            onDismissRequest = { pendingFolderTransferMode = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+        ) {
+            DestinationFolderPickerSheet(
+                mode = activeTransferMode,
+                photo = currentPhoto,
+                availableFolderPaths = availableFolderPaths,
+                onSelectFolder = { destination ->
+                    pendingFolderTransferMode = null
+                    when (activeTransferMode) {
+                        FolderTransferMode.COPY -> onCopyPhotoToFolder?.invoke(currentPhoto, destination)
+                        FolderTransferMode.MOVE -> onMovePhotoToFolder?.invoke(currentPhoto, destination)
+                    }
                 }
             )
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (highlighted) MaterialTheme.colorScheme.onPrimary else Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium
-                    ),
-                    color = if (highlighted) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.92f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
     }
 }
 
 @Composable
-private fun HdrTogglePill(
-    enabled: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier
+private fun DestinationFolderPickerSheet(
+    mode: FolderTransferMode,
+    photo: PhotoItem,
+    availableFolderPaths: List<String>,
+    onSelectFolder: (String) -> Unit
 ) {
-    val container = if (enabled) {
-        Color(0xFFF59E0B).copy(alpha = 0.24f)
-    } else {
-        Color.White.copy(alpha = 0.14f)
+    var customFolderName by remember { mutableStateOf("") }
+
+    val candidateFolders = remember(availableFolderPaths, photo.isVideo) {
+        val defaults = if (photo.isVideo) {
+            listOf("DCIM/Camera", "Movies", "Pictures")
+        } else {
+            listOf("DCIM/Camera", "Pictures", "Pictures/Favorites")
+        }
+        (defaults + availableFolderPaths)
+            .map { CameraFolderScanner.normalizeDestinationRelativePath(it, photo.isVideo).trimEnd('/') }
+            .distinct()
+            .sortedWith(compareBy<String> { it != "DCIM/Camera" }.thenBy { it.lowercase() })
     }
-    val borderColor = if (enabled) {
-        Color(0xFFFBBF24).copy(alpha = 0.85f)
-    } else {
-        Color.White.copy(alpha = 0.35f)
-    }
-    val contentTint = if (enabled) {
-        Color(0xFFFDE68A)
-    } else {
-        Color.White.copy(alpha = 0.85f)
+    val currentNormalizedFolder = remember(photo.folderPath, photo.isVideo) {
+        CameraFolderScanner.normalizeDestinationRelativePath(photo.folderPath, photo.isVideo).trimEnd('/')
     }
 
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .size(width = 88.dp, height = 48.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onToggle)
-            .testTag("viewer_hdr_toggle")
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp)
     ) {
-        Surface(
-            shape = CircleShape,
-            color = container,
-            border = BorderStroke(1.dp, borderColor)
+        Text(
+            text = stringResource(
+                if (mode == FolderTransferMode.COPY) R.string.folder_picker_copy_title else R.string.folder_picker_move_title
+            ),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = photo.displayName,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            OutlinedTextField(
+                value = customFolderName,
+                onValueChange = { customFolderName = it },
+                singleLine = true,
+                placeholder = { Text(stringResource(R.string.folder_picker_new_folder_hint)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.CreateNewFolder,
+                        contentDescription = null
+                    )
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("folder_picker_new_name_input")
+            )
+            Button(
+                onClick = {
+                    val trimmed = customFolderName.trim()
+                    if (trimmed.isNotEmpty()) {
+                        onSelectFolder(trimmed)
+                    }
+                },
+                enabled = customFolderName.trim().isNotEmpty(),
+                shape = CircleShape,
+                modifier = Modifier.testTag("folder_picker_create_confirm")
             ) {
-                Icon(
-                    imageVector = if (enabled) Icons.Filled.HdrOn else Icons.Filled.HdrOff,
-                    contentDescription = stringResource(R.string.hdr_toggle_cd),
-                    tint = contentTint,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = stringResource(if (enabled) R.string.hdr_badge_on else R.string.hdr_badge_off),
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = contentTint
-                )
+                Text(stringResource(if (mode == FolderTransferMode.COPY) R.string.action_copy_to else R.string.action_move_to).trimEnd('…'))
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            candidateFolders.forEach { folder ->
+                val isCurrent = folder.equals(currentNormalizedFolder, ignoreCase = true)
+                val isDisabled = mode == FolderTransferMode.MOVE && isCurrent
+                Surface(
+                    onClick = { if (!isDisabled) onSelectFolder(folder) },
+                    enabled = !isDisabled,
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isCurrent) {
+                        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Folder,
+                            contentDescription = null,
+                            tint = if (isDisabled) {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = folder.substringAfterLast('/'),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isDisabled) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (isCurrent) "$folder • Current folder" else folder,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1125,15 +1250,18 @@ private fun MediaDetailsSheetContent(
     photo: PhotoItem,
     details: PhotoExifDetails?,
     isLoading: Boolean,
-    hdrActive: Boolean,
+    hasUltraHdrGainmap: Boolean,
+    hdrEnabled: Boolean,
+    onToggleHdr: (Boolean) -> Unit,
     hasMediaLocationPermission: Boolean,
     onRequestMediaLocationPermission: () -> Unit,
-    onPrintPhoto: () -> Unit,
-    onOpenInteractiveMap: () -> Unit,
-    onOpenInMaps: (Double, Double, String) -> Unit,
-    onNavigateInMaps: (Double, Double) -> Unit
+    onOpenInGoogleMaps: (Double, Double, String) -> Unit,
+    onNavigateInGoogleMaps: (Double, Double) -> Unit
 ) {
+    val effectiveDateMillis = details?.dateTakenMillis ?: photo.effectiveOriginalTimestampMillis
+
     Column(
+        verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
@@ -1141,89 +1269,27 @@ private fun MediaDetailsSheetContent(
             .padding(horizontal = 20.dp)
             .padding(bottom = 28.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        // Header: Media Name & Capture Date
+        Column {
             Text(
                 text = stringResource(R.string.details_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            if (!photo.isVideo) {
-                FilledTonalButton(
-                    onClick = onPrintPhoto,
-                    shape = CircleShape,
-                    modifier = Modifier.testTag("details_print_photo_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Print,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_print_photo))
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(14.dp))
-
-        val effectiveDateMillis = details?.dateTakenMillis ?: photo.effectiveOriginalTimestampMillis
-        DetailRow(
-            label = stringResource(
-                if (photo.isVideo) R.string.details_recorded_on else R.string.details_taken_on
-            ),
-            value = Formatters.formatFullDateTime(effectiveDateMillis)
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = stringResource(R.string.details_file_info),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        DetailRow(label = stringResource(R.string.details_filename), value = photo.displayName)
-        DetailRow(label = stringResource(R.string.details_folder), value = photo.folderPath)
-
-        val w = details?.width?.takeIf { it > 0 } ?: photo.width
-        val h = details?.height?.takeIf { it > 0 } ?: photo.height
-        if (w > 0 && h > 0) {
-            DetailRow(
-                label = stringResource(R.string.details_dimensions),
-                value = "$w × $h px"
-            )
-        }
-        DetailRow(
-            label = stringResource(R.string.details_size),
-            value = Formatters.formatFileSize(photo.sizeBytes)
-        )
-        DetailRow(
-            label = stringResource(R.string.details_type),
-            value = Formatters.formatMimeShort(photo.mimeType)
-        )
-
-        if (!photo.isVideo && details != null) {
-            DetailRow(
-                label = stringResource(R.string.details_dynamic_range),
-                value = when {
-                    details.isUltraHdr && hdrActive -> stringResource(R.string.details_ultra_hdr_active)
-                    details.isUltraHdr -> stringResource(R.string.details_ultra_hdr_sdr_mode)
-                    else -> stringResource(R.string.details_sdr_format)
-                }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = Formatters.formatFullDateTime(effectiveDateMillis),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
         if (isLoading) {
-            Spacer(modifier = Modifier.height(16.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(vertical = 4.dp)
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 Text(
@@ -1232,168 +1298,90 @@ private fun MediaDetailsSheetContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        } else if (details != null) {
-            Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Spacer(modifier = Modifier.height(12.dp))
+        }
 
-            if (photo.isVideo) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.Videocam,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.details_video_specs),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                if (details.durationMillis > 0L) {
-                    DetailRow(label = "Duration", value = Formatters.formatDuration(details.durationMillis))
-                }
-                details.frameRate?.let { DetailRow(label = "Frame rate", value = it) }
-                details.bitrateKbps?.let { kbps ->
-                    val formatted = if (kbps >= 1000) {
-                        String.format(java.util.Locale.US, "%.1f Mbps", kbps / 1000f)
-                    } else {
-                        "$kbps kbps"
-                    }
-                    DetailRow(label = "Bitrate", value = formatted)
-                }
-                details.formattedCamera?.let {
-                    DetailRow(label = stringResource(R.string.details_device_taken), value = it)
-                }
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.CameraAlt,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.details_camera_info),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                if (details.hasCameraData) {
-                    DetailRow(
-                        label = stringResource(R.string.details_camera),
-                        value = details.formattedCamera ?: stringResource(R.string.details_unknown_device)
-                    )
-                    details.lensModel?.let { DetailRow(label = "Lens", value = it) }
-                    details.formattedExposureLine?.let {
-                        DetailRow(label = stringResource(R.string.details_lens_settings), value = it)
-                    }
-                } else {
-                    Text(
-                        text = stringResource(R.string.details_no_exif),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = stringResource(R.string.details_location),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            if (details.hasLocation) {
-                val lat = details.latitude!!
-                val lng = details.longitude!!
-                val coordText = details.formattedCoordinates ?: ""
-                val mapLabel = details.locationLabel?.takeIf { it.isNotBlank() } ?: photo.displayName
-
-                LocationMiniMap(
-                    latitude = lat,
-                    longitude = lng,
-                    placeLabel = details.locationLabel,
-                    coordinatesText = coordText,
-                    onClickMap = onOpenInteractiveMap
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+        // Section 1: Location (Google Maps preview + Open + Navigate)
+        if (!isLoading && details != null) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(14.dp)
                 ) {
-                    FilledTonalButton(
-                        onClick = onOpenInteractiveMap,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("details_open_interactive_map_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Map,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = stringResource(R.string.action_interactive_map),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { onOpenInMaps(lat, lng, mapLabel) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("details_open_external_maps_button")
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Filled.LocationOn,
                             contentDescription = null,
-                            modifier = Modifier.size(17.dp)
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.action_maps_short),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = stringResource(R.string.details_location),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Button(
-                    onClick = { onNavigateInMaps(lat, lng) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("details_navigate_maps_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Directions,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_navigate_maps))
-                }
-            } else if (!hasMediaLocationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(14.dp)
-                    ) {
+
+                    if (details.hasLocation) {
+                        val lat = details.latitude!!
+                        val lng = details.longitude!!
+                        val coordText = details.formattedCoordinates ?: ""
+                        val mapLabel = details.locationLabel?.takeIf { it.isNotBlank() } ?: photo.displayName
+
+                        LocationMiniMap(
+                            latitude = lat,
+                            longitude = lng,
+                            placeLabel = details.locationLabel,
+                            coordinatesText = coordText,
+                            onClickMap = { onOpenInGoogleMaps(lat, lng, mapLabel) }
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = { onOpenInGoogleMaps(lat, lng, mapLabel) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("details_open_google_maps_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Map,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.action_open_google_maps),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = { onNavigateInGoogleMaps(lat, lng) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("details_navigate_maps_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Directions,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.action_directions_short),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    } else if (!hasMediaLocationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         Text(
                             text = stringResource(R.string.details_location_permission_title),
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -1419,13 +1407,156 @@ private fun MediaDetailsSheetContent(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(stringResource(R.string.details_location_permission_action))
                         }
+                    } else {
+                        Text(
+                            text = stringResource(R.string.details_no_location),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
-            } else {
+            }
+        }
+
+        // Section 2: Camera & Display (Photos) or Video Specifications (Videos)
+        if (!isLoading && details != null) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    if (photo.isVideo) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.Videocam,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.details_video_specs),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        if (details.durationMillis > 0L) {
+                            DetailRow(label = "Duration", value = Formatters.formatDuration(details.durationMillis))
+                        }
+                        details.frameRate?.let { DetailRow(label = "Frame rate", value = it) }
+                        details.bitrateKbps?.let { kbps ->
+                            val formatted = if (kbps >= 1000) {
+                                String.format(java.util.Locale.US, "%.1f Mbps", kbps / 1000f)
+                            } else {
+                                "$kbps kbps"
+                            }
+                            DetailRow(label = "Bitrate", value = formatted)
+                        }
+                        details.formattedCamera?.let {
+                            DetailRow(label = stringResource(R.string.details_device_taken), value = it)
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.CameraAlt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.details_camera_info),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        if (details.hasCameraData) {
+                            DetailRow(
+                                label = stringResource(R.string.details_camera),
+                                value = details.formattedCamera ?: stringResource(R.string.details_unknown_device)
+                            )
+                            details.lensModel?.let { DetailRow(label = "Lens", value = it) }
+                            details.formattedExposureLine?.let {
+                                DetailRow(label = stringResource(R.string.details_lens_settings), value = it)
+                            }
+                        } else {
+                            Text(
+                                text = stringResource(R.string.details_no_exif),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (hasUltraHdrGainmap || details.isUltraHdr) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("details_hdr_toggle_row")
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.details_hdr_switch_label),
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.details_hdr_switch_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = hdrEnabled,
+                                    onCheckedChange = onToggleHdr,
+                                    modifier = Modifier.testTag("viewer_hdr_toggle")
+                                )
+                            }
+                        } else {
+                            DetailRow(
+                                label = stringResource(R.string.details_dynamic_range),
+                                value = stringResource(R.string.details_sdr_format)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 3: File Information
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
                 Text(
-                    text = stringResource(R.string.details_no_location),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = stringResource(R.string.details_file_info),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                DetailRow(label = stringResource(R.string.details_filename), value = photo.displayName)
+                DetailRow(label = stringResource(R.string.details_folder), value = photo.folderPath)
+
+                val w = details?.width?.takeIf { it > 0 } ?: photo.width
+                val h = details?.height?.takeIf { it > 0 } ?: photo.height
+                val resolutionText = if (w > 0 && h > 0) "$w × $h px" else null
+                val summaryLine = listOfNotNull(
+                    resolutionText,
+                    Formatters.formatFileSize(photo.sizeBytes),
+                    Formatters.formatMimeShort(photo.mimeType)
+                ).joinToString("  •  ")
+                DetailRow(
+                    label = "${stringResource(R.string.details_dimensions)} & ${stringResource(R.string.details_size)}",
+                    value = summaryLine
                 )
             }
         }

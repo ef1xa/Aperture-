@@ -78,4 +78,11 @@ class ThemeConfigTest {
         assertEquals(0xFFC26401L, customConfig.activeSeedArgb)
         assertTrue(customConfig.summaryLabel().startsWith("Custom #C26401"))
     }
+
+    @Test
+    fun defaultThemeConfig_followsPhoneSystemThemeAndDynamicColors() {
+        val defaultConfig = AppThemeConfig()
+        assertEquals(com.example.data.ThemeMode.SYSTEM, defaultConfig.themeMode)
+        assertEquals(ThemePalettePreset.DYNAMIC, defaultConfig.palettePreset)
+    }
 }
