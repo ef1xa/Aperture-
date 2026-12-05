@@ -3,6 +3,10 @@ package com.example.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -79,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -86,6 +91,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -102,8 +108,9 @@ import com.example.data.PhotoExifDetails
 import com.example.data.PhotoItem
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -561,9 +568,9 @@ private fun ViewerBottomActionButton(
 }
 
 /**
- * Flicker-free zoomable photo canvas.
- * Keeps a single mounted viewport transform (`scale`, `offset`) and avoids crossfade/re-layout
- * flashes during pinch gestures or double-tap zoom transitions.
+ * Fluid, NaN-safe zoomable photo canvas.
+ * Runs pinch, pan, spring double-tap, elastic bounce-back, and fling decay purely in the
+ * GPU graphicsLayer draw phase (zero per-frame recompositions) with aspect-aware bounds.
  */
 @Composable
 private fun ZoomablePhotoPage(
@@ -578,30 +585,55 @@ private fun ZoomablePhotoPage(
     val scope = rememberCoroutineScope()
 
     var hdrDecoded by remember(photo.id) { mutableStateOf<DecodedViewerPhoto?>(null) }
+    var loadedIntrinsicW by remember(photo.id) { mutableFloatStateOf(photo.width.toFloat()) }
+    var loadedIntrinsicH by remember(photo.id) { mutableFloatStateOf(photo.height.toFloat()) }
 
     LaunchedEffect(photo.id, photo.uri) {
         val decoded = HdrImageUtils.decodeUltraHdrAwareBitmap(context, photo.uri)
         hdrDecoded = decoded
+        if (decoded != null && !decoded.bitmap.isRecycled) {
+            loadedIntrinsicW = decoded.bitmap.width.toFloat()
+            loadedIntrinsicH = decoded.bitmap.height.toFloat()
+        }
         onGainmapDetected(decoded?.hasGainmap == true)
         if (decoded?.hasGainmap == true) {
             AppLogger.d(AppLogCategory.MEDIA, "PhotoViewer", "Ultra HDR active for ${photo.displayName}")
         }
     }
 
-    val scaleAnim = remember(photo.id) { Animatable(1f) }
-    var scale by remember(photo.id) { mutableFloatStateOf(1f) }
-    var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
+    val scaleAnim = remember(photo.id) { Animatable(PhotoZoomMath.MIN_SETTLED_SCALE) }
+    val offsetAnim = remember(photo.id) { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var activeMotionJob by remember(photo.id) { mutableStateOf<Job?>(null) }
+    var lastReportedZoomed by remember(photo.id) { mutableStateOf(false) }
 
-    LaunchedEffect(isCurrentPage) {
-        if (!isCurrentPage && scale != 1f) {
-            scale = 1f
-            offset = Offset.Zero
-            scaleAnim.snapTo(1f)
+    fun reportZoomState(zoomed: Boolean) {
+        if (lastReportedZoomed != zoomed) {
+            lastReportedZoomed = zoomed
+            onZoomChanged(zoomed)
         }
     }
 
-    LaunchedEffect(scale) {
-        onZoomChanged(scale > 1.02f)
+    LaunchedEffect(isCurrentPage) {
+        if (!isCurrentPage) {
+            activeMotionJob?.cancel()
+            activeMotionJob = null
+            if (scaleAnim.value != PhotoZoomMath.MIN_SETTLED_SCALE || offsetAnim.value != Offset.Zero) {
+                scaleAnim.snapTo(PhotoZoomMath.MIN_SETTLED_SCALE)
+                offsetAnim.snapTo(Offset.Zero)
+            }
+            reportZoomState(false)
+        } else {
+            reportZoomState(scaleAnim.value > 1.02f)
+        }
+    }
+
+    val activeHdrBitmap = if (hdrEnabled && hdrDecoded?.hasGainmap == true) {
+        hdrDecoded?.bitmap?.takeIf { !it.isRecycled }
+    } else {
+        null
+    }
+    val hdrImageBitmap = remember(activeHdrBitmap) {
+        activeHdrBitmap?.asImageBitmap()
     }
 
     BoxWithConstraints(
@@ -611,104 +643,214 @@ private fun ZoomablePhotoPage(
     ) {
         val maxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val maxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val (fittedW, fittedH) = PhotoZoomMath.computeFittedImageSize(
+            containerWidth = maxW,
+            containerHeight = maxH,
+            imageWidth = loadedIntrinsicW,
+            imageHeight = loadedIntrinsicH
+        )
 
-        fun clampOffset(raw: Offset, currentScale: Float): Offset {
-            if (currentScale <= 1.01f) return Offset.Zero
-            val maxOffsetX = (maxW * (currentScale - 1f)) * 0.5f
-            val maxOffsetY = (maxH * (currentScale - 1f)) * 0.5f
-            return Offset(
-                x = raw.x.coerceIn(-maxOffsetX, maxOffsetX),
-                y = raw.y.coerceIn(-maxOffsetY, maxOffsetY)
+        val springSpecFloat = remember {
+            spring<Float>(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
             )
         }
+        val springSpecOffset = remember {
+            spring<Offset>(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        }
+        val flingDecay = remember { exponentialDecay<Offset>(frictionMultiplier = 1.9f) }
 
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(photo.id) {
+                .pointerInput(photo.id, maxW, maxH, fittedW, fittedH) {
                     detectTapGestures(
                         onTap = { onTap() },
                         onDoubleTap = { tapOffset ->
-                            scope.launch {
-                                val target = if (scale > 1.35f) 1f else 2.5f
-                                val center = Offset(maxW / 2f, maxH / 2f)
-                                val targetOffset = if (target > 1f) {
-                                    clampOffset((center - tapOffset) * (target - 1f), target)
-                                } else {
-                                    Offset.Zero
+                            activeMotionJob?.cancel()
+                            val (targetScale, targetOffset) = PhotoZoomMath.computeDoubleTapTarget(
+                                currentScale = scaleAnim.value,
+                                tapOffset = tapOffset,
+                                containerWidth = maxW,
+                                containerHeight = maxH,
+                                fittedWidth = fittedW,
+                                fittedHeight = fittedH
+                            )
+                            reportZoomState(targetScale > 1.02f)
+                            activeMotionJob = scope.launch {
+                                offsetAnim.updateBounds(lowerBound = null, upperBound = null)
+                                val scaleJob = launch {
+                                    scaleAnim.animateTo(targetScale, animationSpec = springSpecFloat)
                                 }
-                                scaleAnim.snapTo(scale)
-                                val startOffset = offset
-                                scaleAnim.animateTo(target, animationSpec = tween(220)) {
-                                    val progress = if (abs(target - 1f) < 0.001f && scale > 1f) {
-                                        ((value - 1f) / (scale - 1f).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
-                                    } else {
-                                        ((value - 1f) / 1.5f).coerceIn(0f, 1f)
-                                    }
-                                    scale = value
-                                    offset = if (target == 1f) {
-                                        Offset(startOffset.x * progress, startOffset.y * progress)
-                                    } else {
-                                        Offset(targetOffset.x * progress, targetOffset.y * progress)
-                                    }
+                                val offsetJob = launch {
+                                    offsetAnim.animateTo(targetOffset, animationSpec = springSpecOffset)
                                 }
-                                scale = target
-                                offset = targetOffset
+                                scaleJob.join()
+                                offsetJob.join()
+                                reportZoomState(scaleAnim.value > 1.02f)
                             }
                         }
                     )
                 }
-                .pointerInput(photo.id) {
+                .pointerInput(photo.id, maxW, maxH, fittedW, fittedH) {
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                        // Interrupt any ongoing fling or spring immediately for zero-latency touch.
+                        activeMotionJob?.cancel()
+                        activeMotionJob = null
+
+                        val velocityTracker = VelocityTracker()
+                        var wasMultiTouch = false
+                        var didTransform = false
+                        var liveScale = scaleAnim.value.takeIf { it.isFinite() && it > 0f } ?: PhotoZoomMath.MIN_SETTLED_SCALE
+                        var liveOffset = offsetAnim.value.let {
+                            if (it.isSpecified && it.x.isFinite() && it.y.isFinite()) it else Offset.Zero
+                        }
+
                         do {
                             val event = awaitPointerEvent()
-                            val activePointers = event.changes.count { it.pressed }
-                            val zoomChange = event.calculateZoom()
-                            val panChange = event.calculatePan()
+                            val pressedChanges = event.changes.filter { it.pressed }
+                            val activePointers = pressedChanges.size
+                            if (activePointers == 0) {
+                                break
+                            }
 
-                            if (activePointers > 1 || scale > 1.02f) {
-                                val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
-                                val centroid = event.calculateCentroid(useCurrent = false)
-                                val center = Offset(maxW / 2f, maxH / 2f)
-                                val zoomDelta = if (scale > 0f) nextScale / scale else 1f
-                                val rawOffset = if (nextScale <= 1.01f) {
-                                    Offset.Zero
+                            if (activePointers > 1) {
+                                wasMultiTouch = true
+                            }
+
+                            val isZoomed = liveScale > 1.02f || activePointers > 1
+
+                            if (isZoomed) {
+                                val zoomChange = if (activePointers > 1) event.calculateZoom() else 1f
+                                val panChange = event.calculatePan()
+                                val rawCentroid = event.calculateCentroid(useCurrent = false)
+                                val safeCentroid = if (rawCentroid.isSpecified && rawCentroid.x.isFinite() && rawCentroid.y.isFinite()) {
+                                    rawCentroid
                                 } else {
-                                    (offset + (centroid - center) * (1f - zoomDelta)) + panChange
+                                    event.calculateCentroid(useCurrent = true)
                                 }
-                                scale = nextScale
-                                offset = clampOffset(rawOffset, nextScale)
+
+                                val (nextScale, nextOffset) = PhotoZoomMath.computePinchAndPan(
+                                    currentScale = liveScale,
+                                    currentOffset = liveOffset,
+                                    zoomChange = zoomChange,
+                                    panChange = panChange,
+                                    centroid = safeCentroid,
+                                    containerWidth = maxW,
+                                    containerHeight = maxH,
+                                    fittedWidth = fittedW,
+                                    fittedHeight = fittedH
+                                )
+
+                                liveScale = nextScale
+                                liveOffset = nextOffset
+                                didTransform = true
+                                reportZoomState(nextScale > 1.02f || activePointers > 1)
+
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    offsetAnim.updateBounds(lowerBound = null, upperBound = null)
+                                    scaleAnim.snapTo(nextScale)
+                                    offsetAnim.snapTo(nextOffset)
+                                }
+
+                                if (activePointers == 1 && !wasMultiTouch) {
+                                    val primary = pressedChanges.first()
+                                    velocityTracker.addPosition(primary.uptimeMillis, primary.position)
+                                }
 
                                 event.changes.forEach { change ->
-                                    if (change.positionChanged()) {
+                                    if (change.positionChanged() || activePointers > 1) {
                                         change.consume()
                                     }
                                 }
+                            } else if (firstDown.id != pressedChanges.first().id) {
+                                // Track pointer handoff smoothly without consuming 1x pager swipes.
+                                velocityTracker.resetTracking()
                             }
                         } while (event.changes.any { it.pressed })
+
+                        if (didTransform) {
+                            val endScale = liveScale
+                            val settledScale = endScale.coerceIn(
+                                PhotoZoomMath.MIN_SETTLED_SCALE,
+                                PhotoZoomMath.MAX_SETTLED_SCALE
+                            )
+
+                            if (settledScale <= 1.02f) {
+                                reportZoomState(false)
+                                activeMotionJob = scope.launch {
+                                    offsetAnim.updateBounds(lowerBound = null, upperBound = null)
+                                    launch { scaleAnim.animateTo(PhotoZoomMath.MIN_SETTLED_SCALE, springSpecFloat) }
+                                    launch { offsetAnim.animateTo(Offset.Zero, springSpecOffset) }
+                                }
+                            } else if (endScale != settledScale) {
+                                // Elastic bounce-back from over-zoom (> 5x) to 5x.
+                                val clampedTargetOffset = PhotoZoomMath.clampOffset(
+                                    rawOffset = liveOffset,
+                                    scale = settledScale,
+                                    containerWidth = maxW,
+                                    containerHeight = maxH,
+                                    fittedWidth = fittedW,
+                                    fittedHeight = fittedH
+                                )
+                                reportZoomState(true)
+                                activeMotionJob = scope.launch {
+                                    offsetAnim.updateBounds(lowerBound = null, upperBound = null)
+                                    launch { scaleAnim.animateTo(settledScale, springSpecFloat) }
+                                    launch { offsetAnim.animateTo(clampedTargetOffset, springSpecOffset) }
+                                }
+                            } else if (!wasMultiTouch) {
+                                // Smooth inertial fling when panning a zoomed-in photo.
+                                val velocity = velocityTracker.calculateVelocity()
+                                val vx = velocity.x.takeIf { it.isFinite() } ?: 0f
+                                val vy = velocity.y.takeIf { it.isFinite() } ?: 0f
+                                val speedSq = vx * vx + vy * vy
+                                if (speedSq > 250f * 250f) {
+                                    val (boundX, boundY) = PhotoZoomMath.computePanBounds(
+                                        scale = settledScale,
+                                        containerWidth = maxW,
+                                        containerHeight = maxH,
+                                        fittedWidth = fittedW,
+                                        fittedHeight = fittedH
+                                    )
+                                    activeMotionJob = scope.launch {
+                                        offsetAnim.updateBounds(
+                                            lowerBound = Offset(-boundX, -boundY),
+                                            upperBound = Offset(boundX, boundY)
+                                        )
+                                        offsetAnim.animateDecay(
+                                            initialVelocity = Offset(vx, vy),
+                                            animationSpec = flingDecay
+                                        )
+                                        offsetAnim.updateBounds(lowerBound = null, upperBound = null)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
         ) {
-            val activeHdrBitmap = if (hdrEnabled && hdrDecoded?.hasGainmap == true) {
-                hdrDecoded?.bitmap
-            } else {
-                null
-            }
-
             val transformModifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
+                    val s = scaleAnim.value.takeIf { it.isFinite() && it > 0f } ?: 1f
+                    val ox = offsetAnim.value.x.takeIf { it.isFinite() } ?: 0f
+                    val oy = offsetAnim.value.y.takeIf { it.isFinite() } ?: 0f
+                    scaleX = s
+                    scaleY = s
+                    translationX = ox
+                    translationY = oy
                 }
 
-            if (activeHdrBitmap != null) {
+            if (hdrImageBitmap != null) {
                 Image(
-                    bitmap = activeHdrBitmap.asImageBitmap(),
+                    bitmap = hdrImageBitmap,
                     contentDescription = photo.displayName,
                     contentScale = ContentScale.Fit,
                     modifier = transformModifier
@@ -720,6 +862,13 @@ private fun ZoomablePhotoPage(
                             .data(photo.uri)
                             .crossfade(false)
                             .build()
+                    },
+                    onSuccess = { success ->
+                        val size = success.painter.intrinsicSize
+                        if (size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f) {
+                            loadedIntrinsicW = size.width
+                            loadedIntrinsicH = size.height
+                        }
                     },
                     contentDescription = photo.displayName,
                     contentScale = ContentScale.Fit,

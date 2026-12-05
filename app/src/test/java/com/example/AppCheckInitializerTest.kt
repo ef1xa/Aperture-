@@ -63,6 +63,30 @@ class AppCheckInitializerTest {
     }
 
     @Test
+    fun debugApkWithCustomUserDebugTokenUsesUserTokenOverRecaptcha() {
+        val choice = chooseAppCheckProvider(
+            isDebugBuild = true,
+            hasIntentDebugToken = false,
+            hasStoredHarnessToken = false,
+            hasCustomDebugToken = true,
+            hasRecaptchaSiteKey = true
+        )
+        assertEquals(AppCheckProviderChoice.DEBUG_USER_TOKEN, choice)
+    }
+
+    @Test
+    fun harnessIntentTokenAlwaysOverridesCustomUserDebugToken() {
+        val choice = chooseAppCheckProvider(
+            isDebugBuild = true,
+            hasIntentDebugToken = true,
+            hasStoredHarnessToken = false,
+            hasCustomDebugToken = true,
+            hasRecaptchaSiteKey = true
+        )
+        assertEquals(AppCheckProviderChoice.DEBUG_HARNESS_TOKEN, choice)
+    }
+
+    @Test
     fun releaseBuildWithoutSiteKeySelectsNone() {
         val choice = chooseAppCheckProvider(
             isDebugBuild = false,

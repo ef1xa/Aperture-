@@ -2,7 +2,9 @@ package com.example.editor
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.BuildConfig
 import com.example.ai.getLastAppCheckInitStatus
+import com.example.ai.probeAppCheckTokenStatus
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
 import com.google.firebase.Firebase
@@ -384,6 +386,30 @@ object GeminiPhotoEditorEngine {
                 rawMessage.takeIf { it.isNotBlank() }
                     ?: "Gemini AI edit failed. Check network connection and Firebase App Check."
         }
+    }
+
+    suspend fun formatUserErrorMessageWithDiagnostics(
+        error: Exception,
+        timeoutSeconds: Int
+    ): String {
+        val rawMessage = error.localizedMessage?.trim().orEmpty()
+        if ("app check" in rawMessage.lowercase()) {
+            val appCheckDiag = getLastAppCheckInitStatus()?.toDiagnosticMessage() ?: "status=uninitialized"
+            val probe = probeAppCheckTokenStatus(forceRefresh = false)
+            AppLogger.w(
+                AppLogCategory.PHOTO_EDITOR,
+                TAG,
+                "App Check failure context: $appCheckDiag | probe: ${probe.summary}"
+            )
+            val detailSuffix = probe.errorDetail?.take(160)?.let { " ($it)" }.orEmpty()
+            val debugHint = if (BuildConfig.DEBUG) {
+                " You can inspect or set a Firebase Console debug token in Settings → Diagnostics → Gemini AI & App Check."
+            } else {
+                ""
+            }
+            return "$rawMessage$detailSuffix$debugHint"
+        }
+        return formatUserErrorMessage(error, timeoutSeconds)
     }
 
     private fun prepareUploadBitmap(source: Bitmap, maxEdgePx: Int): Bitmap {

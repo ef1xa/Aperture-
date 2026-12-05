@@ -284,4 +284,13 @@
     <string name="editor_ai_generating_notice">Gemini is editing your photo (may take 30–60s)…</string>
     <string name="editor_ai_grading_notice">Gemini is analyzing lighting &amp; color…</string>
     <string name="editor_ai_retry">Retry</string>
+
+    <!-- App Check Diagnostics -->
+    <string name="settings_app_check_title">Gemini AI &amp; App Check</string>
+    <string name="settings_app_check_desc">Verify attestation status or set a Firebase Console debug token</string>
+    <string name="settings_app_check_test_button">Test App Check Token</string>
+    <string name="settings_app_check_debug_hint">On sideloaded debug builds where reCAPTCHA fails attestation, register this UUID in Firebase Console → App Check → Apps → Manage debug tokens, then tap Use Debug Token.</string>
+    <string name="settings_app_check_apply_debug">Use Debug Token</string>
+    <string name="settings_app_check_reset_recaptcha">Use reCAPTCHA</string>
 </resources>
+

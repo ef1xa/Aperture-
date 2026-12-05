@@ -1914,7 +1914,7 @@ class GalleryViewModel(
                 AppLogger.e(AppLogCategory.PHOTO_EDITOR, "GalleryVM", "Gemini Magic Edit failed", e)
                 _geminiEditState.value = GeminiAiEditState.Error(
                     mode = GeminiEditMode.MAGIC_EDIT,
-                    message = GeminiPhotoEditorEngine.formatUserErrorMessage(e, timeoutSeconds = 60)
+                    message = GeminiPhotoEditorEngine.formatUserErrorMessageWithDiagnostics(e, timeoutSeconds = 60)
                 )
             }
         }
@@ -1950,7 +1950,7 @@ class GalleryViewModel(
                 AppLogger.e(AppLogCategory.PHOTO_EDITOR, "GalleryVM", "Gemini AI Smart Tone failed", e)
                 _geminiEditState.value = GeminiAiEditState.Error(
                     mode = GeminiEditMode.SMART_TONE,
-                    message = GeminiPhotoEditorEngine.formatUserErrorMessage(e, timeoutSeconds = 60)
+                    message = GeminiPhotoEditorEngine.formatUserErrorMessageWithDiagnostics(e, timeoutSeconds = 60)
                 )
             }
         }
