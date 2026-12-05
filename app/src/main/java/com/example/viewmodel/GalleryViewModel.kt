@@ -75,7 +75,7 @@ data class GalleryUiState(
     val destination: MainDestination = MainDestination.GALLERY,
     val viewMode: GalleryViewMode = GalleryViewMode.GRID_STANDARD,
     val gridColumns: Int = 0,
-    val sortOrder: SortOrder = SortOrder.NEWEST,
+    val sortOrder: SortOrder = SortOrder.DATE_TAKEN_NEWEST,
     val includeSubfolders: Boolean = true,
     val smartQualityFilter: Boolean = true,
     val darkTheme: Boolean = false,
@@ -359,6 +359,7 @@ class GalleryViewModel(
         }
 
         viewModelScope.launch {
+            preferencesRepository.setLoggerEnabled(false)
             preferencesRepository.preferencesFlow
                 .distinctUntilChanged { old, new -> old.loggerConfig == new.loggerConfig }
                 .collect { prefs ->

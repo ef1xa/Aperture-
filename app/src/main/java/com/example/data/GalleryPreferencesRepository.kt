@@ -23,7 +23,7 @@ private val Context.galleryDataStore: DataStore<Preferences> by preferencesDataS
 data class GalleryPreferences(
     val viewMode: GalleryViewMode = GalleryViewMode.GRID_STANDARD,
     val gridColumns: Int = 0,
-    val sortOrder: SortOrder = SortOrder.NEWEST,
+    val sortOrder: SortOrder = SortOrder.DATE_TAKEN_NEWEST,
     val includeSubfolders: Boolean = true,
     val darkTheme: Boolean = false,
     val hdrViewingEnabled: Boolean = true,
@@ -94,7 +94,7 @@ class GalleryPreferencesRepository(private val context: Context) {
 
         val sortOrder = prefs[Keys.SORT_ORDER]?.let { raw ->
             runCatching { SortOrder.valueOf(raw) }.getOrNull()
-        } ?: SortOrder.NEWEST
+        } ?: SortOrder.DATE_TAKEN_NEWEST
 
         val minLevel = prefs[Keys.LOGGER_MIN_LEVEL]?.let { raw ->
             runCatching { AppLogLevel.valueOf(raw) }.getOrNull()
@@ -109,7 +109,7 @@ class GalleryPreferencesRepository(private val context: Context) {
         }?.toSet() ?: AppLogCategory.entries.toSet()
 
         val loggerConfig = LoggerConfig(
-            enabled = prefs[Keys.LOGGER_ENABLED] ?: true,
+            enabled = prefs[Keys.LOGGER_ENABLED] ?: false,
             minLevel = minLevel,
             persistToFile = prefs[Keys.LOGGER_PERSIST_FILE] ?: true,
             mirrorToLogcat = prefs[Keys.LOGGER_MIRROR_LOGCAT] ?: true,
@@ -232,6 +232,12 @@ class GalleryPreferencesRepository(private val context: Context) {
 
     suspend fun setHdrViewingEnabled(enabled: Boolean) {
         context.galleryDataStore.edit { it[Keys.HDR_VIEWING_ENABLED] = enabled }
+    }
+
+    suspend fun setLoggerEnabled(enabled: Boolean) {
+        context.galleryDataStore.edit { prefs ->
+            prefs[Keys.LOGGER_ENABLED] = enabled
+        }
     }
 
     suspend fun setLoggerConfig(config: LoggerConfig) {

@@ -44,7 +44,7 @@ enum class AppLogCategory(val label: String) {
 }
 
 data class LoggerConfig(
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
     val minLevel: AppLogLevel = AppLogLevel.DEBUG,
     val persistToFile: Boolean = true,
     val mirrorToLogcat: Boolean = true,
@@ -73,6 +73,7 @@ object AppLogger {
     private const val LOGCAT_PREFIX = "Aperture"
 
     private val initialized = AtomicBoolean(false)
+    private val persistedEntriesLoaded = AtomicBoolean(false)
     private val crashHandlerInstalled = AtomicBoolean(false)
     private val nextEntryId = AtomicLong(1L)
     private val fileLock = Any()
@@ -98,15 +99,14 @@ object AppLogger {
 
         if (initialized.compareAndSet(false, true)) {
             installCrashHandler()
-            ioScope.launch {
-                loadPersistedEntries()
-                refreshLogFileSize()
+            if (initialConfig.enabled) {
+                loadPersistedEntriesOnce()
+                i(
+                    category = AppLogCategory.APP,
+                    tag = "AppLogger",
+                    message = "Logger initialized (v${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.RELEASE} API ${Build.VERSION.SDK_INT}, ${Build.MANUFACTURER} ${Build.MODEL})"
+                )
             }
-            i(
-                category = AppLogCategory.APP,
-                tag = "AppLogger",
-                message = "Logger initialized (v${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.RELEASE} API ${Build.VERSION.SDK_INT}, ${Build.MANUFACTURER} ${Build.MODEL})"
-            )
         }
     }
 
@@ -117,12 +117,24 @@ object AppLogger {
         _entries.update { list ->
             if (list.size > maxEntries) list.takeLast(maxEntries) else list
         }
+        if (initialized.get() && config.enabled) {
+            loadPersistedEntriesOnce()
+        }
         if (initialized.get() && prev != config && config.enabled) {
             d(
                 category = AppLogCategory.APP,
                 tag = "AppLogger",
                 message = "Logger config updated: minLevel=${config.minLevel.label}, file=${config.persistToFile}, logcat=${config.mirrorToLogcat}, buffer=${config.maxBufferEntries}, categories=${config.enabledCategories.size}/${AppLogCategory.entries.size}"
             )
+        }
+    }
+
+    private fun loadPersistedEntriesOnce() {
+        if (persistedEntriesLoaded.compareAndSet(false, true)) {
+            ioScope.launch {
+                loadPersistedEntries()
+                refreshLogFileSize()
+            }
         }
     }
 
