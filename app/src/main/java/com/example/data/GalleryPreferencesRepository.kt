@@ -40,18 +40,10 @@ data class GalleryPreferences(
     val vaultPinHash: String = "",
     val vaultPinSalt: String = "",
     val themeConfig: AppThemeConfig = AppThemeConfig(),
-    val syncStorageRetention: SyncStorageRetention = SyncStorageRetention.KEEP_BOTH,
-    val googleDriveAccountEmail: String = "",
-    val googleDriveAccountName: String = "",
-    val googleDriveFolderId: String = "",
-    val lastGoogleDriveBackupMillis: Long = 0L,
-    val googleDriveBackedUpSha256s: Set<String> = emptySet()
+    val syncStorageRetention: SyncStorageRetention = SyncStorageRetention.KEEP_BOTH
 ) {
     val hasCustomVaultPin: Boolean
         get() = vaultPinHash.isNotBlank() && vaultPinSalt.isNotBlank()
-
-    val isGoogleDriveConnected: Boolean
-        get() = googleDriveAccountEmail.isNotBlank()
 }
 
 class GalleryPreferencesRepository(private val context: Context) {
@@ -89,11 +81,6 @@ class GalleryPreferencesRepository(private val context: Context) {
         val THEME_FONT_SCALE = stringPreferencesKey("theme_font_scale")
         val THEME_TINTED_SURFACES = booleanPreferencesKey("theme_tinted_surfaces")
         val SYNC_STORAGE_RETENTION = stringPreferencesKey("sync_storage_retention")
-        val GOOGLE_DRIVE_ACCOUNT_EMAIL = stringPreferencesKey("google_drive_account_email")
-        val GOOGLE_DRIVE_ACCOUNT_NAME = stringPreferencesKey("google_drive_account_name")
-        val GOOGLE_DRIVE_FOLDER_ID = stringPreferencesKey("google_drive_folder_id")
-        val LAST_GOOGLE_DRIVE_BACKUP_MILLIS = longPreferencesKey("last_google_drive_backup_millis")
-        val GOOGLE_DRIVE_BACKED_UP_SHA256S = stringSetPreferencesKey("google_drive_backed_up_sha256s")
     }
 
     val preferencesFlow: Flow<GalleryPreferences> = context.galleryDataStore.data.map { prefs ->
@@ -186,12 +173,7 @@ class GalleryPreferencesRepository(private val context: Context) {
             vaultPinHash = prefs[Keys.VAULT_PIN_HASH] ?: "",
             vaultPinSalt = prefs[Keys.VAULT_PIN_SALT] ?: "",
             themeConfig = themeConfig,
-            syncStorageRetention = syncRetention,
-            googleDriveAccountEmail = prefs[Keys.GOOGLE_DRIVE_ACCOUNT_EMAIL] ?: "",
-            googleDriveAccountName = prefs[Keys.GOOGLE_DRIVE_ACCOUNT_NAME] ?: "",
-            googleDriveFolderId = prefs[Keys.GOOGLE_DRIVE_FOLDER_ID] ?: "",
-            lastGoogleDriveBackupMillis = prefs[Keys.LAST_GOOGLE_DRIVE_BACKUP_MILLIS] ?: 0L,
-            googleDriveBackedUpSha256s = prefs[Keys.GOOGLE_DRIVE_BACKED_UP_SHA256S] ?: emptySet()
+            syncStorageRetention = syncRetention
         )
     }
 
@@ -307,42 +289,6 @@ class GalleryPreferencesRepository(private val context: Context) {
 
     suspend fun setSyncStorageRetention(retention: SyncStorageRetention) {
         context.galleryDataStore.edit { it[Keys.SYNC_STORAGE_RETENTION] = retention.name }
-    }
-
-    suspend fun setGoogleDriveAccount(email: String, displayName: String) {
-        context.galleryDataStore.edit {
-            it[Keys.GOOGLE_DRIVE_ACCOUNT_EMAIL] = email
-            it[Keys.GOOGLE_DRIVE_ACCOUNT_NAME] = displayName
-        }
-    }
-
-    suspend fun setGoogleDriveFolderId(folderId: String) {
-        context.galleryDataStore.edit { it[Keys.GOOGLE_DRIVE_FOLDER_ID] = folderId }
-    }
-
-    suspend fun recordGoogleDriveBackedUpSha256s(
-        sha256s: Collection<String>,
-        timestampMillis: Long
-    ) {
-        context.galleryDataStore.edit { prefs ->
-            val current = prefs[Keys.GOOGLE_DRIVE_BACKED_UP_SHA256S] ?: emptySet()
-            prefs[Keys.GOOGLE_DRIVE_BACKED_UP_SHA256S] = (current + sha256s)
-                .filter { it.isNotBlank() }
-                .toList()
-                .takeLast(5000)
-                .toSet()
-            prefs[Keys.LAST_GOOGLE_DRIVE_BACKUP_MILLIS] = timestampMillis
-        }
-    }
-
-    suspend fun clearGoogleDriveConnection() {
-        context.galleryDataStore.edit {
-            it.remove(Keys.GOOGLE_DRIVE_ACCOUNT_EMAIL)
-            it.remove(Keys.GOOGLE_DRIVE_ACCOUNT_NAME)
-            it.remove(Keys.GOOGLE_DRIVE_FOLDER_ID)
-            it.remove(Keys.LAST_GOOGLE_DRIVE_BACKUP_MILLIS)
-            it.remove(Keys.GOOGLE_DRIVE_BACKED_UP_SHA256S)
-        }
     }
 
     suspend fun addExportedGooglePhotoRecords(newRecords: List<ExportedGooglePhotoRecord>) {

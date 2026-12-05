@@ -48,7 +48,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
@@ -167,8 +166,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     var showDuplicatesOverlay by remember { mutableStateOf(false) }
     var showPrivateFolderOverlay by remember { mutableStateOf(false) }
     var showGooglePhotosSyncSheet by remember { mutableStateOf(false) }
-    var showGoogleDriveBackupSheet by remember { mutableStateOf(false) }
-    var driveBackupTargetPhotos by remember { mutableStateOf<List<PhotoItem>>(emptyList()) }
     var showSearchDropdown by remember { mutableStateOf(false) }
     var activeViewerPhotoId by remember { mutableStateOf<String?>(null) }
     var viewerUsesAllPhotos by remember { mutableStateOf(false) }
@@ -285,25 +282,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 )
             }.onFailure {
                 viewModel.onMediaStoreDeleteConsentResult(false)
-            }
-        }
-    }
-
-    val driveAuthConsentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        viewModel.onGoogleDriveConsentResult(result.data)
-    }
-
-    LaunchedEffect(uiState.pendingDriveAuthIntentSender) {
-        val sender = uiState.pendingDriveAuthIntentSender
-        if (sender != null) {
-            runCatching {
-                driveAuthConsentLauncher.launch(
-                    IntentSenderRequest.Builder(sender).build()
-                )
-            }.onFailure {
-                viewModel.onGoogleDriveConsentResult(null)
             }
         }
     }
@@ -620,13 +598,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                                 viewModel.requestGooglePhotosExport(uiState.selectedPhotos)
                                             }
                                         },
-                                        onBackupDrive = {
-                                            if (uiState.selectedPhotos.isNotEmpty()) {
-                                                driveBackupTargetPhotos = uiState.selectedPhotos
-                                                viewModel.refreshGoogleDriveAvailability()
-                                                showGoogleDriveBackupSheet = true
-                                            }
-                                        },
                                         onShareSelected = {
                                             Formatters.sharePhotos(context, uiState.selectedPhotos)
                                         },
@@ -696,8 +667,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         uiState.isAnalyzingExport ||
                                         uiState.isAnalyzingImport ||
                                         uiState.googlePhotosSyncSummary.isSyncing ||
-                                        uiState.googleDriveUploadProgress.isRunning ||
-                                        uiState.isLoadingGoogleDriveFiles ||
                                         uiState.isTrashActionRunning ||
                                         uiState.isVaultActionRunning
                                 ) {
@@ -853,9 +822,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 skipDuplicatesOnGooglePhotos = uiState.skipDuplicatesOnGooglePhotos,
                 autoSyncGooglePhotosCheck = uiState.autoSyncGooglePhotosCheck,
                 syncStorageRetention = uiState.syncStorageRetention,
-                googleDriveAccountEmail = uiState.googleDriveAccountEmail,
-                googleDriveBackedUpCount = uiState.googleDriveBackedUpCount,
-                lastGoogleDriveBackupMillis = uiState.lastGoogleDriveBackupMillis,
                 onToggleDarkTheme = { viewModel.toggleDarkTheme() },
                 onUpdateThemeConfig = { viewModel.updateThemeConfig(it) },
                 onResetThemeConfig = { viewModel.resetThemeConfig() },
@@ -881,12 +847,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 onOpenGooglePhotosSync = {
                     showSettingsOverlay = false
                     showGooglePhotosSyncSheet = true
-                },
-                onOpenGoogleDriveBackup = {
-                    showSettingsOverlay = false
-                    driveBackupTargetPhotos = emptyList()
-                    viewModel.refreshGoogleDriveAvailability()
-                    showGoogleDriveBackupSheet = true
                 },
                 onOpenPrivateVault = {
                     showSettingsOverlay = false
@@ -943,17 +903,31 @@ fun ApertureApp(viewModel: GalleryViewModel) {
 
         val currentEditingPhoto = editingPhoto
         if (currentEditingPhoto != null) {
+            val geminiEditState by viewModel.geminiEditState.collectAsStateWithLifecycle()
             PhotoEditorOverlay(
                 photo = currentEditingPhoto,
-                onSave = { recipe, onFinished ->
-                    viewModel.saveEditedPhoto(currentEditingPhoto, recipe) { savedUri ->
+                geminiEditState = geminiEditState,
+                onRunGeminiMagicEdit = { inputBitmap, instruction, onEdited ->
+                    viewModel.runGeminiMagicEdit(inputBitmap, instruction, onEdited)
+                },
+                onRunGeminiSmartGrade = { inputBitmap, goal, currentRecipe, onGradeReady ->
+                    viewModel.runGeminiSmartGrade(inputBitmap, goal, currentRecipe, onGradeReady)
+                },
+                onClearGeminiState = { cancelActive ->
+                    viewModel.clearGeminiEditState(cancelActive)
+                },
+                onSave = { recipe, aiBaseBitmap, onFinished ->
+                    viewModel.saveEditedPhoto(currentEditingPhoto, recipe, aiBaseBitmap) { savedUri ->
                         if (savedUri != null) {
                             activeViewerPhotoId = savedUri.toString()
                         }
                         onFinished(savedUri)
                     }
                 },
-                onDismiss = { editingPhoto = null }
+                onDismiss = {
+                    viewModel.clearGeminiEditState(cancelActive = true)
+                    editingPhoto = null
+                }
             )
         }
     }
@@ -1031,56 +1005,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     viewModel.cleanAllLowerQualityDuplicates(permanently)
                 },
                 onAutoClose = { showGooglePhotosSyncSheet = false }
-            )
-        }
-    }
-
-    if (showGoogleDriveBackupSheet) {
-        ModalBottomSheet(
-            onDismissRequest = {
-                showGoogleDriveBackupSheet = false
-                driveBackupTargetPhotos = emptyList()
-            },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
-        ) {
-            val localPhotosCount = remember(uiState.allPhotos) {
-                val locals = uiState.allPhotos.count { it.source != PhotoSource.GOOGLE_PHOTOS }
-                if (locals > 0) locals else uiState.allPhotos.size
-            }
-            val activityCtx = LocalContext.current
-            GoogleDriveBackupSheet(
-                accountEmail = uiState.googleDriveAccountEmail,
-                accountName = uiState.googleDriveAccountName,
-                folderId = uiState.googleDriveFolderId,
-                lastBackupMillis = uiState.lastGoogleDriveBackupMillis,
-                backedUpCount = uiState.googleDriveBackedUpCount,
-                isDriveAppInstalled = uiState.isGoogleDriveAppInstalled,
-                driveFiles = uiState.googleDriveFiles,
-                isLoadingFiles = uiState.isLoadingGoogleDriveFiles,
-                uploadProgress = uiState.googleDriveUploadProgress,
-                selectedPhotosForBackupCount = driveBackupTargetPhotos.size,
-                totalLocalPhotosCount = localPhotosCount,
-                onConnectAccount = { viewModel.connectGoogleDriveAccount(activityCtx) },
-                onBackupNow = {
-                    if (driveBackupTargetPhotos.isNotEmpty()) {
-                        viewModel.backupPhotosToGoogleDrive(driveBackupTargetPhotos)
-                    } else {
-                        viewModel.backupAllToGoogleDrive()
-                    }
-                },
-                onRefreshFiles = { viewModel.refreshGoogleDriveBackups() },
-                onRestoreFile = { viewModel.restoreDriveFileToGallery(it) },
-                onDeleteFile = { viewModel.deleteDriveBackupFile(it) },
-                onDisconnect = { viewModel.disconnectGoogleDrive() },
-                onShareViaDriveApp = {
-                    viewModel.sharePhotosViaGoogleDriveApp(driveBackupTargetPhotos)
-                },
-                onDismiss = {
-                    showGoogleDriveBackupSheet = false
-                    driveBackupTargetPhotos = emptyList()
-                }
             )
         }
     }
@@ -1648,7 +1572,6 @@ private fun SelectionTopBar(
     onToggleSelectAll: () -> Unit,
     onLockSelected: () -> Unit,
     onExportGooglePhotos: () -> Unit,
-    onBackupDrive: () -> Unit,
     onShareSelected: () -> Unit,
     onDeleteSelected: () -> Unit
 ) {
@@ -1709,16 +1632,6 @@ private fun SelectionTopBar(
                 Icon(
                     imageVector = Icons.Filled.CloudUpload,
                     contentDescription = stringResource(R.string.action_export_google_photos)
-                )
-            }
-            IconButton(
-                onClick = onBackupDrive,
-                enabled = selectedCount > 0,
-                modifier = Modifier.testTag("selection_backup_drive_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Backup,
-                    contentDescription = stringResource(R.string.google_drive_backup_now)
                 )
             }
             IconButton(

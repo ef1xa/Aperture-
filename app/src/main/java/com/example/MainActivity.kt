@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.ImageLoader
 import coil.decode.VideoFrameDecoder
+import com.example.ai.configureAppCheck
 import com.example.data.ThemeMode
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
@@ -30,6 +31,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         AppLogger.initialize(applicationContext)
         AppLogger.i(AppLogCategory.APP, "MainActivity", "onCreate completed; configuring image loader and edge-to-edge UI")
         if (savedInstanceState == null) {

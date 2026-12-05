@@ -3,6 +3,12 @@ package com.example.ui
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -19,9 +25,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,14 +40,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
@@ -49,11 +62,15 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,7 +80,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +90,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -89,12 +106,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.PhotoItem
 import com.example.editor.AdjustTool
 import com.example.editor.CropAspectRatio
 import com.example.editor.DrawStroke
+import com.example.editor.GeminiAiEditState
+import com.example.editor.GeminiEditMode
+import com.example.editor.GeminiEditPreset
 import com.example.editor.NormalizedCropRect
 import com.example.editor.NormalizedPoint
 import com.example.editor.OfflinePhotoEditorEngine
@@ -107,23 +129,35 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 private enum class EditorTab(val label: String, val icon: ImageVector) {
+    GEMINI_AI("Gemini AI", Icons.Filled.AutoAwesome),
     CROP("Crop", Icons.Filled.Crop),
     FILTERS("Filters", Icons.Filled.Palette),
     ADJUST("Adjust", Icons.Filled.Tune),
     MARKUP("Markup", Icons.Filled.Brush)
 }
 
+private data class EditorSnapshot(
+    val recipe: PhotoEditRecipe,
+    val aiBitmap: Bitmap?
+)
+
 @Composable
 fun PhotoEditorOverlay(
     photo: PhotoItem,
-    onSave: (PhotoEditRecipe, (Uri?) -> Unit) -> Unit,
+    geminiEditState: GeminiAiEditState = GeminiAiEditState.Idle,
+    onRunGeminiMagicEdit: (Bitmap, String, (Bitmap) -> Unit) -> Unit = { _, _, _ -> },
+    onRunGeminiSmartGrade: (Bitmap, String, PhotoEditRecipe, (PhotoEditRecipe, String) -> Unit) -> Unit = { _, _, _, _ -> },
+    onClearGeminiState: (Boolean) -> Unit = {},
+    onSave: (PhotoEditRecipe, Bitmap?, (Uri?) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var baseBitmap by remember(photo.id) { mutableStateOf<Bitmap?>(null) }
+    var originalBaseBitmap by remember(photo.id) { mutableStateOf<Bitmap?>(null) }
+    var activeAiBitmap by remember(photo.id) { mutableStateOf<Bitmap?>(null) }
+    val generatedAiBitmaps = remember(photo.id) { mutableListOf<Bitmap>() }
     var previewBitmap by remember(photo.id) { mutableStateOf<Bitmap?>(null) }
     var filterThumbnails by remember(photo.id) { mutableStateOf<Map<PhotoFilterPreset, Bitmap>>(emptyMap()) }
     var isSaving by remember { mutableStateOf(false) }
@@ -131,40 +165,52 @@ fun PhotoEditorOverlay(
     var showDiscardDialog by remember { mutableStateOf(false) }
     var isComparingOriginal by remember { mutableStateOf(false) }
 
-    var activeTab by remember { mutableStateOf(EditorTab.ADJUST) }
+    var activeTab by remember { mutableStateOf(EditorTab.GEMINI_AI) }
     var selectedAdjustTool by remember { mutableStateOf(AdjustTool.EXPOSURE) }
+    var aiPromptText by remember(photo.id) { mutableStateOf("") }
+    var selectedAiPreset by remember(photo.id) { mutableStateOf<GeminiEditPreset?>(null) }
+    var lastAiMode by remember(photo.id) { mutableStateOf(GeminiEditMode.MAGIC_EDIT) }
 
     var selectedBrushColor by remember { mutableStateOf(Color(0xFFEF4444)) }
     var brushWidthFraction by remember { mutableFloatStateOf(0.012f) }
     var isHighlighter by remember { mutableStateOf(false) }
 
     var recipe by remember(photo.id) { mutableStateOf(PhotoEditRecipe()) }
-    var dragBaselineRecipe by remember(photo.id) { mutableStateOf<PhotoEditRecipe?>(null) }
-    val undoStack = remember(photo.id) { mutableStateListOf<PhotoEditRecipe>() }
-    val redoStack = remember(photo.id) { mutableStateListOf<PhotoEditRecipe>() }
+    var dragBaselineSnapshot by remember(photo.id) { mutableStateOf<EditorSnapshot?>(null) }
+    val undoStack = remember(photo.id) { mutableStateListOf<EditorSnapshot>() }
+    val redoStack = remember(photo.id) { mutableStateListOf<EditorSnapshot>() }
 
-    fun pushRecipeUpdate(nextRecipe: PhotoEditRecipe, recordUndo: Boolean = true) {
-        dragBaselineRecipe = null
-        if (nextRecipe == recipe) return
+    val activeBaseBitmap = activeAiBitmap ?: originalBaseBitmap
+    val hasAnyEdits = recipe.hasEdits() || activeAiBitmap != null
+    val isAiBusy = geminiEditState is GeminiAiEditState.Generating
+
+    fun pushSnapshot(nextRecipe: PhotoEditRecipe, nextAiBitmap: Bitmap? = activeAiBitmap, recordUndo: Boolean = true) {
+        dragBaselineSnapshot = null
+        if (nextRecipe == recipe && nextAiBitmap === activeAiBitmap) return
         if (recordUndo) {
-            undoStack.add(recipe)
+            undoStack.add(EditorSnapshot(recipe, activeAiBitmap))
             if (undoStack.size > 40) undoStack.removeAt(0)
             redoStack.clear()
         }
         recipe = nextRecipe
+        activeAiBitmap = nextAiBitmap
+    }
+
+    fun pushRecipeUpdate(nextRecipe: PhotoEditRecipe, recordUndo: Boolean = true) {
+        pushSnapshot(nextRecipe = nextRecipe, nextAiBitmap = activeAiBitmap, recordUndo = recordUndo)
     }
 
     fun updateRecipeDuringDrag(nextRecipe: PhotoEditRecipe) {
-        if (dragBaselineRecipe == null) {
-            dragBaselineRecipe = recipe
+        if (dragBaselineSnapshot == null) {
+            dragBaselineSnapshot = EditorSnapshot(recipe, activeAiBitmap)
         }
         recipe = nextRecipe
     }
 
     fun commitRecipeDrag() {
-        val base = dragBaselineRecipe
-        dragBaselineRecipe = null
-        if (base != null && base != recipe) {
+        val base = dragBaselineSnapshot
+        dragBaselineSnapshot = null
+        if (base != null && (base.recipe != recipe || base.aiBitmap !== activeAiBitmap)) {
             undoStack.add(base)
             if (undoStack.size > 40) undoStack.removeAt(0)
             redoStack.clear()
@@ -173,45 +219,78 @@ fun PhotoEditorOverlay(
 
     fun performUndo() {
         val prev = undoStack.removeLastOrNull() ?: return
-        redoStack.add(recipe)
-        recipe = prev
+        redoStack.add(EditorSnapshot(recipe, activeAiBitmap))
+        recipe = prev.recipe
+        activeAiBitmap = prev.aiBitmap
     }
 
     fun performRedo() {
         val next = redoStack.removeLastOrNull() ?: return
-        undoStack.add(recipe)
-        recipe = next
+        undoStack.add(EditorSnapshot(recipe, activeAiBitmap))
+        recipe = next.recipe
+        activeAiBitmap = next.aiBitmap
+    }
+
+    fun triggerMagicEdit() {
+        val input = previewBitmap ?: activeBaseBitmap ?: return
+        val prompt = aiPromptText.trim().ifEmpty { selectedAiPreset?.instruction.orEmpty() }
+        lastAiMode = GeminiEditMode.MAGIC_EDIT
+        onRunGeminiMagicEdit(input, prompt) { editedBitmap ->
+            generatedAiBitmaps.add(editedBitmap)
+            pushSnapshot(nextRecipe = PhotoEditRecipe(), nextAiBitmap = editedBitmap, recordUndo = true)
+        }
+    }
+
+    fun triggerSmartTone() {
+        val input = activeBaseBitmap ?: return
+        val goal = aiPromptText.trim().ifEmpty { selectedAiPreset?.instruction.orEmpty() }
+        lastAiMode = GeminiEditMode.SMART_TONE
+        onRunGeminiSmartGrade(input, goal, recipe) { nextRecipe, _ ->
+            pushRecipeUpdate(nextRecipe, recordUndo = true)
+        }
     }
 
     LaunchedEffect(photo.id, photo.uri) {
+        onClearGeminiState(false)
         val decoded = OfflinePhotoEditorEngine.decodeBaseBitmap(
             context = context,
             uri = photo.uri,
             maxEdgePx = OfflinePhotoEditorEngine.PREVIEW_MAX_EDGE_PX
         )
-        baseBitmap = decoded
+        originalBaseBitmap = decoded
         previewBitmap = decoded
-        if (decoded != null) {
-            filterThumbnails = OfflinePhotoEditorEngine.generateFilterThumbnails(decoded)
-        }
+    }
+
+    LaunchedEffect(activeBaseBitmap) {
+        val src = activeBaseBitmap ?: return@LaunchedEffect
+        val oldThumbs = filterThumbnails
+        filterThumbnails = OfflinePhotoEditorEngine.generateFilterThumbnails(src)
+        oldThumbs.values.forEach { if (!it.isRecycled) it.recycle() }
     }
 
     DisposableEffect(photo.id) {
         onDispose {
+            onClearGeminiState(true)
             filterThumbnails.values.forEach { if (!it.isRecycled) it.recycle() }
             val currentPreview = previewBitmap
-            val currentBase = baseBitmap
-            if (currentPreview != null && currentPreview !== currentBase && !currentPreview.isRecycled) {
+            val currentOrig = originalBaseBitmap
+            if (currentPreview != null &&
+                currentPreview !== currentOrig &&
+                currentPreview !in generatedAiBitmaps &&
+                !currentPreview.isRecycled
+            ) {
                 currentPreview.recycle()
             }
-            if (currentBase != null && !currentBase.isRecycled) {
-                currentBase.recycle()
+            generatedAiBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+            generatedAiBitmaps.clear()
+            if (currentOrig != null && !currentOrig.isRecycled) {
+                currentOrig.recycle()
             }
         }
     }
 
-    LaunchedEffect(baseBitmap, recipe, activeTab == EditorTab.CROP) {
-        val src = baseBitmap ?: return@LaunchedEffect
+    LaunchedEffect(activeBaseBitmap, recipe, activeTab == EditorTab.CROP) {
+        val src = activeBaseBitmap ?: return@LaunchedEffect
         val applyCrop = activeTab != EditorTab.CROP
         val rendered = OfflinePhotoEditorEngine.renderBitmap(
             baseBitmap = src,
@@ -221,16 +300,23 @@ fun PhotoEditorOverlay(
         )
         val old = previewBitmap
         previewBitmap = rendered
-        if (old != null && old !== src && old !== rendered && !old.isRecycled) {
+        if (old != null &&
+            old !== originalBaseBitmap &&
+            old !== src &&
+            old !== rendered &&
+            old !in generatedAiBitmaps &&
+            !old.isRecycled
+        ) {
             old.recycle()
         }
     }
 
     fun requestExit() {
         if (isSaving) return
-        if (recipe.hasEdits()) {
+        if (hasAnyEdits) {
             showDiscardDialog = true
         } else {
+            onClearGeminiState(true)
             onDismiss()
         }
     }
@@ -244,6 +330,7 @@ fun PhotoEditorOverlay(
         contentColor = Color.White,
         modifier = modifier
             .fillMaxSize()
+            .imePadding()
             .testTag("photo_editor_overlay")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -270,7 +357,7 @@ fun PhotoEditorOverlay(
 
                 IconButton(
                     onClick = { performUndo() },
-                    enabled = undoStack.isNotEmpty() && !isSaving,
+                    enabled = undoStack.isNotEmpty() && !isSaving && !isAiBusy,
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("editor_undo_button")
@@ -278,13 +365,13 @@ fun PhotoEditorOverlay(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Undo,
                         contentDescription = stringResource(R.string.editor_undo),
-                        tint = if (undoStack.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.35f)
+                        tint = if (undoStack.isNotEmpty() && !isAiBusy) Color.White else Color.White.copy(alpha = 0.35f)
                     )
                 }
 
                 IconButton(
                     onClick = { performRedo() },
-                    enabled = redoStack.isNotEmpty() && !isSaving,
+                    enabled = redoStack.isNotEmpty() && !isSaving && !isAiBusy,
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("editor_redo_button")
@@ -292,13 +379,16 @@ fun PhotoEditorOverlay(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Redo,
                         contentDescription = stringResource(R.string.editor_redo),
-                        tint = if (redoStack.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.35f)
+                        tint = if (redoStack.isNotEmpty() && !isAiBusy) Color.White else Color.White.copy(alpha = 0.35f)
                     )
                 }
 
                 IconButton(
-                    onClick = { pushRecipeUpdate(PhotoEditRecipe()) },
-                    enabled = recipe.hasEdits() && !isSaving,
+                    onClick = {
+                        onClearGeminiState(false)
+                        pushSnapshot(nextRecipe = PhotoEditRecipe(), nextAiBitmap = null, recordUndo = true)
+                    },
+                    enabled = hasAnyEdits && !isSaving && !isAiBusy,
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("editor_reset_button")
@@ -306,7 +396,7 @@ fun PhotoEditorOverlay(
                     Icon(
                         imageVector = Icons.Filled.Refresh,
                         contentDescription = stringResource(R.string.editor_reset),
-                        tint = if (recipe.hasEdits()) Color.White else Color.White.copy(alpha = 0.35f)
+                        tint = if (hasAnyEdits && !isAiBusy) Color.White else Color.White.copy(alpha = 0.35f)
                     )
                 }
 
@@ -315,8 +405,8 @@ fun PhotoEditorOverlay(
                 // Auto-Enhance
                 IconButton(
                     onClick = {
-                        val src = baseBitmap ?: return@IconButton
-                        if (isAutoEnhancing || isSaving) return@IconButton
+                        val src = activeBaseBitmap ?: return@IconButton
+                        if (isAutoEnhancing || isSaving || isAiBusy) return@IconButton
                         isAutoEnhancing = true
                         scope.launch {
                             val enhanced = OfflinePhotoEditorEngine.computeAutoEnhance(src, recipe)
@@ -324,7 +414,7 @@ fun PhotoEditorOverlay(
                             isAutoEnhancing = false
                         }
                     },
-                    enabled = baseBitmap != null && !isSaving,
+                    enabled = activeBaseBitmap != null && !isSaving && !isAiBusy,
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("editor_auto_enhance_button")
@@ -350,7 +440,7 @@ fun PhotoEditorOverlay(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .pointerInput(recipe.hasEdits()) {
+                        .pointerInput(hasAnyEdits) {
                             detectTapGestures(
                                 onPress = {
                                     isComparingOriginal = true
@@ -372,14 +462,14 @@ fun PhotoEditorOverlay(
 
                 Button(
                     onClick = {
-                        if (isSaving) return@Button
+                        if (isSaving || isAiBusy) return@Button
                         isSaving = true
-                        onSave(recipe) { _ ->
+                        onSave(recipe, activeAiBitmap) { _ ->
                             isSaving = false
                             onDismiss()
                         }
                     },
-                    enabled = !isSaving && baseBitmap != null,
+                    enabled = !isSaving && !isAiBusy && activeBaseBitmap != null,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -410,7 +500,7 @@ fun PhotoEditorOverlay(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
-                val displayedBitmap = if (isComparingOriginal) baseBitmap else previewBitmap
+                val displayedBitmap = if (isComparingOriginal) originalBaseBitmap else previewBitmap
                 if (displayedBitmap == null) {
                     CircularProgressIndicator(color = Color.White)
                 } else {
@@ -444,7 +534,7 @@ fun PhotoEditorOverlay(
                                 modifier = Modifier.fillMaxSize()
                             )
 
-                            if (!isComparingOriginal && activeTab == EditorTab.CROP) {
+                            if (!isComparingOriginal && activeTab == EditorTab.CROP && !isAiBusy) {
                                 CropOverlayGrid(
                                     cropRect = recipe.cropRect,
                                     aspectRatio = recipe.aspectRatio,
@@ -454,14 +544,14 @@ fun PhotoEditorOverlay(
                                     },
                                     onCommit = { prev ->
                                         if (prev != recipe.cropRect) {
-                                            undoStack.add(recipe.copy(cropRect = prev))
+                                            undoStack.add(EditorSnapshot(recipe.copy(cropRect = prev), activeAiBitmap))
                                             redoStack.clear()
                                         }
                                     }
                                 )
                             }
 
-                            if (!isComparingOriginal && activeTab == EditorTab.MARKUP) {
+                            if (!isComparingOriginal && activeTab == EditorTab.MARKUP && !isAiBusy) {
                                 MarkupDrawCanvas(
                                     strokes = recipe.strokes,
                                     cropRect = recipe.cropRect,
@@ -471,6 +561,13 @@ fun PhotoEditorOverlay(
                                     onAddStroke = { stroke ->
                                         pushRecipeUpdate(recipe.copy(strokes = recipe.strokes + stroke))
                                     }
+                                )
+                            }
+
+                            if (geminiEditState is GeminiAiEditState.Generating) {
+                                GeminiGeneratingShimmerOverlay(
+                                    mode = geminiEditState.mode,
+                                    onCancel = { onClearGeminiState(true) }
                                 )
                             }
                         }
@@ -490,6 +587,32 @@ fun PhotoEditorOverlay(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                                 )
                             }
+                        } else if (activeAiBitmap != null && !isAiBusy) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(top = 8.dp, start = 8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.editor_ai_tab),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -508,6 +631,35 @@ fun PhotoEditorOverlay(
                         .padding(top = 10.dp, bottom = 10.dp)
                 ) {
                     when (activeTab) {
+                        EditorTab.GEMINI_AI -> {
+                            GeminiAiControlsPanel(
+                                promptText = aiPromptText,
+                                selectedPreset = selectedAiPreset,
+                                geminiEditState = geminiEditState,
+                                enabled = activeBaseBitmap != null && !isSaving,
+                                onPromptChange = { updated ->
+                                    aiPromptText = updated
+                                    if (selectedAiPreset != null && updated != selectedAiPreset?.instruction) {
+                                        selectedAiPreset = null
+                                    }
+                                },
+                                onSelectPreset = { preset ->
+                                    selectedAiPreset = preset
+                                    aiPromptText = preset.instruction
+                                },
+                                onRunMagicEdit = { triggerMagicEdit() },
+                                onRunSmartTone = { triggerSmartTone() },
+                                onRetry = {
+                                    if (lastAiMode == GeminiEditMode.SMART_TONE) {
+                                        triggerSmartTone()
+                                    } else {
+                                        triggerMagicEdit()
+                                    }
+                                },
+                                onDismissStatus = { onClearGeminiState(false) }
+                            )
+                        }
+
                         EditorTab.CROP -> {
                             CropControlsPanel(
                                 recipe = recipe,
@@ -526,7 +678,7 @@ fun PhotoEditorOverlay(
                                     commitRecipeDrag()
                                 },
                                 onSelectAspect = { aspect ->
-                                    val src = baseBitmap
+                                    val src = activeBaseBitmap
                                     val origAspect = if (src != null) {
                                         src.width.toFloat() / src.height.coerceAtLeast(1).toFloat()
                                     } else 1f
@@ -605,7 +757,7 @@ fun PhotoEditorOverlay(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable { activeTab = tab }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
                                     .testTag("editor_tab_${tab.name.lowercase()}")
                             ) {
                                 Icon(
@@ -647,6 +799,7 @@ fun PhotoEditorOverlay(
                 TextButton(
                     onClick = {
                         showDiscardDialog = false
+                        onClearGeminiState(true)
                         onDismiss()
                     }
                 ) {
@@ -1223,6 +1376,354 @@ private fun MarkupControlsPanel(
                 valueRange = 0.005f..0.032f,
                 modifier = Modifier.width(110.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun GeminiGeneratingShimmerOverlay(
+    mode: GeminiEditMode,
+    onCancel: () -> Unit
+) {
+    val transition = rememberInfiniteTransition(label = "gemini_shimmer")
+    val progress by transition.animateFloat(
+        initialValue = -0.5f,
+        targetValue = 1.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "gemini_shimmer_sweep"
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.56f))
+            .testTag("editor_ai_loading_overlay")
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val sweepWidth = size.width * 0.45f
+            val startX = size.width * progress
+            val brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = 0.14f),
+                    Color(0xFF60A5FA).copy(alpha = 0.18f),
+                    Color.Transparent
+                ),
+                start = Offset(startX - sweepWidth, 0f),
+                end = Offset(startX, size.height)
+            )
+            drawRect(brush = brush)
+        }
+
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF161B22).copy(alpha = 0.94f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(28.dp)
+                )
+                Text(
+                    text = stringResource(
+                        if (mode == GeminiEditMode.MAGIC_EDIT) {
+                            R.string.editor_ai_generating_notice
+                        } else {
+                            R.string.editor_ai_grading_notice
+                        }
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White
+                )
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("editor_ai_cancel_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeminiAiControlsPanel(
+    promptText: String,
+    selectedPreset: GeminiEditPreset?,
+    geminiEditState: GeminiAiEditState,
+    enabled: Boolean,
+    onPromptChange: (String) -> Unit,
+    onSelectPreset: (GeminiEditPreset) -> Unit,
+    onRunMagicEdit: () -> Unit,
+    onRunSmartTone: () -> Unit,
+    onRetry: () -> Unit,
+    onDismissStatus: () -> Unit
+) {
+    val isGenerating = geminiEditState is GeminiAiEditState.Generating
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+    ) {
+        if (geminiEditState is GeminiAiEditState.Error) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_ai_error_banner")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = geminiEditState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = onRetry,
+                        enabled = enabled && !isGenerating,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("editor_ai_retry_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.editor_ai_retry),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        } else if (geminiEditState is GeminiAiEditState.Success) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_ai_success_banner")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = geminiEditState.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismissStatus,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick Gemini AI Preset Chips
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(GeminiEditPreset.entries) { preset ->
+                val isSelected = selectedPreset == preset
+                Surface(
+                    shape = CircleShape,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        Color.White.copy(alpha = 0.08f)
+                    },
+                    border = if (isSelected) {
+                        null
+                    } else {
+                        BorderStroke(1.dp, Color(preset.badgeColorHex).copy(alpha = 0.45f))
+                    },
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = enabled && !isGenerating) {
+                            onSelectPreset(preset)
+                        }
+                        .testTag("editor_ai_preset_${preset.name.lowercase()}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                    else Color(preset.badgeColorHex)
+                                )
+                        )
+                        Text(
+                            text = preset.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else Color.White
+                        )
+                    }
+                }
+            }
+        }
+
+        // Prompt Input Field
+        OutlinedTextField(
+            value = promptText,
+            onValueChange = onPromptChange,
+            enabled = enabled && !isGenerating,
+            singleLine = true,
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.editor_ai_prompt_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = Color.White.copy(alpha = 0.48f)
+                )
+            },
+            trailingIcon = {
+                if (promptText.isNotEmpty() && !isGenerating) {
+                    IconButton(
+                        onClick = { onPromptChange("") },
+                        modifier = Modifier.testTag("editor_ai_clear_prompt_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.action_clear_search),
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    if (enabled && !isGenerating && promptText.isNotBlank()) {
+                        onRunMagicEdit()
+                    }
+                }
+            ),
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                disabledTextColor = Color.White.copy(alpha = 0.5f),
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                cursorColor = MaterialTheme.colorScheme.primary,
+                focusedContainerColor = Color.White.copy(alpha = 0.05f),
+                unfocusedContainerColor = Color.White.copy(alpha = 0.04f)
+            ),
+            textStyle = MaterialTheme.typography.bodySmall,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("editor_ai_prompt_input")
+        )
+
+        // Action Buttons: Gemini Magic Edit (Generative) & AI Smart Tone (Fast Grading)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Button(
+                onClick = onRunMagicEdit,
+                enabled = enabled && !isGenerating && (promptText.isNotBlank() || selectedPreset != null),
+                shape = RoundedCornerShape(50),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1.25f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("editor_ai_magic_edit_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.editor_ai_generate_button),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            OutlinedButton(
+                onClick = onRunSmartTone,
+                enabled = enabled && !isGenerating,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("editor_ai_smart_tone_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoFixHigh,
+                    contentDescription = null,
+                    tint = Color(0xFFFBBF24),
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.editor_ai_smart_grade_button),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

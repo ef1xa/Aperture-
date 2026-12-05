@@ -1,14 +1,14 @@
 package com.example.viewmodel
 
 import android.app.Application
-import android.content.Context
 import android.content.Intent
-import android.content.IntentSender
 import android.database.ContentObserver
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -16,16 +16,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppThemeConfig
 import com.example.data.CameraFolderScanner
 import com.example.data.ConnectedTreeRoot
-import com.example.data.DriveAuthOutcome
-import com.example.data.DriveBackedUpFile
 import com.example.data.DuplicateGroup
 import com.example.data.DuplicatePhotoDetector
 import com.example.data.ExportedGooglePhotoRecord
 import com.example.data.GalleryPreferences
 import com.example.data.GalleryPreferencesRepository
 import com.example.data.GalleryViewMode
-import com.example.data.GoogleDriveBackupManager
-import com.example.data.GoogleDriveUploadProgress
 import com.example.data.GooglePhotosBridge
 import com.example.data.GooglePhotosExportAnalysis
 import com.example.data.GooglePhotosExportCandidate
@@ -54,6 +50,9 @@ import com.example.data.SyncStorageRetention
 import com.example.data.ThemeMode
 import com.example.data.TrashedMediaItem
 import com.example.data.VaultPinCrypto
+import com.example.editor.GeminiAiEditState
+import com.example.editor.GeminiEditMode
+import com.example.editor.GeminiPhotoEditorEngine
 import com.example.editor.OfflinePhotoEditorEngine
 import com.example.editor.PhotoEditRecipe
 import com.example.logging.AppLogCategory
@@ -65,6 +64,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
@@ -120,17 +120,7 @@ data class GalleryUiState(
     val vaultItems: List<PrivateVaultItem> = emptyList(),
     val isVaultUnlocked: Boolean = false,
     val isVaultActionRunning: Boolean = false,
-    val hasCustomVaultPin: Boolean = false,
-    val googleDriveAccountEmail: String = "",
-    val googleDriveAccountName: String = "",
-    val googleDriveFolderId: String = "",
-    val lastGoogleDriveBackupMillis: Long = 0L,
-    val googleDriveBackedUpCount: Int = 0,
-    val isGoogleDriveAppInstalled: Boolean = false,
-    val googleDriveFiles: List<DriveBackedUpFile> = emptyList(),
-    val isLoadingGoogleDriveFiles: Boolean = false,
-    val googleDriveUploadProgress: GoogleDriveUploadProgress = GoogleDriveUploadProgress(),
-    val pendingDriveAuthIntentSender: IntentSender? = null
+    val hasCustomVaultPin: Boolean = false
 ) {
     val hasActiveSmartSearch: Boolean
         get() = searchQuery.isNotBlank() ||
@@ -222,12 +212,7 @@ private data class InternalState(
     val isIndexingSmartSearch: Boolean = false,
     val vaultItems: List<PrivateVaultItem> = emptyList(),
     val isVaultUnlocked: Boolean = false,
-    val isVaultActionRunning: Boolean = false,
-    val isGoogleDriveAppInstalled: Boolean = false,
-    val googleDriveFiles: List<DriveBackedUpFile> = emptyList(),
-    val isLoadingGoogleDriveFiles: Boolean = false,
-    val googleDriveUploadProgress: GoogleDriveUploadProgress = GoogleDriveUploadProgress(),
-    val pendingDriveAuthIntentSender: IntentSender? = null
+    val isVaultActionRunning: Boolean = false
 )
 
 class GalleryViewModel(
@@ -237,8 +222,7 @@ class GalleryViewModel(
     private val recycleBinManager: RecycleBinManager = RecycleBinManager(application),
     private val duplicateDetector: DuplicatePhotoDetector = DuplicatePhotoDetector(application),
     private val privateVaultManager: PrivateVaultManager = PrivateVaultManager(application),
-    private val smartSearchEngine: SmartSearchEngine = SmartSearchEngine(application),
-    private val googleDriveBackupManager: GoogleDriveBackupManager = GoogleDriveBackupManager(application)
+    private val smartSearchEngine: SmartSearchEngine = SmartSearchEngine(application)
 ) : AndroidViewModel(application) {
 
     private val internalState = MutableStateFlow(InternalState())
@@ -248,8 +232,9 @@ class GalleryViewModel(
     private var smartIndexJob: Job? = null
     private var duplicateScanJob: Job? = null
     private var syncJob: Job? = null
-    private var driveJob: Job? = null
-    private var pendingDriveAction: ((String) -> Unit)? = null
+    private var geminiEditJob: Job? = null
+    private val _geminiEditState = MutableStateFlow<GeminiAiEditState>(GeminiAiEditState.Idle)
+    val geminiEditState: StateFlow<GeminiAiEditState> = _geminiEditState.asStateFlow()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val debouncedMediaRescan = Runnable { triggerRescan() }
 
@@ -336,20 +321,7 @@ class GalleryViewModel(
             vaultItems = state.vaultItems,
             isVaultUnlocked = state.isVaultUnlocked,
             isVaultActionRunning = state.isVaultActionRunning,
-            hasCustomVaultPin = prefs.hasCustomVaultPin,
-            googleDriveAccountEmail = prefs.googleDriveAccountEmail,
-            googleDriveAccountName = prefs.googleDriveAccountName,
-            googleDriveFolderId = prefs.googleDriveFolderId,
-            lastGoogleDriveBackupMillis = prefs.lastGoogleDriveBackupMillis,
-            googleDriveBackedUpCount = maxOf(
-                prefs.googleDriveBackedUpSha256s.size,
-                state.googleDriveFiles.size
-            ),
-            isGoogleDriveAppInstalled = state.isGoogleDriveAppInstalled,
-            googleDriveFiles = state.googleDriveFiles,
-            isLoadingGoogleDriveFiles = state.isLoadingGoogleDriveFiles,
-            googleDriveUploadProgress = state.googleDriveUploadProgress,
-            pendingDriveAuthIntentSender = state.pendingDriveAuthIntentSender
+            hasCustomVaultPin = prefs.hasCustomVaultPin
         )
     }.stateIn(
         scope = viewModelScope,
@@ -360,7 +332,6 @@ class GalleryViewModel(
     init {
         refreshStoragePermissionState()
         refreshGooglePhotosAvailability()
-        refreshGoogleDriveAvailability()
         refreshRecycleBin()
         refreshPrivateVault()
         internalState.update {
@@ -1418,244 +1389,6 @@ class GalleryViewModel(
         }
     }
 
-    // --- Google Drive OAuth Backup & Restore ---
-
-    fun refreshGoogleDriveAvailability() {
-        val installed = googleDriveBackupManager.isDriveAppInstalled()
-        internalState.update { it.copy(isGoogleDriveAppInstalled = installed) }
-    }
-
-    fun connectGoogleDriveAccount(activityContext: Context) {
-        viewModelScope.launch {
-            val signInResult = googleDriveBackupManager.signInWithGoogle(activityContext)
-            signInResult.onSuccess { account ->
-                preferencesRepository.setGoogleDriveAccount(account.email, account.displayName)
-            }
-            authorizeGoogleDriveAndRun { token ->
-                loadGoogleDriveFolderAndFiles(token)
-            }
-        }
-    }
-
-    fun refreshGoogleDriveBackups() {
-        authorizeGoogleDriveAndRun { token ->
-            loadGoogleDriveFolderAndFiles(token)
-        }
-    }
-
-    fun backupAllToGoogleDrive() {
-        val localPhotos = internalState.value.allPhotos.filter { it.source != PhotoSource.GOOGLE_PHOTOS }
-        val candidates = if (localPhotos.isNotEmpty()) localPhotos else internalState.value.allPhotos
-        if (candidates.isEmpty()) {
-            showBannerMessage("No photos or videos available to back up yet")
-            return
-        }
-        backupPhotosToGoogleDrive(candidates)
-    }
-
-    fun backupPhotosToGoogleDrive(photos: List<PhotoItem>) {
-        if (photos.isEmpty()) return
-        authorizeGoogleDriveAndRun { token ->
-            executeGoogleDriveBackup(token, photos)
-        }
-    }
-
-    fun restoreDriveFileToGallery(driveFile: DriveBackedUpFile) {
-        authorizeGoogleDriveAndRun { token ->
-            driveJob?.cancel()
-            driveJob = viewModelScope.launch {
-                internalState.update { it.copy(isLoadingGoogleDriveFiles = true) }
-                val res = googleDriveBackupManager.downloadAndRestoreToGallery(token, driveFile)
-                internalState.update { it.copy(isLoadingGoogleDriveFiles = false) }
-                res.onSuccess {
-                    showBannerMessage("Saved ${driveFile.name} to Gallery (Aperture Restored)")
-                    triggerRescan()
-                }.onFailure { err ->
-                    showBannerMessage(err.localizedMessage ?: "Failed to download ${driveFile.name}")
-                }
-            }
-        }
-    }
-
-    fun deleteDriveBackupFile(driveFile: DriveBackedUpFile) {
-        authorizeGoogleDriveAndRun { token ->
-            driveJob?.cancel()
-            driveJob = viewModelScope.launch {
-                internalState.update { it.copy(isLoadingGoogleDriveFiles = true) }
-                val res = googleDriveBackupManager.deleteDriveFile(token, driveFile.id)
-                res.onSuccess {
-                    internalState.update { state ->
-                        state.copy(
-                            isLoadingGoogleDriveFiles = false,
-                            googleDriveFiles = state.googleDriveFiles.filterNot { it.id == driveFile.id },
-                            statusBannerMessage = "Deleted ${driveFile.name} from Google Drive"
-                        )
-                    }
-                }.onFailure { err ->
-                    internalState.update { it.copy(isLoadingGoogleDriveFiles = false) }
-                    showBannerMessage(err.localizedMessage ?: "Failed to delete Drive file")
-                }
-            }
-        }
-    }
-
-    fun disconnectGoogleDrive() {
-        viewModelScope.launch {
-            googleDriveBackupManager.signOutGoogleAccount()
-            preferencesRepository.clearGoogleDriveConnection()
-            internalState.update {
-                it.copy(
-                    googleDriveFiles = emptyList(),
-                    googleDriveUploadProgress = GoogleDriveUploadProgress(),
-                    statusBannerMessage = "Disconnected Google Drive backup account"
-                )
-            }
-        }
-    }
-
-    fun sharePhotosViaGoogleDriveApp(photos: List<PhotoItem>) {
-        val candidates = if (photos.isNotEmpty()) {
-            photos
-        } else {
-            internalState.value.allPhotos.filter { it.source != PhotoSource.GOOGLE_PHOTOS }
-                .ifEmpty { internalState.value.allPhotos }
-        }
-        if (candidates.isEmpty()) {
-            showBannerMessage("No photos or videos selected to send to Drive")
-            return
-        }
-        val launchedCount = googleDriveBackupManager.sharePhotosViaDriveApp(candidates)
-        if (launchedCount > 0) {
-            showBannerMessage("Sent $launchedCount item(s) to Google Drive")
-        } else {
-            showBannerMessage("Install Google Drive or connect your Google account to back up")
-        }
-    }
-
-    fun onGoogleDriveConsentResult(data: Intent?) {
-        val action = pendingDriveAction
-        pendingDriveAction = null
-        internalState.update { it.copy(pendingDriveAuthIntentSender = null) }
-        val token = googleDriveBackupManager.extractTokenFromConsentResult(data)
-        if (!token.isNullOrBlank()) {
-            viewModelScope.launch {
-                ensureDriveAccountPopulated(token)
-                action?.invoke(token)
-            }
-        } else if (action != null) {
-            showBannerMessage("Google Drive permission was cancelled")
-        }
-    }
-
-    private fun authorizeGoogleDriveAndRun(onAuthorized: (String) -> Unit) {
-        viewModelScope.launch {
-            when (val outcome = googleDriveBackupManager.requestDriveAuthorization()) {
-                is DriveAuthOutcome.Ready -> {
-                    ensureDriveAccountPopulated(outcome.accessToken)
-                    onAuthorized(outcome.accessToken)
-                }
-                is DriveAuthOutcome.NeedsConsent -> {
-                    pendingDriveAction = onAuthorized
-                    internalState.update { it.copy(pendingDriveAuthIntentSender = outcome.intentSender) }
-                }
-                is DriveAuthOutcome.Error -> {
-                    showBannerMessage(outcome.message)
-                }
-            }
-        }
-    }
-
-    private suspend fun ensureDriveAccountPopulated(accessToken: String) {
-        if (latestPreferences.googleDriveAccountEmail.isBlank()) {
-            val info = googleDriveBackupManager.fetchGoogleUserEmail(accessToken)
-            if (info != null) {
-                preferencesRepository.setGoogleDriveAccount(info.email, info.displayName)
-            }
-        }
-    }
-
-    private fun loadGoogleDriveFolderAndFiles(accessToken: String) {
-        driveJob?.cancel()
-        driveJob = viewModelScope.launch {
-            internalState.update { it.copy(isLoadingGoogleDriveFiles = true) }
-            val folderRes = googleDriveBackupManager.ensureApertureBackupFolder(
-                accessToken = accessToken,
-                cachedFolderId = latestPreferences.googleDriveFolderId.takeIf { it.isNotBlank() }
-            )
-            val folderId = folderRes.getOrNull()
-            if (folderId.isNullOrBlank()) {
-                internalState.update { it.copy(isLoadingGoogleDriveFiles = false) }
-                showBannerMessage(folderRes.exceptionOrNull()?.localizedMessage ?: "Could not access Aperture Backup folder in Drive")
-                return@launch
-            }
-            preferencesRepository.setGoogleDriveFolderId(folderId)
-            val filesRes = googleDriveBackupManager.listBackedUpFiles(accessToken, folderId)
-            filesRes.onSuccess { files ->
-                internalState.update {
-                    it.copy(
-                        isLoadingGoogleDriveFiles = false,
-                        googleDriveFiles = files
-                    )
-                }
-                val shas = files.mapNotNull { it.sha256.takeIf(String::isNotBlank) }
-                if (shas.isNotEmpty()) {
-                    preferencesRepository.recordGoogleDriveBackedUpSha256s(
-                        sha256s = shas,
-                        timestampMillis = latestPreferences.lastGoogleDriveBackupMillis.takeIf { ts -> ts > 0L }
-                            ?: System.currentTimeMillis()
-                    )
-                }
-            }.onFailure { err ->
-                internalState.update { it.copy(isLoadingGoogleDriveFiles = false) }
-                showBannerMessage(err.localizedMessage ?: "Failed to load Google Drive backup folder")
-            }
-        }
-    }
-
-    private fun executeGoogleDriveBackup(accessToken: String, photos: List<PhotoItem>) {
-        driveJob?.cancel()
-        driveJob = viewModelScope.launch {
-            val prefs = latestPreferences
-            val result = googleDriveBackupManager.backupPhotosToDrive(
-                accessToken = accessToken,
-                cachedFolderId = prefs.googleDriveFolderId.takeIf { it.isNotBlank() },
-                photos = photos,
-                knownBackedUpSha256s = prefs.googleDriveBackedUpSha256s,
-                onProgress = { progress ->
-                    internalState.update { it.copy(googleDriveUploadProgress = progress) }
-                }
-            )
-            result.onSuccess { outcome ->
-                preferencesRepository.setGoogleDriveFolderId(outcome.folderId)
-                preferencesRepository.recordGoogleDriveBackedUpSha256s(
-                    sha256s = outcome.uploadedSha256s,
-                    timestampMillis = System.currentTimeMillis()
-                )
-                val listed = googleDriveBackupManager.listBackedUpFiles(accessToken, outcome.folderId)
-                    .getOrDefault(internalState.value.googleDriveFiles)
-                val msg = buildString {
-                    append("Drive backup complete: ${outcome.uploadedCount} uploaded")
-                    if (outcome.skippedCount > 0) append(", ${outcome.skippedCount} already backed up")
-                    if (outcome.failedCount > 0) append(", ${outcome.failedCount} failed")
-                }
-                internalState.update {
-                    it.copy(
-                        googleDriveFiles = listed,
-                        googleDriveUploadProgress = GoogleDriveUploadProgress(),
-                        statusBannerMessage = msg
-                    )
-                }
-            }.onFailure { err ->
-                internalState.update {
-                    it.copy(
-                        googleDriveUploadProgress = GoogleDriveUploadProgress(),
-                        statusBannerMessage = err.localizedMessage ?: "Google Drive backup failed"
-                    )
-                }
-            }
-        }
-    }
-
     private fun refreshGooglePhotosSyncSummary(
         photos: List<PhotoItem>,
         prefs: GalleryPreferences,
@@ -2137,19 +1870,111 @@ class GalleryViewModel(
         return scanner.readExifDetails(photo)
     }
 
+    fun clearGeminiEditState(cancelActive: Boolean = false) {
+        if (cancelActive) {
+            geminiEditJob?.cancel()
+            geminiEditJob = null
+        }
+        _geminiEditState.value = GeminiAiEditState.Idle
+    }
+
+    fun runGeminiMagicEdit(
+        inputBitmap: Bitmap,
+        instruction: String,
+        onEditedBitmap: (Bitmap) -> Unit
+    ) {
+        val cleanPrompt = instruction.trim()
+        if (cleanPrompt.isEmpty()) {
+            _geminiEditState.value = GeminiAiEditState.Error(
+                mode = GeminiEditMode.MAGIC_EDIT,
+                message = "Enter an edit prompt or pick a quick preset first."
+            )
+            return
+        }
+        geminiEditJob?.cancel()
+        geminiEditJob = viewModelScope.launch {
+            _geminiEditState.value = GeminiAiEditState.Generating(
+                mode = GeminiEditMode.MAGIC_EDIT,
+                promptLabel = cleanPrompt
+            )
+            try {
+                val editedBitmap = GeminiPhotoEditorEngine.applyMagicEdit(
+                    inputBitmap = inputBitmap,
+                    instruction = cleanPrompt
+                )
+                onEditedBitmap(editedBitmap)
+                _geminiEditState.value = GeminiAiEditState.Success(
+                    mode = GeminiEditMode.MAGIC_EDIT,
+                    summary = "AI edit applied: ${cleanPrompt.take(72)}"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("GalleryVM", "Gemini Magic Edit failed", e)
+                AppLogger.e(AppLogCategory.PHOTO_EDITOR, "GalleryVM", "Gemini Magic Edit failed", e)
+                _geminiEditState.value = GeminiAiEditState.Error(
+                    mode = GeminiEditMode.MAGIC_EDIT,
+                    message = GeminiPhotoEditorEngine.formatUserErrorMessage(e, timeoutSeconds = 60)
+                )
+            }
+        }
+    }
+
+    fun runGeminiSmartGrade(
+        inputBitmap: Bitmap,
+        userGoal: String,
+        currentRecipe: PhotoEditRecipe,
+        onGradeReady: (PhotoEditRecipe, String) -> Unit
+    ) {
+        geminiEditJob?.cancel()
+        geminiEditJob = viewModelScope.launch {
+            _geminiEditState.value = GeminiAiEditState.Generating(
+                mode = GeminiEditMode.SMART_TONE,
+                promptLabel = userGoal.trim().ifEmpty { "Balanced AI Smart Tone" }
+            )
+            try {
+                val grade = GeminiPhotoEditorEngine.computeSmartGrade(
+                    inputBitmap = inputBitmap,
+                    userGoal = userGoal,
+                    currentRecipe = currentRecipe
+                )
+                onGradeReady(grade.recipe, grade.rationale)
+                _geminiEditState.value = GeminiAiEditState.Success(
+                    mode = GeminiEditMode.SMART_TONE,
+                    summary = grade.rationale
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("GalleryVM", "Gemini AI Smart Tone failed", e)
+                AppLogger.e(AppLogCategory.PHOTO_EDITOR, "GalleryVM", "Gemini AI Smart Tone failed", e)
+                _geminiEditState.value = GeminiAiEditState.Error(
+                    mode = GeminiEditMode.SMART_TONE,
+                    message = GeminiPhotoEditorEngine.formatUserErrorMessage(e, timeoutSeconds = 60)
+                )
+            }
+        }
+    }
+
     fun saveEditedPhoto(
         sourcePhoto: PhotoItem,
         recipe: PhotoEditRecipe,
+        aiBaseBitmap: Bitmap? = null,
         onFinished: (Uri?) -> Unit
     ) {
         val app = getApplication<Application>()
         viewModelScope.launch {
             val savedUri = runCatching {
-                val baseBitmap = OfflinePhotoEditorEngine.decodeBaseBitmap(
-                    context = app,
-                    uri = sourcePhoto.uri,
-                    maxEdgePx = OfflinePhotoEditorEngine.EXPORT_MAX_EDGE_PX
-                ) ?: return@runCatching null
+                val usingAiCanvas = aiBaseBitmap != null && !aiBaseBitmap.isRecycled
+                val baseBitmap = if (usingAiCanvas) {
+                    aiBaseBitmap
+                } else {
+                    OfflinePhotoEditorEngine.decodeBaseBitmap(
+                        context = app,
+                        uri = sourcePhoto.uri,
+                        maxEdgePx = OfflinePhotoEditorEngine.EXPORT_MAX_EDGE_PX
+                    ) ?: return@runCatching null
+                }
                 val rendered = try {
                     OfflinePhotoEditorEngine.renderBitmap(
                         baseBitmap = baseBitmap,
@@ -2158,15 +1983,18 @@ class GalleryViewModel(
                         includeStrokes = true
                     )
                 } finally {
-                    baseBitmap.recycle()
+                    if (!usingAiCanvas && !baseBitmap.isRecycled) {
+                        baseBitmap.recycle()
+                    }
                 }
                 try {
                     scanner.saveEditedPhoto(
                         bitmap = rendered,
-                        sourceDisplayName = sourcePhoto.displayName
+                        sourceDisplayName = sourcePhoto.displayName,
+                        suffix = if (usingAiCanvas) "GEMINI_AI" else "EDIT"
                     )
                 } finally {
-                    if (rendered !== baseBitmap) {
+                    if (rendered !== baseBitmap && !rendered.isRecycled) {
                         rendered.recycle()
                     }
                 }
@@ -2367,7 +2195,6 @@ class GalleryViewModel(
             val duplicateDetector = DuplicatePhotoDetector(application)
             val privateVault = PrivateVaultManager(application)
             val smartSearch = SmartSearchEngine(application)
-            val driveBackup = GoogleDriveBackupManager(application)
             return GalleryViewModel(
                 application = application,
                 preferencesRepository = prefsRepo,
@@ -2375,8 +2202,7 @@ class GalleryViewModel(
                 recycleBinManager = recycleBin,
                 duplicateDetector = duplicateDetector,
                 privateVaultManager = privateVault,
-                smartSearchEngine = smartSearch,
-                googleDriveBackupManager = driveBackup
+                smartSearchEngine = smartSearch
             ) as T
         }
     }

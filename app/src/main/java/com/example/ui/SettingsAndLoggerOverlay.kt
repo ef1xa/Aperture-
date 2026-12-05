@@ -159,9 +159,6 @@ fun SettingsAndLoggerOverlay(
     skipDuplicatesOnGooglePhotos: Boolean = true,
     autoSyncGooglePhotosCheck: Boolean = true,
     syncStorageRetention: SyncStorageRetention = SyncStorageRetention.KEEP_BOTH,
-    googleDriveAccountEmail: String = "",
-    googleDriveBackedUpCount: Int = 0,
-    lastGoogleDriveBackupMillis: Long = 0L,
     onToggleDarkTheme: () -> Unit,
     onUpdateThemeConfig: (AppThemeConfig) -> Unit = {},
     onResetThemeConfig: () -> Unit = {},
@@ -182,7 +179,6 @@ fun SettingsAndLoggerOverlay(
     onRescan: () -> Unit = {},
     onDisconnectRoot: (String) -> Unit = {},
     onOpenGooglePhotosSync: () -> Unit = {},
-    onOpenGoogleDriveBackup: () -> Unit = {},
     onOpenPrivateVault: () -> Unit = {},
     onOpenDuplicateCheck: () -> Unit = {},
     onOpenRecycleBin: () -> Unit = {},
@@ -342,9 +338,6 @@ fun SettingsAndLoggerOverlay(
                     skipDuplicatesOnGooglePhotos = skipDuplicatesOnGooglePhotos,
                     autoSyncGooglePhotosCheck = autoSyncGooglePhotosCheck,
                     syncStorageRetention = syncStorageRetention,
-                    googleDriveAccountEmail = googleDriveAccountEmail,
-                    googleDriveBackedUpCount = googleDriveBackedUpCount,
-                    lastGoogleDriveBackupMillis = lastGoogleDriveBackupMillis,
                     totalEntries = logEntries.size,
                     logFileSizeBytes = logFileSizeBytes,
                     onToggleDarkTheme = onToggleDarkTheme,
@@ -378,7 +371,6 @@ fun SettingsAndLoggerOverlay(
                     onRescan = onRescan,
                     onDisconnectRoot = onDisconnectRoot,
                     onOpenGooglePhotosSync = onOpenGooglePhotosSync,
-                    onOpenGoogleDriveBackup = onOpenGoogleDriveBackup,
                     onOpenPrivateVault = onOpenPrivateVault,
                     onOpenDuplicateCheck = onOpenDuplicateCheck,
                     onOpenRecycleBin = onOpenRecycleBin,
@@ -442,9 +434,6 @@ private fun LoggerSettingsTab(
     skipDuplicatesOnGooglePhotos: Boolean,
     autoSyncGooglePhotosCheck: Boolean,
     syncStorageRetention: SyncStorageRetention,
-    googleDriveAccountEmail: String,
-    googleDriveBackedUpCount: Int,
-    lastGoogleDriveBackupMillis: Long,
     totalEntries: Int,
     logFileSizeBytes: Long,
     onToggleDarkTheme: () -> Unit,
@@ -468,7 +457,6 @@ private fun LoggerSettingsTab(
     onRescan: () -> Unit,
     onDisconnectRoot: (String) -> Unit,
     onOpenGooglePhotosSync: () -> Unit,
-    onOpenGoogleDriveBackup: () -> Unit,
     onOpenPrivateVault: () -> Unit,
     onOpenDuplicateCheck: () -> Unit,
     onOpenRecycleBin: () -> Unit,
@@ -1071,31 +1059,6 @@ private fun LoggerSettingsTab(
                     )
                 }
             }
-
-            SettingsRowDivider()
-
-            val driveSubtitle = if (googleDriveAccountEmail.isNotBlank()) {
-                if (lastGoogleDriveBackupMillis > 0L) {
-                    "$googleDriveAccountEmail • Last backup ${Formatters.formatShortDate(lastGoogleDriveBackupMillis)}"
-                } else {
-                    "$googleDriveAccountEmail • Ready in Aperture Backup"
-                }
-            } else {
-                stringResource(R.string.google_drive_backup_subtitle)
-            }
-            SettingsNavigationRow(
-                icon = Icons.Filled.CloudUpload,
-                title = stringResource(R.string.google_drive_backup_title),
-                subtitle = driveSubtitle,
-                badgeText = if (googleDriveAccountEmail.isNotBlank()) {
-                    "$googleDriveBackedUpCount backed up"
-                } else {
-                    "Connect"
-                },
-                badgeHighlighted = googleDriveAccountEmail.isNotBlank(),
-                testTag = "settings_open_google_drive_backup_row",
-                onClick = onOpenGoogleDriveBackup
-            )
         }
 
         // 4. Cleanup & Recovery

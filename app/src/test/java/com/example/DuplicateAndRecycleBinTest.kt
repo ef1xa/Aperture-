@@ -1,10 +1,7 @@
 package com.example
 
-import com.example.data.DriveBackedUpFile
 import com.example.data.DuplicateMatchType
 import com.example.data.DuplicateQualityLogic
-import com.example.data.GoogleDriveBackupManager
-import com.example.data.GoogleDriveUploadProgress
 import com.example.data.GooglePhotosSyncSummary
 import com.example.data.MediaFingerprint
 import com.example.data.MediaType
@@ -239,7 +236,7 @@ class DuplicateAndRecycleBinTest {
     }
 
     @Test
-    fun `sync storage retention and drive backup metadata defaults are well-formed`() {
+    fun `sync storage retention metadata defaults are well-formed`() {
         val options = SyncStorageRetention.entries
         assertEquals(3, options.size)
         assertEquals(
@@ -264,33 +261,6 @@ class DuplicateAndRecycleBinTest {
         )
         assertEquals(2, summary.backedUpLocalPhotoIds.size)
         assertEquals(1, summary.matchedGooglePhotoIds.size)
-
-        assertEquals("https://www.googleapis.com/auth/drive.file", GoogleDriveBackupManager.DRIVE_FILE_SCOPE)
-        assertEquals("Aperture Backup", GoogleDriveBackupManager.APERTURE_FOLDER_NAME)
-
-        val progress = GoogleDriveUploadProgress(
-            isRunning = true,
-            processedCount = 3,
-            totalCount = 10,
-            uploadedCount = 2,
-            skippedDuplicateCount = 1,
-            failedCount = 0,
-            currentFileName = "IMG_2026.jpg"
-        )
-        assertTrue(progress.isRunning)
-        assertEquals("IMG_2026.jpg", progress.currentFileName)
-
-        val driveFile = DriveBackedUpFile(
-            id = "drive_abc",
-            name = "IMG_2026.jpg",
-            mimeType = "image/jpeg",
-            sizeBytes = 4_500_000L,
-            modifiedTimeMillis = 1_765_000_000_000L,
-            sha256 = "deadbeef",
-            originalFolder = "DCIM/Camera",
-            webViewLink = ""
-        )
-        assertEquals("DCIM/Camera", driveFile.originalFolder)
     }
 
     @Test
