@@ -645,10 +645,12 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                     val singleSelectedImage = uiState.selectedPhotos
                                         .singleOrNull()
                                         ?.takeIf { !it.isVideo }
+                                    val printableSelectedCount = uiState.selectedPhotos.count { !it.isVideo }
                                     SelectionTopBar(
                                         selectedCount = uiState.selectedPhotoIds.size,
                                         totalCount = uiState.visiblePhotos.size,
                                         singleSelectedImage = singleSelectedImage,
+                                        printablePhotoCount = printableSelectedCount,
                                         onClearSelection = { viewModel.clearSelection() },
                                         onToggleSelectAll = { viewModel.toggleSelectAllVisible() },
                                         onCopySelected = {
@@ -673,8 +675,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                                 viewModel.requestGooglePhotosExport(uiState.selectedPhotos)
                                             }
                                         },
-                                        onPrintSingle = { photo ->
-                                            PhotoPrintHelper.printPhoto(context, photo)
+                                        onPrintSelected = {
+                                            if (printableSelectedCount > 0) {
+                                                PhotoPrintHelper.printPhotos(context, uiState.selectedPhotos)
+                                            }
                                         },
                                         onSetWallpaperSingle = { photo ->
                                             Formatters.setAsWallpaper(context, photo)
@@ -699,10 +703,12 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         }
                                     )
                                 } else if (isFolderSelectionMode && uiState.destination == MainDestination.FOLDERS) {
+                                    val printableFolderPhotoCount = selectedFoldersPhotos.count { !it.isVideo }
                                     SelectionTopBar(
                                         selectedCount = selectedFoldersList.size,
                                         totalCount = uiState.scannedFolders.size,
                                         singleSelectedImage = null,
+                                        printablePhotoCount = printableFolderPhotoCount,
                                         onClearSelection = {
                                             isFolderSelectionMode = false
                                             selectedFolderPaths = emptySet()
@@ -742,7 +748,11 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                                 viewModel.requestGooglePhotosExport(selectedFoldersPhotos)
                                             }
                                         },
-                                        onPrintSingle = {},
+                                        onPrintSelected = {
+                                            if (printableFolderPhotoCount > 0) {
+                                                PhotoPrintHelper.printPhotos(context, selectedFoldersPhotos)
+                                            }
+                                        },
                                         onSetWallpaperSingle = {},
                                         onSetContactAvatarSingle = {},
                                         onShareSelected = {
@@ -867,6 +877,11 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                             } else {
                                 uiState.selectedPhotoIds.isNotEmpty()
                             }
+                            val dockPrintablePhotoCount = if (uiState.destination == MainDestination.FOLDERS) {
+                                selectedFoldersPhotos.count { !it.isVideo }
+                            } else {
+                                uiState.selectedPhotos.count { !it.isVideo }
+                            }
                             FloatingBottomDockContainer(
                                 uiState = uiState,
                                 dockDestinations = dockDestinations,
@@ -875,6 +890,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                 inSelectionMode = dockInSelectionMode,
                                 selectionCount = dockSelectionCount,
                                 selectionEnabled = dockSelectionEnabled,
+                                printablePhotoCount = dockPrintablePhotoCount,
                                 onSelectDestination = {
                                     showPrivateFolderOverlay = false
                                     showRecycleBinOverlay = false
@@ -897,6 +913,15 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                         }
                                     } else if (uiState.selectedPhotos.isNotEmpty()) {
                                         showSelectionFileOpsSheet = true
+                                    }
+                                },
+                                onPrintSelected = {
+                                    if (uiState.destination == MainDestination.FOLDERS) {
+                                        if (selectedFoldersPhotos.isNotEmpty()) {
+                                            PhotoPrintHelper.printPhotos(context, selectedFoldersPhotos)
+                                        }
+                                    } else if (uiState.selectedPhotos.isNotEmpty()) {
+                                        PhotoPrintHelper.printPhotos(context, uiState.selectedPhotos)
                                     }
                                 },
                                 onShareSelected = {
@@ -1128,6 +1153,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     if (showSelectionFileOpsSheet && uiState.selectedPhotos.isNotEmpty()) {
         val selectedList = uiState.selectedPhotos
         val singleImage = selectedList.singleOrNull()?.takeIf { !it.isVideo }
+        val printableCount = selectedList.count { !it.isVideo }
         ModalBottomSheet(
             onDismissRequest = { showSelectionFileOpsSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1137,6 +1163,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
             SelectionFileOperationsSheet(
                 selectedPhotos = selectedList,
                 singleImage = singleImage,
+                printablePhotoCount = printableCount,
                 onCopyTo = {
                     showSelectionFileOpsSheet = false
                     batchTransferPhotos = selectedList
@@ -1155,9 +1182,9 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     showSelectionFileOpsSheet = false
                     viewModel.requestGooglePhotosExport(selectedList)
                 },
-                onPrintSingle = { photo ->
+                onPrintSelected = {
                     showSelectionFileOpsSheet = false
-                    PhotoPrintHelper.printPhoto(context, photo)
+                    PhotoPrintHelper.printPhotos(context, selectedList)
                 },
                 onSetWallpaperSingle = { photo ->
                     showSelectionFileOpsSheet = false
@@ -1182,6 +1209,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
             uiState.allPhotos.filter { it.folderPath in targetPaths }
         }
         val totalVideos = remember(targetPhotos) { targetPhotos.count { it.isVideo } }
+        val printableFolderPhotos = (targetPhotos.size - totalVideos).coerceAtLeast(0)
         val totalBytes = remember(targetPhotos) { targetPhotos.sumOf { it.sizeBytes.coerceAtLeast(0L) } }
         ModalBottomSheet(
             onDismissRequest = { folderOpsTargets = emptyList() },
@@ -1193,6 +1221,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                 targetFolders = folderOpsTargets,
                 totalItemCount = targetPhotos.size,
                 totalVideoCount = totalVideos,
+                printablePhotoCount = printableFolderPhotos,
                 totalSizeBytes = totalBytes,
                 onCopyTo = {
                     folderOpsTargets = emptyList()
@@ -1223,6 +1252,12 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     isFolderSelectionMode = false
                     selectedFolderPaths = emptySet()
                     viewModel.openFolderAndSelectAll(folder.path)
+                },
+                onPrintPhotos = {
+                    folderOpsTargets = emptyList()
+                    if (printableFolderPhotos > 0) {
+                        PhotoPrintHelper.printPhotos(context, targetPhotos)
+                    }
                 },
                 onShareAll = {
                     folderOpsTargets = emptyList()
@@ -1577,11 +1612,13 @@ private fun FloatingBottomDockContainer(
     inSelectionMode: Boolean,
     selectionCount: Int,
     selectionEnabled: Boolean,
+    printablePhotoCount: Int,
     onSelectDestination: (MainDestination) -> Unit,
     onOpenPrivateVault: () -> Unit,
     onOpenRecycleBin: () -> Unit,
     onLaunchCamera: () -> Unit,
     onOpenFileOps: () -> Unit,
+    onPrintSelected: () -> Unit,
     onShareSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
     modifier: Modifier = Modifier
@@ -1665,6 +1702,37 @@ private fun FloatingBottomDockContainer(
                                         text = stringResource(R.string.action_files_short),
                                         style = MaterialTheme.typography.labelLarge,
                                         maxLines = 1
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = onPrintSelected,
+                                enabled = printablePhotoCount > 0,
+                                shape = CircleShape,
+                                color = if (printablePhotoCount > 0) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (printablePhotoCount > 0) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("dock_print_selected_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Print,
+                                        contentDescription = if (printablePhotoCount > 1) {
+                                            stringResource(R.string.action_print_photos, printablePhotoCount)
+                                        } else {
+                                            stringResource(R.string.action_print)
+                                        },
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
@@ -1940,13 +2008,14 @@ private fun SelectionTopBar(
     selectedCount: Int,
     totalCount: Int,
     singleSelectedImage: PhotoItem?,
+    printablePhotoCount: Int,
     onClearSelection: () -> Unit,
     onToggleSelectAll: () -> Unit,
     onCopySelected: () -> Unit,
     onMoveSelected: () -> Unit,
     onLockSelected: () -> Unit,
     onExportGooglePhotos: () -> Unit,
-    onPrintSingle: (PhotoItem) -> Unit,
+    onPrintSelected: () -> Unit,
     onSetWallpaperSingle: (PhotoItem) -> Unit,
     onSetContactAvatarSingle: (PhotoItem) -> Unit,
     onShareSelected: () -> Unit,
@@ -2070,17 +2139,29 @@ private fun SelectionTopBar(
                         },
                         modifier = Modifier.testTag("selection_menu_export_google_photos")
                     )
-                    if (singleSelectedImage != null) {
+                    if (printablePhotoCount > 0 || singleSelectedImage != null) {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    }
+                    if (printablePhotoCount > 0) {
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_print)) },
+                            text = {
+                                Text(
+                                    if (printablePhotoCount == 1) {
+                                        stringResource(R.string.action_print)
+                                    } else {
+                                        stringResource(R.string.action_print_photos, printablePhotoCount)
+                                    }
+                                )
+                            },
                             leadingIcon = { Icon(Icons.Filled.Print, contentDescription = null) },
                             onClick = {
                                 showFileOpsMenu = false
-                                onPrintSingle(singleSelectedImage)
+                                onPrintSelected()
                             },
                             modifier = Modifier.testTag("selection_menu_print")
                         )
+                    }
+                    if (singleSelectedImage != null) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_set_as_wallpaper)) },
                             leadingIcon = { Icon(Icons.Filled.Wallpaper, contentDescription = null) },
@@ -2131,11 +2212,12 @@ private fun SelectionTopBar(
 private fun SelectionFileOperationsSheet(
     selectedPhotos: List<PhotoItem>,
     singleImage: PhotoItem?,
+    printablePhotoCount: Int,
     onCopyTo: () -> Unit,
     onMoveTo: () -> Unit,
     onLockSelected: () -> Unit,
     onExportGooglePhotos: () -> Unit,
-    onPrintSingle: (PhotoItem) -> Unit,
+    onPrintSelected: () -> Unit,
     onSetWallpaperSingle: (PhotoItem) -> Unit,
     onSetContactAvatarSingle: (PhotoItem) -> Unit,
     onDeletePermanently: () -> Unit
@@ -2198,18 +2280,30 @@ private fun SelectionFileOperationsSheet(
                 onClick = onExportGooglePhotos,
                 testTag = "sheet_file_op_export_google"
             )
-            if (singleImage != null) {
+            if (printablePhotoCount > 0 || singleImage != null) {
                 HorizontalDivider(
                     modifier = Modifier.padding(vertical = 4.dp),
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                 )
+            }
+            if (printablePhotoCount > 0) {
                 FileOperationRow(
                     icon = Icons.Filled.Print,
-                    title = stringResource(R.string.action_print),
-                    subtitle = "Send photo to Android print service",
-                    onClick = { onPrintSingle(singleImage) },
+                    title = if (printablePhotoCount == 1) {
+                        stringResource(R.string.action_print)
+                    } else {
+                        stringResource(R.string.action_print_photos, printablePhotoCount)
+                    },
+                    subtitle = if (printablePhotoCount == 1) {
+                        "Send photo to Android print service"
+                    } else {
+                        "Print $printablePhotoCount selected photos as a multi-page document"
+                    },
+                    onClick = onPrintSelected,
                     testTag = "sheet_file_op_print"
                 )
+            }
+            if (singleImage != null) {
                 FileOperationRow(
                     icon = Icons.Filled.Wallpaper,
                     title = stringResource(R.string.action_set_as_wallpaper),

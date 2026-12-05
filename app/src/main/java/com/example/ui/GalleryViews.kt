@@ -866,7 +866,7 @@ fun GalleryPhotosContent(
                     )
                 }
                 val defaultCols = when {
-                    isExpanded -> 6
+                    isExpanded -> 5
                     isWide -> 4
                     else -> 3
                 }
@@ -1200,7 +1200,7 @@ private fun PinchZoomTimelineGrid(
         }
     }
 
-    // Precompute Day, Month, and Year groups off the main thread so adjacent layers mount in 0ms during pinch
+    // Precompute Day, Week, Month, and Year groups off the main thread so adjacent layers mount in 0ms during pinch
     var precomputedGroups by remember(photos, isDateSorted, useOriginalTimestamp) {
         mutableStateOf<Map<PhotoGroupingMode, List<PhotoDateGroup>>>(emptyMap())
     }
@@ -1214,6 +1214,11 @@ private fun PinchZoomTimelineGrid(
                 PhotoGroupingMode.DAY to Formatters.groupPhotosByTimeline(
                     photos = photos,
                     groupingMode = PhotoGroupingMode.DAY,
+                    useOriginalTimestamp = useOriginalTimestamp
+                ),
+                PhotoGroupingMode.WEEK to Formatters.groupPhotosByTimeline(
+                    photos = photos,
+                    groupingMode = PhotoGroupingMode.WEEK,
                     useOriginalTimestamp = useOriginalTimestamp
                 ),
                 PhotoGroupingMode.MONTH to Formatters.groupPhotosByTimeline(
@@ -1696,8 +1701,8 @@ private fun PinchZoomTimelineGrid(
                 .padding(top = topContentPadding + 10.dp)
                 .zIndex(2f)
         ) {
-            if (isDateSorted && zoomSteps.size >= 4) {
-                val tierLabels = listOf("1 Day", "Day", "Month", "1 Year")
+            if (isDateSorted && zoomSteps.size >= 5) {
+                val tierLabels = listOf("1 Day", "Day", "Week", "Month", "1 Year")
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
@@ -1706,7 +1711,7 @@ private fun PinchZoomTimelineGrid(
                     modifier = Modifier.testTag("grid_zoom_hud_pill")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -1742,7 +1747,7 @@ private fun PinchZoomTimelineGrid(
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
                                     ),
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                                 )
                             }
                         }

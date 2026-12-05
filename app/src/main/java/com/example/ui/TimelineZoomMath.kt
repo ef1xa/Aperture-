@@ -32,7 +32,8 @@ data class CrossZoomLayerBlend(
 object TimelineZoomMath {
 
     /**
-     * Canonical 4-level timeline progression spanning cleanly from 1 Day -> Day -> Month -> 1 Year.
+     * Canonical 5-level timeline progression spanning cleanly from
+     * 1 Day -> Day -> Week -> Month -> 1 Year.
      */
     fun zoomStepsForLayout(
         isWide: Boolean,
@@ -40,14 +41,14 @@ object TimelineZoomMath {
         photoCount: Int
     ): List<Int> {
         return when {
-            isExpanded -> listOf(2, 4, 6, if (photoCount >= 80) 12 else 10)
-            isWide -> listOf(2, 4, 6, 10)
-            else -> listOf(1, 3, 5, 8)
+            isExpanded -> listOf(2, 4, 5, 7, if (photoCount >= 80) 12 else 10)
+            isWide -> listOf(2, 4, 5, 7, 10)
+            else -> listOf(1, 3, 4, 6, 8)
         }
     }
 
     /**
-     * Maps active grid columns cleanly across Day -> Month -> Year when chronologically sorted.
+     * Maps active grid columns cleanly across Day -> Week -> Month -> Year when chronologically sorted.
      */
     fun groupingModeForColumns(
         columns: Int,
@@ -58,13 +59,15 @@ object TimelineZoomMath {
         return if (isWide) {
             when {
                 columns <= 4 -> PhotoGroupingMode.DAY
-                columns <= 6 -> PhotoGroupingMode.MONTH
+                columns <= 5 -> PhotoGroupingMode.WEEK
+                columns <= 7 -> PhotoGroupingMode.MONTH
                 else -> PhotoGroupingMode.YEAR
             }
         } else {
             when {
                 columns <= 3 -> PhotoGroupingMode.DAY
-                columns <= 5 -> PhotoGroupingMode.MONTH
+                columns <= 4 -> PhotoGroupingMode.WEEK
+                columns <= 6 -> PhotoGroupingMode.MONTH
                 else -> PhotoGroupingMode.YEAR
             }
         }
@@ -88,10 +91,11 @@ object TimelineZoomMath {
         tier: PhotoGroupingMode,
         zoomSteps: List<Int>
     ): Int {
-        if (zoomSteps.size < 4) return 0
+        if (zoomSteps.size < 5) return 0
         return when (tier) {
             PhotoGroupingMode.DAY -> 1
-            PhotoGroupingMode.MONTH -> 2
+            PhotoGroupingMode.WEEK -> 2
+            PhotoGroupingMode.MONTH -> 3
             PhotoGroupingMode.YEAR -> zoomSteps.lastIndex
             PhotoGroupingMode.ALL_PHOTOS -> zoomSteps.lastIndex
         }
@@ -99,6 +103,7 @@ object TimelineZoomMath {
 
     fun timelineTierLabel(groupingMode: PhotoGroupingMode, columns: Int): String = when (groupingMode) {
         PhotoGroupingMode.DAY -> if (columns <= 1) "1 Day" else "Day"
+        PhotoGroupingMode.WEEK -> "Week"
         PhotoGroupingMode.MONTH -> "Month"
         PhotoGroupingMode.YEAR -> if (columns >= 8) "1 Year" else "Year"
         PhotoGroupingMode.ALL_PHOTOS -> "All Photos"

@@ -84,6 +84,56 @@ class ViewerMapPrintVideoTest {
     }
 
     @Test
+    fun photoPrintMath_multiPhotoBatchHelpersResolvePagesOrientationAndNames() {
+        assertEquals("Aperture Photos", PhotoPrintMath.buildPrintJobName(emptyList()))
+        assertEquals(
+            "Aperture - IMG_20250101",
+            PhotoPrintMath.buildPrintJobName(listOf("IMG_20250101.jpg"))
+        )
+        assertEquals(
+            "Aperture - 4 photos",
+            PhotoPrintMath.buildPrintJobName(listOf("a.jpg", "b.jpg", "c.jpg", "d.jpg"))
+        )
+
+        // Majority landscape chooses landscape; tie or majority portrait stays portrait
+        assertTrue(
+            PhotoPrintMath.shouldPreferLandscapeForBatch(
+                listOf(4000 to 3000, 1920 to 1080, 1080 to 1920)
+            )
+        )
+        assertFalse(
+            PhotoPrintMath.shouldPreferLandscapeForBatch(
+                listOf(4000 to 3000, 1080 to 1920)
+            )
+        )
+
+        // Page range expansion handles ALL_PAGES (0..Int.MAX_VALUE), subsets, overlaps, and clamping
+        assertEquals(
+            listOf(0, 1, 2, 3),
+            PhotoPrintMath.resolveRequestedPageIndices(listOf(0..Int.MAX_VALUE), totalPages = 4)
+        )
+        assertEquals(
+            listOf(0, 2, 3, 5),
+            PhotoPrintMath.resolveRequestedPageIndices(listOf(2..3, 0..0, 3..3, 5..99), totalPages = 6)
+        )
+        assertEquals(
+            emptyList<Int>(),
+            PhotoPrintMath.resolveRequestedPageIndices(listOf(10..12), totalPages = 3)
+        )
+
+        // Compacts written indices back into contiguous Print PageRange spans
+        assertEquals(
+            listOf(0..2, 4..5, 8..8),
+            PhotoPrintMath.compactPageRanges(listOf(8, 1, 0, 2, 5, 4, 2))
+        )
+
+        // Adaptive max edge scales down safely for larger multi-page print batches
+        assertTrue(PhotoPrintMath.maxEdgePxForBatch(1) >= PhotoPrintMath.maxEdgePxForBatch(5))
+        assertTrue(PhotoPrintMath.maxEdgePxForBatch(5) >= PhotoPrintMath.maxEdgePxForBatch(15))
+        assertTrue(PhotoPrintMath.maxEdgePxForBatch(15) >= PhotoPrintMath.maxEdgePxForBatch(40))
+    }
+
+    @Test
     fun videoViewportMath_aspectFitsPortraitVideoInLandscapeWithoutClipping() {
         // 9:16 portrait video on a 2400x1080 landscape screen must fit by height (not clip top/bottom!)
         val portraitAspect = VideoViewportMath.computeEffectiveAspectRatio(1080, 1920)

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material.icons.filled.Videocam
@@ -629,11 +630,13 @@ internal fun FolderFileOperationsSheet(
     targetFolders: List<ScannedFolder>,
     totalItemCount: Int,
     totalVideoCount: Int,
+    printablePhotoCount: Int,
     totalSizeBytes: Long,
     onCopyTo: () -> Unit,
     onMoveTo: () -> Unit,
     onRenameSingle: ((ScannedFolder) -> Unit)?,
     onSelectItemsInSingle: ((ScannedFolder) -> Unit)?,
+    onPrintPhotos: () -> Unit,
     onShareAll: () -> Unit,
     onLockAll: () -> Unit,
     onExportGooglePhotos: () -> Unit,
@@ -718,6 +721,23 @@ internal fun FolderFileOperationsSheet(
                         subtitle = "Move all media into a renamed sibling folder",
                         onClick = { onRenameSingle(singleFolder) },
                         testTag = "sheet_folder_op_rename"
+                    )
+                }
+                if (printablePhotoCount > 0) {
+                    FolderActionSheetRow(
+                        icon = Icons.Filled.Print,
+                        title = if (printablePhotoCount == 1) {
+                            stringResource(R.string.action_print)
+                        } else {
+                            stringResource(R.string.action_print_photos, printablePhotoCount)
+                        },
+                        subtitle = if (printablePhotoCount == 1) {
+                            "Send photo to Android print service"
+                        } else {
+                            "Print $printablePhotoCount photos as a multi-page document"
+                        },
+                        onClick = onPrintPhotos,
+                        testTag = "sheet_folder_op_print"
                     )
                 }
                 FolderActionSheetRow(

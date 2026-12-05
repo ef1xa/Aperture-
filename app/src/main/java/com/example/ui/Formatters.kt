@@ -17,6 +17,7 @@ import kotlin.math.pow
 
 enum class PhotoGroupingMode {
     DAY,
+    WEEK,
     MONTH,
     YEAR,
     ALL_PHOTOS
@@ -104,9 +105,16 @@ object Formatters {
         val cal = Calendar.getInstance()
         val currentYear = cal.get(Calendar.YEAR)
         val currentDayOfYear = cal.get(Calendar.DAY_OF_YEAR)
+        val currentWeekStartMillis = startOfCalendarWeekMillis(cal)
+        val lastWeekStartMillis = (cal.clone() as Calendar).apply {
+            timeInMillis = currentWeekStartMillis
+            add(Calendar.DAY_OF_MONTH, -7)
+        }.timeInMillis
 
         val dayFormatSameYear = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
         val dayFormatOtherYear = SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault())
+        val weekMonthDayFormat = SimpleDateFormat("MMM d", Locale.getDefault())
+        val weekMonthDayYearFormat = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
         val monthFormat = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
 
         val grouped = LinkedHashMap<String, MutableList<PhotoItem>>()
@@ -124,6 +132,7 @@ object Formatters {
             val month = cal.get(Calendar.MONTH) + 1
             val dayOfMonth = cal.get(Calendar.DAY_OF_MONTH)
 
+            var weekStartMillis = 0L
             val key = when (groupingMode) {
                 PhotoGroupingMode.DAY -> buildString(10) {
                     append(year).append('-')
@@ -131,6 +140,20 @@ object Formatters {
                     append(month).append('-')
                     if (dayOfMonth < 10) append('0')
                     append(dayOfMonth)
+                }
+                PhotoGroupingMode.WEEK -> {
+                    weekStartMillis = startOfCalendarWeekMillis(cal)
+                    val wsCal = Calendar.getInstance().apply { timeInMillis = weekStartMillis }
+                    val wy = wsCal.get(Calendar.YEAR)
+                    val wm = wsCal.get(Calendar.MONTH) + 1
+                    val wd = wsCal.get(Calendar.DAY_OF_MONTH)
+                    buildString(12) {
+                        append("W-").append(wy).append('-')
+                        if (wm < 10) append('0')
+                        append(wm).append('-')
+                        if (wd < 10) append('0')
+                        append(wd)
+                    }
                 }
                 PhotoGroupingMode.MONTH -> buildString(7) {
                     append(year).append('-')
@@ -151,6 +174,41 @@ object Formatters {
                     PhotoGroupingMode.MONTH -> monthFormat.format(date)
                     PhotoGroupingMode.YEAR -> year.toString()
                     PhotoGroupingMode.ALL_PHOTOS -> "All Photos"
+                    PhotoGroupingMode.WEEK -> when (weekStartMillis) {
+                        currentWeekStartMillis -> "This week"
+                        lastWeekStartMillis -> "Last week"
+                        else -> {
+                            val wsCal = Calendar.getInstance().apply { timeInMillis = weekStartMillis }
+                            val weCal = (wsCal.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 6) }
+                            val startYear = wsCal.get(Calendar.YEAR)
+                            val endYear = weCal.get(Calendar.YEAR)
+                            val startMonth = wsCal.get(Calendar.MONTH)
+                            val endMonth = weCal.get(Calendar.MONTH)
+                            val endDay = weCal.get(Calendar.DAY_OF_MONTH)
+                            when {
+                                startYear == endYear && startMonth == endMonth -> {
+                                    val startStr = weekMonthDayFormat.format(wsCal.time)
+                                    if (startYear == currentYear) {
+                                        "$startStr – $endDay"
+                                    } else {
+                                        "$startStr – $endDay, $startYear"
+                                    }
+                                }
+                                startYear == endYear -> {
+                                    val startStr = weekMonthDayFormat.format(wsCal.time)
+                                    val endStr = if (startYear == currentYear) {
+                                        weekMonthDayFormat.format(weCal.time)
+                                    } else {
+                                        weekMonthDayYearFormat.format(weCal.time)
+                                    }
+                                    "$startStr – $endStr"
+                                }
+                                else -> {
+                                    "${weekMonthDayYearFormat.format(wsCal.time)} – ${weekMonthDayYearFormat.format(weCal.time)}"
+                                }
+                            }
+                        }
+                    }
                     PhotoGroupingMode.DAY -> {
                         val dayOfYear = cal.get(Calendar.DAY_OF_YEAR)
                         when {
@@ -189,6 +247,18 @@ object Formatters {
                 photos = list
             )
         }
+    }
+
+    private fun startOfCalendarWeekMillis(cal: Calendar): Long {
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val diffFromWeekStart = (dow - cal.firstDayOfWeek + 7) % 7
+        return (cal.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_MONTH, -diffFromWeekStart)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
     }
 
     fun sharePhoto(context: Context, photo: PhotoItem) {

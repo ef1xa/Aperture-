@@ -11,46 +11,52 @@ import org.junit.Test
 class TimelineZoomAndThumbnailTest {
 
     @Test
-    fun zoomSteps_spanFromDayToYearSmoothly() {
+    fun zoomSteps_spanFromDayThroughWeekToYearSmoothly() {
         val phoneSteps = TimelineZoomMath.zoomStepsForLayout(
             isWide = false,
             isExpanded = false,
             photoCount = 500
         )
-        assertEquals(listOf(1, 3, 5, 8), phoneSteps)
+        assertEquals(listOf(1, 3, 4, 6, 8), phoneSteps)
 
-        // Chronological grouping spans cleanly across 1 Day -> Day -> Month -> 1 Year
+        // Chronological grouping spans cleanly across 1 Day -> Day -> Week -> Month -> 1 Year
         assertEquals(PhotoGroupingMode.DAY, TimelineZoomMath.groupingModeForColumns(1, isWide = false, isDateSorted = true))
         assertEquals(PhotoGroupingMode.DAY, TimelineZoomMath.groupingModeForColumns(3, isWide = false, isDateSorted = true))
-        assertEquals(PhotoGroupingMode.MONTH, TimelineZoomMath.groupingModeForColumns(5, isWide = false, isDateSorted = true))
+        assertEquals(PhotoGroupingMode.WEEK, TimelineZoomMath.groupingModeForColumns(4, isWide = false, isDateSorted = true))
+        assertEquals(PhotoGroupingMode.MONTH, TimelineZoomMath.groupingModeForColumns(6, isWide = false, isDateSorted = true))
         assertEquals(PhotoGroupingMode.YEAR, TimelineZoomMath.groupingModeForColumns(8, isWide = false, isDateSorted = true))
 
         assertEquals("1 Day", TimelineZoomMath.timelineTierLabel(PhotoGroupingMode.DAY, 1))
         assertEquals("Day", TimelineZoomMath.timelineTierLabel(PhotoGroupingMode.DAY, 3))
-        assertEquals("Month", TimelineZoomMath.timelineTierLabel(PhotoGroupingMode.MONTH, 5))
+        assertEquals("Week", TimelineZoomMath.timelineTierLabel(PhotoGroupingMode.WEEK, 4))
+        assertEquals("Month", TimelineZoomMath.timelineTierLabel(PhotoGroupingMode.MONTH, 6))
         assertEquals("1 Year", TimelineZoomMath.timelineTierLabel(PhotoGroupingMode.YEAR, 8))
+
+        assertEquals(2, TimelineZoomMath.targetLevelForTier(PhotoGroupingMode.WEEK, phoneSteps))
+        assertEquals(3, TimelineZoomMath.targetLevelForTier(PhotoGroupingMode.MONTH, phoneSteps))
+        assertEquals(4, TimelineZoomMath.targetLevelForTier(PhotoGroupingMode.YEAR, phoneSteps))
     }
 
     @Test
     fun crossZoomBlend_maintainsConstantOpticalVelocityAndZeroBackgroundBleed() {
-        val steps = listOf(1, 3, 5, 8)
-        val atRest = TimelineZoomMath.computeCrossZoomBlend(1f, steps)
-        assertEquals(1, atRest.lowerIndex)
-        assertEquals(1, atRest.upperIndex)
+        val steps = listOf(1, 3, 4, 6, 8)
+        val atRest = TimelineZoomMath.computeCrossZoomBlend(2f, steps)
+        assertEquals(2, atRest.lowerIndex)
+        assertEquals(2, atRest.upperIndex)
         assertEquals(1f, atRest.lowerAlpha, 0.001f)
         assertEquals(0f, atRest.upperAlpha, 0.001f)
         assertTrue(!atRest.isTransitioning)
 
-        val midBlend = TimelineZoomMath.computeCrossZoomBlend(1.5f, steps)
-        assertEquals(1, midBlend.lowerIndex)
-        assertEquals(2, midBlend.upperIndex)
+        val midBlend = TimelineZoomMath.computeCrossZoomBlend(2.5f, steps)
+        assertEquals(2, midBlend.lowerIndex)
+        assertEquals(3, midBlend.upperIndex)
         assertTrue(midBlend.isTransitioning)
         // Upper layer beneath is already fully opaque at midpoint so background never dims through
         assertEquals(1f, midBlend.upperAlpha, 0.001f)
         assertEquals(0.5f, midBlend.lowerAlpha, 0.001f)
         // Optical scale ratio between upper and lower layers stays constant across any fraction
-        val earlyBlend = TimelineZoomMath.computeCrossZoomBlend(1.2f, steps)
-        val lateBlend = TimelineZoomMath.computeCrossZoomBlend(1.8f, steps)
+        val earlyBlend = TimelineZoomMath.computeCrossZoomBlend(2.2f, steps)
+        val lateBlend = TimelineZoomMath.computeCrossZoomBlend(2.8f, steps)
         val earlyRatio = earlyBlend.upperScale / earlyBlend.lowerScale
         val lateRatio = lateBlend.upperScale / lateBlend.lowerScale
         assertEquals(earlyRatio, lateRatio, 0.001f)
@@ -58,11 +64,11 @@ class TimelineZoomAndThumbnailTest {
 
     @Test
     fun snapTargetLevel_appliesDirectionalBiasOnPinchRelease() {
-        assertEquals(2, TimelineZoomMath.snapTargetLevel(1.35f, lastStepDeltaSign = 0.05f, maxIndex = 3))
-        assertEquals(1, TimelineZoomMath.snapTargetLevel(1.65f, lastStepDeltaSign = -0.05f, maxIndex = 3))
-        assertEquals(1, TimelineZoomMath.snapTargetLevel(1.35f, lastStepDeltaSign = 0f, maxIndex = 3))
-        assertEquals(3, TimelineZoomMath.snapTargetLevel(3.4f, lastStepDeltaSign = 0.1f, maxIndex = 3))
-        assertEquals(0, TimelineZoomMath.snapTargetLevel(-0.4f, lastStepDeltaSign = -0.1f, maxIndex = 3))
+        assertEquals(2, TimelineZoomMath.snapTargetLevel(1.35f, lastStepDeltaSign = 0.05f, maxIndex = 4))
+        assertEquals(1, TimelineZoomMath.snapTargetLevel(1.65f, lastStepDeltaSign = -0.05f, maxIndex = 4))
+        assertEquals(1, TimelineZoomMath.snapTargetLevel(1.35f, lastStepDeltaSign = 0f, maxIndex = 4))
+        assertEquals(4, TimelineZoomMath.snapTargetLevel(4.4f, lastStepDeltaSign = 0.1f, maxIndex = 4))
+        assertEquals(0, TimelineZoomMath.snapTargetLevel(-0.4f, lastStepDeltaSign = -0.1f, maxIndex = 4))
     }
 
     @Test

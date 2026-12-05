@@ -281,6 +281,7 @@
     <!-- Viewer Map, Print, Rotate, Fullscreen & Options Menu -->
     <string name="action_print">Print</string>
     <string name="action_print_photo">Print Photo</string>
+    <string name="action_print_photos">Print %1$d photos</string>
     <string name="action_fullscreen">Fullscreen</string>
     <string name="action_rotate_screen">Rotate screen</string>
     <string name="action_more_options">More options</string>
