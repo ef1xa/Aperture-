@@ -903,21 +903,10 @@ fun ApertureApp(viewModel: GalleryViewModel) {
 
         val currentEditingPhoto = editingPhoto
         if (currentEditingPhoto != null) {
-            val geminiEditState by viewModel.geminiEditState.collectAsStateWithLifecycle()
             PhotoEditorOverlay(
                 photo = currentEditingPhoto,
-                geminiEditState = geminiEditState,
-                onRunGeminiMagicEdit = { inputBitmap, instruction, onEdited ->
-                    viewModel.runGeminiMagicEdit(inputBitmap, instruction, onEdited)
-                },
-                onRunGeminiSmartGrade = { inputBitmap, goal, currentRecipe, onGradeReady ->
-                    viewModel.runGeminiSmartGrade(inputBitmap, goal, currentRecipe, onGradeReady)
-                },
-                onClearGeminiState = { cancelActive ->
-                    viewModel.clearGeminiEditState(cancelActive)
-                },
-                onSave = { recipe, aiBaseBitmap, onFinished ->
-                    viewModel.saveEditedPhoto(currentEditingPhoto, recipe, aiBaseBitmap) { savedUri ->
+                onSave = { recipe, onFinished ->
+                    viewModel.saveEditedPhoto(currentEditingPhoto, recipe) { savedUri ->
                         if (savedUri != null) {
                             activeViewerPhotoId = savedUri.toString()
                         }
@@ -925,7 +914,6 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     }
                 },
                 onDismiss = {
-                    viewModel.clearGeminiEditState(cancelActive = true)
                     editingPhoto = null
                 }
             )

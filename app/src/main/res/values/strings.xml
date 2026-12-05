@@ -273,25 +273,5 @@
     <string name="duplicates_action_keep_phone">Keep Phone</string>
     <string name="duplicates_action_keep_google">Keep Google</string>
     <string name="duplicates_action_keep_both">Keep Both</string>
-
-    <!-- Gemini AI Photo Editor -->
-    <string name="editor_ai_tab">Gemini AI</string>
-    <string name="editor_ai_magic_title">Gemini Magic Edit</string>
-    <string name="editor_ai_magic_subtitle">Describe any change or pick a style to re-imagine this photo with Gemini</string>
-    <string name="editor_ai_prompt_hint">e.g. Golden sunset sky, studio portrait lighting, remove background clutter…</string>
-    <string name="editor_ai_generate_button">Generate AI Edit</string>
-    <string name="editor_ai_smart_grade_button">AI Smart Tone</string>
-    <string name="editor_ai_generating_notice">Gemini is editing your photo (may take 30–60s)…</string>
-    <string name="editor_ai_grading_notice">Gemini is analyzing lighting &amp; color…</string>
-    <string name="editor_ai_retry">Retry</string>
-
-    <!-- App Check Diagnostics -->
-    <string name="settings_app_check_title">Gemini AI &amp; App Check</string>
-    <string name="settings_app_check_desc">Verify attestation status or set a Firebase Console debug token</string>
-    <string name="settings_app_check_test_button">Test App Check Token</string>
-    <string name="settings_app_check_debug_hint">1. Copy this UUID below.\n2. Open Firebase Console → App Check → Apps → com.aistudio.aperturegallery.k7m4vx → ⋮ Manage debug tokens → Add debug token → Save.\n3. Return here and tap Use Debug Token.</string>
-    <string name="settings_app_check_open_console">Open Firebase Console</string>
-    <string name="settings_app_check_apply_debug">Use Debug Token</string>
-    <string name="settings_app_check_reset_recaptcha">Use reCAPTCHA</string>
 </resources>
 

@@ -15,8 +15,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.ImageLoader
 import coil.decode.VideoFrameDecoder
-import com.example.ai.configureAppCheck
-import com.example.ai.hasAppCheckDebugTokenExtra
 import com.example.data.ThemeMode
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
@@ -32,13 +30,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val appCheckStatus = configureAppCheck(this, intent)
         AppLogger.initialize(applicationContext)
-        if (appCheckStatus.installed) {
-            AppLogger.i(AppLogCategory.APP, "AppCheckInit", appCheckStatus.toDiagnosticMessage())
-        } else {
-            AppLogger.w(AppLogCategory.APP, "AppCheckInit", appCheckStatus.toDiagnosticMessage())
-        }
         AppLogger.i(AppLogCategory.APP, "MainActivity", "onCreate completed; configuring image loader and edge-to-edge UI")
         if (savedInstanceState == null) {
             galleryViewModel.handleIncomingExternalIntent(intent)
@@ -88,10 +80,6 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (hasAppCheckDebugTokenExtra(intent)) {
-            val appCheckStatus = configureAppCheck(this, intent)
-            AppLogger.i(AppLogCategory.APP, "AppCheckInit", "onNewIntent updated App Check: ${appCheckStatus.toDiagnosticMessage()}")
-        }
         galleryViewModel.handleIncomingExternalIntent(intent)
     }
 

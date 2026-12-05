@@ -50,9 +50,6 @@ import com.example.data.SyncStorageRetention
 import com.example.data.ThemeMode
 import com.example.data.TrashedMediaItem
 import com.example.data.VaultPinCrypto
-import com.example.editor.GeminiAiEditState
-import com.example.editor.GeminiEditMode
-import com.example.editor.GeminiPhotoEditorEngine
 import com.example.editor.OfflinePhotoEditorEngine
 import com.example.editor.PhotoEditRecipe
 import com.example.logging.AppLogCategory
@@ -232,9 +229,6 @@ class GalleryViewModel(
     private var smartIndexJob: Job? = null
     private var duplicateScanJob: Job? = null
     private var syncJob: Job? = null
-    private var geminiEditJob: Job? = null
-    private val _geminiEditState = MutableStateFlow<GeminiAiEditState>(GeminiAiEditState.Idle)
-    val geminiEditState: StateFlow<GeminiAiEditState> = _geminiEditState.asStateFlow()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val debouncedMediaRescan = Runnable { triggerRescan() }
 
@@ -1870,111 +1864,19 @@ class GalleryViewModel(
         return scanner.readExifDetails(photo)
     }
 
-    fun clearGeminiEditState(cancelActive: Boolean = false) {
-        if (cancelActive) {
-            geminiEditJob?.cancel()
-            geminiEditJob = null
-        }
-        _geminiEditState.value = GeminiAiEditState.Idle
-    }
-
-    fun runGeminiMagicEdit(
-        inputBitmap: Bitmap,
-        instruction: String,
-        onEditedBitmap: (Bitmap) -> Unit
-    ) {
-        val cleanPrompt = instruction.trim()
-        if (cleanPrompt.isEmpty()) {
-            _geminiEditState.value = GeminiAiEditState.Error(
-                mode = GeminiEditMode.MAGIC_EDIT,
-                message = "Enter an edit prompt or pick a quick preset first."
-            )
-            return
-        }
-        geminiEditJob?.cancel()
-        geminiEditJob = viewModelScope.launch {
-            _geminiEditState.value = GeminiAiEditState.Generating(
-                mode = GeminiEditMode.MAGIC_EDIT,
-                promptLabel = cleanPrompt
-            )
-            try {
-                val editedBitmap = GeminiPhotoEditorEngine.applyMagicEdit(
-                    inputBitmap = inputBitmap,
-                    instruction = cleanPrompt
-                )
-                onEditedBitmap(editedBitmap)
-                _geminiEditState.value = GeminiAiEditState.Success(
-                    mode = GeminiEditMode.MAGIC_EDIT,
-                    summary = "AI edit applied: ${cleanPrompt.take(72)}"
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("GalleryVM", "Gemini Magic Edit failed", e)
-                AppLogger.e(AppLogCategory.PHOTO_EDITOR, "GalleryVM", "Gemini Magic Edit failed", e)
-                _geminiEditState.value = GeminiAiEditState.Error(
-                    mode = GeminiEditMode.MAGIC_EDIT,
-                    message = GeminiPhotoEditorEngine.formatUserErrorMessageWithDiagnostics(e, timeoutSeconds = 60)
-                )
-            }
-        }
-    }
-
-    fun runGeminiSmartGrade(
-        inputBitmap: Bitmap,
-        userGoal: String,
-        currentRecipe: PhotoEditRecipe,
-        onGradeReady: (PhotoEditRecipe, String) -> Unit
-    ) {
-        geminiEditJob?.cancel()
-        geminiEditJob = viewModelScope.launch {
-            _geminiEditState.value = GeminiAiEditState.Generating(
-                mode = GeminiEditMode.SMART_TONE,
-                promptLabel = userGoal.trim().ifEmpty { "Balanced AI Smart Tone" }
-            )
-            try {
-                val grade = GeminiPhotoEditorEngine.computeSmartGrade(
-                    inputBitmap = inputBitmap,
-                    userGoal = userGoal,
-                    currentRecipe = currentRecipe
-                )
-                onGradeReady(grade.recipe, grade.rationale)
-                _geminiEditState.value = GeminiAiEditState.Success(
-                    mode = GeminiEditMode.SMART_TONE,
-                    summary = grade.rationale
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e("GalleryVM", "Gemini AI Smart Tone failed", e)
-                AppLogger.e(AppLogCategory.PHOTO_EDITOR, "GalleryVM", "Gemini AI Smart Tone failed", e)
-                _geminiEditState.value = GeminiAiEditState.Error(
-                    mode = GeminiEditMode.SMART_TONE,
-                    message = GeminiPhotoEditorEngine.formatUserErrorMessageWithDiagnostics(e, timeoutSeconds = 60)
-                )
-            }
-        }
-    }
-
     fun saveEditedPhoto(
         sourcePhoto: PhotoItem,
         recipe: PhotoEditRecipe,
-        aiBaseBitmap: Bitmap? = null,
         onFinished: (Uri?) -> Unit
     ) {
         val app = getApplication<Application>()
         viewModelScope.launch {
             val savedUri = runCatching {
-                val usingAiCanvas = aiBaseBitmap != null && !aiBaseBitmap.isRecycled
-                val baseBitmap = if (usingAiCanvas) {
-                    aiBaseBitmap
-                } else {
-                    OfflinePhotoEditorEngine.decodeBaseBitmap(
-                        context = app,
-                        uri = sourcePhoto.uri,
-                        maxEdgePx = OfflinePhotoEditorEngine.EXPORT_MAX_EDGE_PX
-                    ) ?: return@runCatching null
-                }
+                val baseBitmap = OfflinePhotoEditorEngine.decodeBaseBitmap(
+                    context = app,
+                    uri = sourcePhoto.uri,
+                    maxEdgePx = OfflinePhotoEditorEngine.EXPORT_MAX_EDGE_PX
+                ) ?: return@runCatching null
                 val rendered = try {
                     OfflinePhotoEditorEngine.renderBitmap(
                         baseBitmap = baseBitmap,
@@ -1983,7 +1885,7 @@ class GalleryViewModel(
                         includeStrokes = true
                     )
                 } finally {
-                    if (!usingAiCanvas && !baseBitmap.isRecycled) {
+                    if (!baseBitmap.isRecycled) {
                         baseBitmap.recycle()
                     }
                 }
@@ -1991,7 +1893,7 @@ class GalleryViewModel(
                     scanner.saveEditedPhoto(
                         bitmap = rendered,
                         sourceDisplayName = sourcePhoto.displayName,
-                        suffix = if (usingAiCanvas) "GEMINI_AI" else "EDIT"
+                        suffix = "EDIT"
                     )
                 } finally {
                     if (rendered !== baseBitmap && !rendered.isRecycled) {
