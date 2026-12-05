@@ -137,6 +137,10 @@
     <!-- Offline Photo Editor -->
     <string name="action_edit">Edit</string>
     <string name="editor_auto_enhance">Auto</string>
+    <string name="editor_auto_enhance_applied">Auto-Enhance applied</string>
+    <string name="editor_auto_enhance_removed">Auto-Enhance off</string>
+    <string name="editor_zoom_in">Zoom in</string>
+    <string name="editor_zoom_reset">Reset zoom</string>
     <string name="editor_save_copy">Save</string>
     <string name="editor_saving">Saving…</string>
     <string name="editor_undo">Undo</string>

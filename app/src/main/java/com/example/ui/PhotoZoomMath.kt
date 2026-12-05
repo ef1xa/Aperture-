@@ -193,4 +193,52 @@ object PhotoZoomMath {
         )
         return targetZoomScale to clamped
     }
+
+    /**
+     * Maps a touch position in the zoomable container ([screenPoint]) back into normalized
+     * image coordinates `[0f..1f]` on the centered fitted image box (`fittedWidth` x `fittedHeight`),
+     * accounting for active GPU `graphicsLayer` [scale] and [offset] (TransformOrigin.Center).
+     * Returns `null` if the touch falls outside the image bounds (when [clampToImage] is false).
+     */
+    fun screenPointToNormalizedImagePoint(
+        screenPoint: Offset,
+        scale: Float,
+        offset: Offset,
+        containerWidth: Float,
+        containerHeight: Float,
+        fittedWidth: Float,
+        fittedHeight: Float,
+        clampToImage: Boolean = true
+    ): Pair<Float, Float>? {
+        if (!screenPoint.isSpecified || !screenPoint.x.isFinite() || !screenPoint.y.isFinite()) {
+            return null
+        }
+        val safeScale = scale.takeIf { it.isFinite() && it > 0.05f } ?: MIN_SETTLED_SCALE
+        val safeOffset = if (offset.isSpecified && offset.x.isFinite() && offset.y.isFinite()) {
+            offset
+        } else {
+            Offset.Zero
+        }
+        val safeContainerW = containerWidth.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val safeContainerH = containerHeight.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val safeFittedW = fittedWidth.takeIf { it.isFinite() && it > 0f } ?: safeContainerW
+        val safeFittedH = fittedHeight.takeIf { it.isFinite() && it > 0f } ?: safeContainerH
+
+        val cx = safeContainerW * 0.5f
+        val cy = safeContainerH * 0.5f
+
+        val unzoomedX = cx + (screenPoint.x - cx - safeOffset.x) / safeScale
+        val unzoomedY = cy + (screenPoint.y - cy - safeOffset.y) / safeScale
+
+        val imgLeft = (safeContainerW - safeFittedW) * 0.5f
+        val imgTop = (safeContainerH - safeFittedH) * 0.5f
+
+        val rawNormX = (unzoomedX - imgLeft) / safeFittedW
+        val rawNormY = (unzoomedY - imgTop) / safeFittedH
+
+        if (!clampToImage && (rawNormX < 0f || rawNormX > 1f || rawNormY < 0f || rawNormY > 1f)) {
+            return null
+        }
+        return rawNormX.coerceIn(0f, 1f) to rawNormY.coerceIn(0f, 1f)
+    }
 }

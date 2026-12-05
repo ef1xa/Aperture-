@@ -3,12 +3,25 @@ package com.example.ui
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -46,23 +59,22 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Rotate90DegreesCw
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -70,28 +82,33 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.PhotoItem
@@ -103,9 +120,14 @@ import com.example.editor.NormalizedPoint
 import com.example.editor.OfflinePhotoEditorEngine
 import com.example.editor.PhotoEditRecipe
 import com.example.editor.PhotoFilterPreset
+import com.example.logging.AppLogCategory
+import com.example.logging.AppLogger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -131,6 +153,9 @@ fun PhotoEditorOverlay(
     var filterThumbnails by remember(photo.id) { mutableStateOf<Map<PhotoFilterPreset, Bitmap>>(emptyMap()) }
     var isSaving by remember { mutableStateOf(false) }
     var isAutoEnhancing by remember { mutableStateOf(false) }
+    var isAutoEnhanced by remember(photo.id) { mutableStateOf(false) }
+    var preAutoEnhanceRecipe by remember(photo.id) { mutableStateOf<PhotoEditRecipe?>(null) }
+    var editorToastMessage by remember(photo.id) { mutableStateOf<String?>(null) }
     var showDiscardDialog by remember { mutableStateOf(false) }
     var isComparingOriginal by remember { mutableStateOf(false) }
 
@@ -146,7 +171,42 @@ fun PhotoEditorOverlay(
     val undoStack = remember(photo.id) { mutableStateListOf<PhotoEditRecipe>() }
     val redoStack = remember(photo.id) { mutableStateListOf<PhotoEditRecipe>() }
 
+    // GPU-accelerated zoom & pan state for the editor canvas (1x..5x)
+    val scaleAnim = remember(photo.id) { Animatable(PhotoZoomMath.MIN_SETTLED_SCALE) }
+    val offsetAnim = remember(photo.id) { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var activeZoomJob by remember(photo.id) { mutableStateOf<Job?>(null) }
+    val zoomSpringFloat = remember {
+        spring<Float>(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+    }
+    val zoomSpringOffset = remember {
+        spring<Offset>(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+    }
+    val zoomFlingDecay = remember { exponentialDecay<Offset>(frictionMultiplier = 2.6f) }
+
+    fun animateZoomTo(targetScale: Float, targetOffset: Offset) {
+        activeZoomJob?.cancel()
+        activeZoomJob = scope.launch {
+            offsetAnim.updateBounds(lowerBound = null, upperBound = null)
+            launch { scaleAnim.animateTo(targetScale, zoomSpringFloat) }
+            launch { offsetAnim.animateTo(targetOffset, zoomSpringOffset) }
+        }
+    }
+
     val hasAnyEdits = recipe.hasEdits()
+
+    LaunchedEffect(editorToastMessage) {
+        if (editorToastMessage != null) {
+            delay(1800L)
+            editorToastMessage = null
+        }
+    }
+
+    // Automatically return to 1x when switching to Crop so crop handles stay full-frame & unobstructed.
+    LaunchedEffect(activeTab) {
+        if (activeTab == EditorTab.CROP && (scaleAnim.value > 1.01f || offsetAnim.value != Offset.Zero)) {
+            animateZoomTo(PhotoZoomMath.MIN_SETTLED_SCALE, Offset.Zero)
+        }
+    }
 
     fun pushRecipeUpdate(nextRecipe: PhotoEditRecipe, recordUndo: Boolean = true) {
         dragBaselineRecipe = null
@@ -180,6 +240,10 @@ fun PhotoEditorOverlay(
         val prev = undoStack.removeLastOrNull() ?: return
         redoStack.add(recipe)
         recipe = prev
+        if (!prev.hasToneOrColorEdits()) {
+            isAutoEnhanced = false
+            preAutoEnhanceRecipe = null
+        }
     }
 
     fun performRedo() {
@@ -198,40 +262,40 @@ fun PhotoEditorOverlay(
         previewBitmap = decoded
     }
 
+    // Never call Bitmap.recycle() manually on bitmaps displayed by Jetpack Compose:
+    // HWUI RenderThread may still read the previous frame asynchronously; Android's GC +
+    // NativeAllocationRegistry safely reclaims unreferenced bitmaps without native crashes.
     LaunchedEffect(baseBitmap) {
         val src = baseBitmap ?: return@LaunchedEffect
-        val oldThumbs = filterThumbnails
-        filterThumbnails = OfflinePhotoEditorEngine.generateFilterThumbnails(src)
-        oldThumbs.values.forEach { if (!it.isRecycled) it.recycle() }
-    }
-
-    DisposableEffect(photo.id) {
-        onDispose {
-            filterThumbnails.values.forEach { if (!it.isRecycled) it.recycle() }
-            val currentPreview = previewBitmap
-            val currentBase = baseBitmap
-            if (currentPreview != null && currentPreview !== currentBase && !currentPreview.isRecycled) {
-                currentPreview.recycle()
-            }
-            if (currentBase != null && !currentBase.isRecycled) {
-                currentBase.recycle()
-            }
+        val thumbs = try {
+            OfflinePhotoEditorEngine.generateFilterThumbnails(src)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (err: Throwable) {
+            AppLogger.e(AppLogCategory.PHOTO_EDITOR, "PhotoEditor", "Failed to generate filter thumbnails", err)
+            emptyMap()
         }
+        filterThumbnails = thumbs
     }
 
     LaunchedEffect(baseBitmap, recipe, activeTab == EditorTab.CROP) {
         val src = baseBitmap ?: return@LaunchedEffect
         val applyCrop = activeTab != EditorTab.CROP
-        val rendered = OfflinePhotoEditorEngine.renderBitmap(
-            baseBitmap = src,
-            recipe = recipe,
-            applyCropRect = applyCrop,
-            includeStrokes = activeTab != EditorTab.CROP
-        )
-        val old = previewBitmap
-        previewBitmap = rendered
-        if (old != null && old !== src && old !== rendered && !old.isRecycled) {
-            old.recycle()
+        val rendered = try {
+            OfflinePhotoEditorEngine.renderBitmap(
+                baseBitmap = src,
+                recipe = recipe,
+                applyCropRect = applyCrop,
+                includeStrokes = activeTab != EditorTab.CROP
+            )
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (err: Throwable) {
+            AppLogger.e(AppLogCategory.PHOTO_EDITOR, "PhotoEditor", "Failed to render preview bitmap", err)
+            null
+        }
+        if (rendered != null && !rendered.isRecycled) {
+            previewBitmap = rendered
         }
     }
 
@@ -306,7 +370,11 @@ fun PhotoEditorOverlay(
                 }
 
                 IconButton(
-                    onClick = { pushRecipeUpdate(PhotoEditRecipe(), recordUndo = true) },
+                    onClick = {
+                        isAutoEnhanced = false
+                        preAutoEnhanceRecipe = null
+                        pushRecipeUpdate(PhotoEditRecipe(), recordUndo = true)
+                    },
                     enabled = hasAnyEdits && !isSaving,
                     modifier = Modifier
                         .size(48.dp)
@@ -321,21 +389,65 @@ fun PhotoEditorOverlay(
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                // Auto-Enhance
+                // Toggleable Auto-Enhance with clear visual active state
+                val autoAppliedMsg = stringResource(R.string.editor_auto_enhance_applied)
+                val autoRemovedMsg = stringResource(R.string.editor_auto_enhance_removed)
                 IconButton(
                     onClick = {
                         val src = baseBitmap ?: return@IconButton
                         if (isAutoEnhancing || isSaving) return@IconButton
-                        isAutoEnhancing = true
-                        scope.launch {
-                            val enhanced = OfflinePhotoEditorEngine.computeAutoEnhance(src, recipe)
-                            pushRecipeUpdate(enhanced)
-                            isAutoEnhancing = false
+                        if (isAutoEnhanced) {
+                            val baseline = preAutoEnhanceRecipe ?: PhotoEditRecipe()
+                            val reverted = recipe.copy(
+                                exposure = baseline.exposure,
+                                contrast = baseline.contrast,
+                                highlights = baseline.highlights,
+                                shadows = baseline.shadows,
+                                blackPoint = baseline.blackPoint,
+                                vibrance = baseline.vibrance,
+                                saturation = baseline.saturation,
+                                warmth = baseline.warmth,
+                                sharpen = baseline.sharpen
+                            )
+                            isAutoEnhanced = false
+                            preAutoEnhanceRecipe = null
+                            pushRecipeUpdate(reverted)
+                            editorToastMessage = autoRemovedMsg
+                            AppLogger.i(AppLogCategory.PHOTO_EDITOR, "PhotoEditor", "Auto-Enhance toggled off")
+                        } else {
+                            isAutoEnhancing = true
+                            val snapshotBefore = recipe
+                            scope.launch {
+                                val enhanced = try {
+                                    OfflinePhotoEditorEngine.computeAutoEnhance(src, snapshotBefore)
+                                } catch (cancel: CancellationException) {
+                                    throw cancel
+                                } catch (err: Throwable) {
+                                    AppLogger.e(AppLogCategory.PHOTO_EDITOR, "PhotoEditor", "Auto-Enhance failed", err)
+                                    snapshotBefore
+                                }
+                                preAutoEnhanceRecipe = snapshotBefore
+                                isAutoEnhanced = true
+                                pushRecipeUpdate(enhanced)
+                                editorToastMessage = autoAppliedMsg
+                                isAutoEnhancing = false
+                            }
                         }
                     },
                     enabled = baseBitmap != null && !isSaving,
                     modifier = Modifier
                         .size(48.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isAutoEnhanced) Color(0xFFFBBF24).copy(alpha = 0.22f) else Color.Transparent
+                        )
+                        .then(
+                            if (isAutoEnhanced) {
+                                Modifier.border(1.dp, Color(0xFFFBBF24).copy(alpha = 0.75f), CircleShape)
+                            } else {
+                                Modifier
+                            }
+                        )
                         .testTag("editor_auto_enhance_button")
                 ) {
                     if (isAutoEnhancing) {
@@ -348,7 +460,7 @@ fun PhotoEditorOverlay(
                         Icon(
                             imageVector = Icons.Filled.AutoFixHigh,
                             contentDescription = stringResource(R.string.editor_auto_enhance),
-                            tint = Color(0xFFFBBF24)
+                            tint = if (isAutoEnhanced) Color(0xFFFDE047) else Color(0xFFFBBF24)
                         )
                     }
                 }
@@ -411,7 +523,7 @@ fun PhotoEditorOverlay(
                 }
             }
 
-            // Center Image Canvas
+            // Center Image Canvas with GPU Zoom & Pan support
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -420,84 +532,452 @@ fun PhotoEditorOverlay(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 val displayedBitmap = if (isComparingOriginal) baseBitmap else previewBitmap
-                if (displayedBitmap == null) {
+                if (displayedBitmap == null || displayedBitmap.isRecycled) {
                     CircularProgressIndicator(color = Color.White)
                 } else {
+                    val displayedImageBitmap = remember(displayedBitmap) {
+                        displayedBitmap.asImageBitmap()
+                    }
                     BoxWithConstraints(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .testTag("editor_zoom_canvas")
                     ) {
                         val density = LocalDensity.current
                         val containerW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
                         val containerH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-                        val bmpAspect = displayedBitmap.width.toFloat() / displayedBitmap.height.coerceAtLeast(1).toFloat()
-                        val containerAspect = containerW / containerH
+                        val bmpW = displayedBitmap.width.coerceAtLeast(1).toFloat()
+                        val bmpH = displayedBitmap.height.coerceAtLeast(1).toFloat()
+                        val bmpAspect = bmpW / bmpH
+                        val (renderW, renderH) = PhotoZoomMath.computeFittedImageSize(
+                            containerWidth = containerW,
+                            containerHeight = containerH,
+                            imageWidth = bmpW,
+                            imageHeight = bmpH
+                        )
 
-                        val (renderW, renderH) = if (bmpAspect > containerAspect) {
-                            containerW to (containerW / bmpAspect)
+                        // Keep zoom pan bounds valid on orientation changes, crops, or 90-degree rotations
+                        LaunchedEffect(containerW, containerH, renderW, renderH) {
+                            val clamped = PhotoZoomMath.clampOffset(
+                                rawOffset = offsetAnim.value,
+                                scale = scaleAnim.value,
+                                containerWidth = containerW,
+                                containerHeight = containerH,
+                                fittedWidth = renderW,
+                                fittedHeight = renderH
+                            )
+                            if (clamped != offsetAnim.value) {
+                                offsetAnim.snapTo(clamped)
+                            }
+                        }
+
+                        val activeMarkupPoints = remember(photo.id) { mutableStateListOf<NormalizedPoint>() }
+                        val latestBrushColor by rememberUpdatedState(selectedBrushColor)
+                        val latestBrushWidth by rememberUpdatedState(brushWidthFraction)
+                        val latestIsHighlighter by rememberUpdatedState(isHighlighter)
+                        val latestCropRect by rememberUpdatedState(recipe.cropRect)
+                        val latestRecipe by rememberUpdatedState(recipe)
+
+                        val isZoomEnabled = activeTab != EditorTab.CROP
+                        val isMarkupActive = !isComparingOriginal && activeTab == EditorTab.MARKUP
+
+                        val zoomGestureModifier = if (isZoomEnabled && !isMarkupActive) {
+                            Modifier
+                                .pointerInput(photo.id, containerW, containerH, renderW, renderH) {
+                                    detectTapGestures(
+                                        onDoubleTap = { tapOffset ->
+                                            val (targetScale, targetOffset) = PhotoZoomMath.computeDoubleTapTarget(
+                                                currentScale = scaleAnim.value,
+                                                tapOffset = tapOffset,
+                                                containerWidth = containerW,
+                                                containerHeight = containerH,
+                                                fittedWidth = renderW,
+                                                fittedHeight = renderH
+                                            )
+                                            animateZoomTo(targetScale, targetOffset)
+                                        }
+                                    )
+                                }
+                                .pointerInput(photo.id, containerW, containerH, renderW, renderH) {
+                                    awaitEachGesture {
+                                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                        activeZoomJob?.cancel()
+
+                                        var liveScale = scaleAnim.value.takeIf { it.isFinite() && it > 0f }
+                                            ?: PhotoZoomMath.MIN_SETTLED_SCALE
+                                        var liveOffset = offsetAnim.value
+                                        var didTransform = false
+                                        var wasMultiTouch = false
+                                        val velocityTracker = VelocityTracker()
+                                        velocityTracker.addPosition(firstDown.uptimeMillis, firstDown.position)
+
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            val pressedChanges = event.changes.filter { it.pressed }
+                                            val activePointers = pressedChanges.size
+                                            if (activePointers == 0) break
+                                            if (activePointers > 1) wasMultiTouch = true
+
+                                            val shouldTransform = activePointers > 1 || liveScale > 1.02f
+                                            if (shouldTransform) {
+                                                val zoomChange = if (activePointers > 1) event.calculateZoom() else 1f
+                                                val panChange = event.calculatePan()
+                                                val rawCentroid = event.calculateCentroid(useCurrent = false)
+                                                val safeCentroid = if (rawCentroid.isSpecified && rawCentroid.x.isFinite() && rawCentroid.y.isFinite()) {
+                                                    rawCentroid
+                                                } else {
+                                                    event.calculateCentroid(useCurrent = true)
+                                                }
+                                                val (nextScale, nextOffset) = PhotoZoomMath.computePinchAndPan(
+                                                    currentScale = liveScale,
+                                                    currentOffset = liveOffset,
+                                                    zoomChange = zoomChange,
+                                                    panChange = panChange,
+                                                    centroid = safeCentroid,
+                                                    containerWidth = containerW,
+                                                    containerHeight = containerH,
+                                                    fittedWidth = renderW,
+                                                    fittedHeight = renderH
+                                                )
+                                                liveScale = nextScale
+                                                liveOffset = nextOffset
+                                                didTransform = true
+
+                                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                    offsetAnim.updateBounds(lowerBound = null, upperBound = null)
+                                                    scaleAnim.snapTo(nextScale)
+                                                    offsetAnim.snapTo(nextOffset)
+                                                }
+
+                                                if (activePointers == 1 && !wasMultiTouch) {
+                                                    val primary = pressedChanges.first()
+                                                    velocityTracker.addPosition(primary.uptimeMillis, primary.position)
+                                                }
+
+                                                event.changes.forEach { change ->
+                                                    if (change.positionChanged() || activePointers > 1) {
+                                                        change.consume()
+                                                    }
+                                                }
+                                            }
+                                        } while (event.changes.any { it.pressed })
+
+                                        if (didTransform) {
+                                            val endScale = liveScale
+                                            val settledScale = endScale.coerceIn(
+                                                PhotoZoomMath.MIN_SETTLED_SCALE,
+                                                PhotoZoomMath.MAX_SETTLED_SCALE
+                                            )
+                                            if (settledScale <= 1.02f) {
+                                                animateZoomTo(PhotoZoomMath.MIN_SETTLED_SCALE, Offset.Zero)
+                                            } else if (endScale != settledScale) {
+                                                val clamped = PhotoZoomMath.clampOffset(
+                                                    rawOffset = liveOffset,
+                                                    scale = settledScale,
+                                                    containerWidth = containerW,
+                                                    containerHeight = containerH,
+                                                    fittedWidth = renderW,
+                                                    fittedHeight = renderH
+                                                )
+                                                animateZoomTo(settledScale, clamped)
+                                            } else if (!wasMultiTouch) {
+                                                val velocity = velocityTracker.calculateVelocity()
+                                                val vx = velocity.x.takeIf { it.isFinite() } ?: 0f
+                                                val vy = velocity.y.takeIf { it.isFinite() } ?: 0f
+                                                if (vx * vx + vy * vy > 250f * 250f) {
+                                                    val (bx, by) = PhotoZoomMath.computePanBounds(
+                                                        scale = settledScale,
+                                                        containerWidth = containerW,
+                                                        containerHeight = containerH,
+                                                        fittedWidth = renderW,
+                                                        fittedHeight = renderH
+                                                    )
+                                                    activeZoomJob = scope.launch {
+                                                        offsetAnim.updateBounds(
+                                                            lowerBound = Offset(-bx, -by),
+                                                            upperBound = Offset(bx, by)
+                                                        )
+                                                        offsetAnim.animateDecay(
+                                                            initialVelocity = Offset(vx, vy),
+                                                            animationSpec = zoomFlingDecay
+                                                        )
+                                                        offsetAnim.updateBounds(lowerBound = null, upperBound = null)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        } else if (isMarkupActive) {
+                            // Unified Markup + 2-finger Zoom/Pan gesture handler:
+                            // 1 finger draws strokes accurately under the active zoom transform;
+                            // 2 fingers pinch-to-zoom and pan the canvas smoothly.
+                            Modifier.pointerInput(photo.id, containerW, containerH, renderW, renderH) {
+                                awaitEachGesture {
+                                    val firstDown = awaitFirstDown(requireUnconsumed = false)
+                                    activeZoomJob?.cancel()
+
+                                    var liveScale = scaleAnim.value.takeIf { it.isFinite() && it > 0f }
+                                        ?: PhotoZoomMath.MIN_SETTLED_SCALE
+                                    var liveOffset = offsetAnim.value
+                                    var didMultiTouch = false
+                                    var drawingStroke = false
+
+                                    fun mapTouchToNormalized(pt: Offset): NormalizedPoint? {
+                                        val norm = PhotoZoomMath.screenPointToNormalizedImagePoint(
+                                            screenPoint = pt,
+                                            scale = liveScale,
+                                            offset = liveOffset,
+                                            containerWidth = containerW,
+                                            containerHeight = containerH,
+                                            fittedWidth = renderW,
+                                            fittedHeight = renderH,
+                                            clampToImage = true
+                                        ) ?: return null
+                                        val crop = latestCropRect.normalized()
+                                        return NormalizedPoint(
+                                            x = crop.left + norm.first * crop.width,
+                                            y = crop.top + norm.second * crop.height
+                                        )
+                                    }
+
+                                    activeMarkupPoints.clear()
+                                    val startNorm = mapTouchToNormalized(firstDown.position)
+                                    if (startNorm != null) {
+                                        activeMarkupPoints.add(startNorm)
+                                        drawingStroke = true
+                                    }
+
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressed = event.changes.filter { it.pressed }
+                                        val activePointers = pressed.size
+                                        if (activePointers == 0) break
+
+                                        if (activePointers > 1) {
+                                            if (!didMultiTouch) {
+                                                didMultiTouch = true
+                                                // Cancel any accidental short tap-start when user puts second finger down to pinch
+                                                if (activeMarkupPoints.size <= 4) {
+                                                    activeMarkupPoints.clear()
+                                                    drawingStroke = false
+                                                }
+                                            }
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            val rawCentroid = event.calculateCentroid(useCurrent = false)
+                                            val safeCentroid = if (rawCentroid.isSpecified && rawCentroid.x.isFinite() && rawCentroid.y.isFinite()) {
+                                                rawCentroid
+                                            } else {
+                                                event.calculateCentroid(useCurrent = true)
+                                            }
+                                            val (nextScale, nextOffset) = PhotoZoomMath.computePinchAndPan(
+                                                currentScale = liveScale,
+                                                currentOffset = liveOffset,
+                                                zoomChange = zoomChange,
+                                                panChange = panChange,
+                                                centroid = safeCentroid,
+                                                containerWidth = containerW,
+                                                containerHeight = containerH,
+                                                fittedWidth = renderW,
+                                                fittedHeight = renderH
+                                            )
+                                            liveScale = nextScale
+                                            liveOffset = nextOffset
+                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                offsetAnim.updateBounds(lowerBound = null, upperBound = null)
+                                                scaleAnim.snapTo(nextScale)
+                                                offsetAnim.snapTo(nextOffset)
+                                            }
+                                            event.changes.forEach { it.consume() }
+                                        } else if (!didMultiTouch && drawingStroke) {
+                                            val primary = pressed.first()
+                                            if (primary.positionChanged()) {
+                                                primary.consume()
+                                                mapTouchToNormalized(primary.position)?.let { pt ->
+                                                    activeMarkupPoints.add(pt)
+                                                }
+                                            }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+
+                                    if (didMultiTouch) {
+                                        val settledScale = liveScale.coerceIn(
+                                            PhotoZoomMath.MIN_SETTLED_SCALE,
+                                            PhotoZoomMath.MAX_SETTLED_SCALE
+                                        )
+                                        if (settledScale <= 1.02f) {
+                                            animateZoomTo(PhotoZoomMath.MIN_SETTLED_SCALE, Offset.Zero)
+                                        } else if (settledScale != liveScale) {
+                                            val clamped = PhotoZoomMath.clampOffset(
+                                                rawOffset = liveOffset,
+                                                scale = settledScale,
+                                                containerWidth = containerW,
+                                                containerHeight = containerH,
+                                                fittedWidth = renderW,
+                                                fittedHeight = renderH
+                                            )
+                                            animateZoomTo(settledScale, clamped)
+                                        }
+                                    } else if (drawingStroke && activeMarkupPoints.isNotEmpty()) {
+                                        val stroke = DrawStroke(
+                                            points = activeMarkupPoints.toList(),
+                                            colorArgb = latestBrushColor.toArgb(),
+                                            widthFraction = latestBrushWidth,
+                                            isHighlighter = latestIsHighlighter
+                                        )
+                                        pushRecipeUpdate(latestRecipe.copy(strokes = latestRecipe.strokes + stroke))
+                                    }
+                                    activeMarkupPoints.clear()
+                                }
+                            }
                         } else {
-                            (containerH * bmpAspect) to containerH
+                            Modifier
                         }
 
                         Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(
-                                    width = with(density) { renderW.toDp() },
-                                    height = with(density) { renderH.toDp() }
-                                )
+                                .fillMaxSize()
+                                .then(zoomGestureModifier)
                         ) {
-                            Image(
-                                bitmap = displayedBitmap.asImageBitmap(),
-                                contentDescription = photo.displayName,
-                                contentScale = ContentScale.FillBounds,
-                                modifier = Modifier.fillMaxSize()
-                            )
-
-                            if (!isComparingOriginal && activeTab == EditorTab.CROP) {
-                                CropOverlayGrid(
-                                    cropRect = recipe.cropRect,
-                                    aspectRatio = recipe.aspectRatio,
-                                    imageAspect = bmpAspect,
-                                    onCropRectChange = { updated ->
-                                        recipe = recipe.copy(cropRect = updated)
-                                    },
-                                    onCommit = { prev ->
-                                        if (prev != recipe.cropRect) {
-                                            undoStack.add(recipe.copy(cropRect = prev))
-                                            redoStack.clear()
-                                        }
+                            Box(
+                                modifier = Modifier
+                                    .size(
+                                        width = with(density) { renderW.toDp() },
+                                        height = with(density) { renderH.toDp() }
+                                    )
+                                    .graphicsLayer {
+                                        val s = scaleAnim.value.takeIf { it.isFinite() && it > 0f } ?: 1f
+                                        val ox = offsetAnim.value.x.takeIf { it.isFinite() } ?: 0f
+                                        val oy = offsetAnim.value.y.takeIf { it.isFinite() } ?: 0f
+                                        scaleX = s
+                                        scaleY = s
+                                        translationX = ox
+                                        translationY = oy
                                     }
+                            ) {
+                                Image(
+                                    bitmap = displayedImageBitmap,
+                                    contentDescription = photo.displayName,
+                                    contentScale = ContentScale.FillBounds,
+                                    modifier = Modifier.fillMaxSize()
                                 )
-                            }
 
-                            if (!isComparingOriginal && activeTab == EditorTab.MARKUP) {
-                                MarkupDrawCanvas(
-                                    strokes = recipe.strokes,
-                                    cropRect = recipe.cropRect,
-                                    brushColor = selectedBrushColor,
-                                    brushWidthFraction = brushWidthFraction,
-                                    isHighlighter = isHighlighter,
-                                    onAddStroke = { stroke ->
-                                        pushRecipeUpdate(recipe.copy(strokes = recipe.strokes + stroke))
-                                    }
+                                if (!isComparingOriginal && activeTab == EditorTab.CROP) {
+                                    CropOverlayGrid(
+                                        cropRect = recipe.cropRect,
+                                        aspectRatio = recipe.aspectRatio,
+                                        imageAspect = bmpAspect,
+                                        onCropRectChange = { updated ->
+                                            recipe = recipe.copy(cropRect = updated)
+                                        },
+                                        onCommit = { prev ->
+                                            if (prev != recipe.cropRect) {
+                                                undoStack.add(recipe.copy(cropRect = prev))
+                                                redoStack.clear()
+                                            }
+                                        }
+                                    )
+                                }
+
+                                if (isMarkupActive) {
+                                    MarkupStrokePreviewOverlay(
+                                        activePoints = activeMarkupPoints,
+                                        cropRect = recipe.cropRect,
+                                        brushColor = selectedBrushColor,
+                                        brushWidthFraction = brushWidthFraction,
+                                        isHighlighter = isHighlighter
+                                    )
+                                }
+                            }
+                        }
+
+                        // Floating Original Compare badge or brief Auto-Enhance status pill
+                        val topStatusBadge = when {
+                            isComparingOriginal -> stringResource(R.string.editor_original_badge)
+                            editorToastMessage != null -> editorToastMessage
+                            else -> null
+                        }
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = topStatusBadge != null,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.72f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                            ) {
+                                Text(
+                                    text = topStatusBadge.orEmpty(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                                 )
                             }
                         }
 
-                        if (isComparingOriginal) {
+                        // Floating Zoom control pill (TopEnd): shows live zoom factor when zoomed or quick zoom-in toggle
+                        if (isZoomEnabled) {
+                            val currentZoom = scaleAnim.value.takeIf { it.isFinite() && it > 0f } ?: 1f
+                            val isZoomedIn = currentZoom > 1.04f
                             Surface(
+                                onClick = {
+                                    if (isZoomedIn) {
+                                        animateZoomTo(PhotoZoomMath.MIN_SETTLED_SCALE, Offset.Zero)
+                                    } else {
+                                        animateZoomTo(PhotoZoomMath.DOUBLE_TAP_SCALE, Offset.Zero)
+                                    }
+                                },
                                 shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.7f),
+                                color = Color.Black.copy(alpha = if (isZoomedIn) 0.76f else 0.52f),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isZoomedIn) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.18f)
+                                    }
+                                ),
                                 modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(top = 12.dp)
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 8.dp, end = 6.dp)
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("editor_zoom_pill")
                             ) {
-                                Text(
-                                    text = stringResource(R.string.editor_original_badge),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(
+                                        horizontal = if (isZoomedIn) 12.dp else 10.dp,
+                                        vertical = 8.dp
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = if (isZoomedIn) Icons.Filled.ZoomOutMap else Icons.Filled.ZoomIn,
+                                        contentDescription = stringResource(
+                                            if (isZoomedIn) R.string.editor_zoom_reset else R.string.editor_zoom_in
+                                        ),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    if (isZoomedIn) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "${"%.1f".format(currentZoom)}×",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = Color.White
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -832,87 +1312,43 @@ private fun fitCropToAspect(
 }
 
 @Composable
-private fun MarkupDrawCanvas(
-    strokes: List<DrawStroke>,
+private fun MarkupStrokePreviewOverlay(
+    activePoints: List<NormalizedPoint>,
     cropRect: NormalizedCropRect,
     brushColor: Color,
     brushWidthFraction: Float,
-    isHighlighter: Boolean,
-    onAddStroke: (DrawStroke) -> Unit
+    isHighlighter: Boolean
 ) {
-    val activePoints = remember { mutableStateListOf<NormalizedPoint>() }
-
-    Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(brushColor, brushWidthFraction, isHighlighter, cropRect) {
-                detectDragGestures(
-                    onDragStart = { start ->
-                        activePoints.clear()
-                        val w = size.width.toFloat().coerceAtLeast(1f)
-                        val h = size.height.toFloat().coerceAtLeast(1f)
-                        val crop = cropRect.normalized()
-                        val nx = crop.left + (start.x / w).coerceIn(0f, 1f) * crop.width
-                        val ny = crop.top + (start.y / h).coerceIn(0f, 1f) * crop.height
-                        activePoints.add(NormalizedPoint(nx, ny))
-                    },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        val w = size.width.toFloat().coerceAtLeast(1f)
-                        val h = size.height.toFloat().coerceAtLeast(1f)
-                        val crop = cropRect.normalized()
-                        val nx = crop.left + (change.position.x / w).coerceIn(0f, 1f) * crop.width
-                        val ny = crop.top + (change.position.y / h).coerceIn(0f, 1f) * crop.height
-                        activePoints.add(NormalizedPoint(nx, ny))
-                    },
-                    onDragEnd = {
-                        if (activePoints.isNotEmpty()) {
-                            onAddStroke(
-                                DrawStroke(
-                                    points = activePoints.toList(),
-                                    colorArgb = brushColor.toArgb(),
-                                    widthFraction = brushWidthFraction,
-                                    isHighlighter = isHighlighter
-                                )
-                            )
-                        }
-                        activePoints.clear()
-                    },
-                    onDragCancel = { activePoints.clear() }
-                )
-            }
-    ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        if (activePoints.isEmpty()) return@Canvas
         val crop = cropRect.normalized()
         val minDim = min(size.width, size.height).coerceAtLeast(1f)
+        val color = brushColor.copy(alpha = if (isHighlighter) 0.45f else 1f)
+        val strokeWidth = (brushWidthFraction * minDim).coerceAtLeast(3f)
 
-        fun renderStroke(stroke: DrawStroke) {
-            if (stroke.points.isEmpty()) return
+        if (activePoints.size == 1) {
+            val pt = activePoints.first()
+            val sx = ((pt.x - crop.left) / crop.width) * size.width
+            val sy = ((pt.y - crop.top) / crop.height) * size.height
+            drawCircle(
+                color = color,
+                radius = strokeWidth * 0.5f,
+                center = Offset(sx, sy)
+            )
+        } else {
             val path = Path()
-            stroke.points.forEachIndexed { idx, pt ->
+            activePoints.forEachIndexed { idx, pt ->
                 val sx = ((pt.x - crop.left) / crop.width) * size.width
                 val sy = ((pt.y - crop.top) / crop.height) * size.height
                 if (idx == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
             }
-            val color = Color(stroke.colorArgb).copy(alpha = if (stroke.isHighlighter) 0.45f else 1f)
             drawPath(
                 path = path,
                 color = color,
                 style = Stroke(
-                    width = (stroke.widthFraction * minDim).coerceAtLeast(3f),
+                    width = strokeWidth,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round
-                )
-            )
-        }
-
-        strokes.forEach { renderStroke(it) }
-        if (activePoints.isNotEmpty()) {
-            renderStroke(
-                DrawStroke(
-                    points = activePoints.toList(),
-                    colorArgb = brushColor.toArgb(),
-                    widthFraction = brushWidthFraction,
-                    isHighlighter = isHighlighter
                 )
             )
         }
@@ -1055,8 +1491,9 @@ private fun FiltersControlsPanel(
                             .background(Color(preset.previewColorHex))
                     ) {
                         if (thumb != null && !thumb.isRecycled) {
+                            val thumbImg = remember(thumb) { thumb.asImageBitmap() }
                             Image(
-                                bitmap = thumb.asImageBitmap(),
+                                bitmap = thumbImg,
                                 contentDescription = preset.label,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()

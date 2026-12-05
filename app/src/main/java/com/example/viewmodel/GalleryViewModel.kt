@@ -1872,23 +1872,18 @@ class GalleryViewModel(
         val app = getApplication<Application>()
         viewModelScope.launch {
             val savedUri = runCatching {
-                val baseBitmap = OfflinePhotoEditorEngine.decodeBaseBitmap(
-                    context = app,
-                    uri = sourcePhoto.uri,
-                    maxEdgePx = OfflinePhotoEditorEngine.EXPORT_MAX_EDGE_PX
-                ) ?: return@runCatching null
                 val rendered = try {
-                    OfflinePhotoEditorEngine.renderBitmap(
-                        baseBitmap = baseBitmap,
-                        recipe = recipe,
-                        applyCropRect = true,
-                        includeStrokes = true
+                    renderForExport(app, sourcePhoto.uri, recipe, OfflinePhotoEditorEngine.EXPORT_MAX_EDGE_PX)
+                } catch (oom: OutOfMemoryError) {
+                    AppLogger.w(
+                        AppLogCategory.PHOTO_EDITOR,
+                        "GalleryVM",
+                        "High-res export OOM for ${sourcePhoto.displayName}; retrying at 2560px",
+                        oom
                     )
-                } finally {
-                    if (!baseBitmap.isRecycled) {
-                        baseBitmap.recycle()
-                    }
-                }
+                    renderForExport(app, sourcePhoto.uri, recipe, 2560)
+                } ?: return@runCatching null
+
                 try {
                     scanner.saveEditedPhoto(
                         bitmap = rendered,
@@ -1896,7 +1891,7 @@ class GalleryViewModel(
                         suffix = "EDIT"
                     )
                 } finally {
-                    if (rendered !== baseBitmap && !rendered.isRecycled) {
+                    if (!rendered.isRecycled) {
                         rendered.recycle()
                     }
                 }
@@ -1928,6 +1923,31 @@ class GalleryViewModel(
                 }
             }
             onFinished(savedUri)
+        }
+    }
+
+    private suspend fun renderForExport(
+        app: Application,
+        uri: Uri,
+        recipe: PhotoEditRecipe,
+        maxEdgePx: Int
+    ): android.graphics.Bitmap? {
+        val baseBitmap = OfflinePhotoEditorEngine.decodeBaseBitmap(
+            context = app,
+            uri = uri,
+            maxEdgePx = maxEdgePx
+        ) ?: return null
+        return try {
+            OfflinePhotoEditorEngine.renderBitmap(
+                baseBitmap = baseBitmap,
+                recipe = recipe,
+                applyCropRect = true,
+                includeStrokes = true
+            )
+        } finally {
+            if (!baseBitmap.isRecycled) {
+                baseBitmap.recycle()
+            }
         }
     }
 

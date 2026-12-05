@@ -17,7 +17,9 @@ import android.media.ExifInterface
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -320,12 +322,67 @@ object OfflinePhotoEditorEngine {
     }
 
     /**
+     * Pure tonal-statistics Auto-Enhance calculation (unit-testable without Android Bitmap).
+     */
+    internal fun computeAutoEnhanceFromStats(
+        p2: Int,
+        p98: Int,
+        meanLum: Double,
+        meanSat: Double,
+        rbDiff: Double,
+        currentRecipe: PhotoEditRecipe
+    ): PhotoEditRecipe {
+        val dynamicRange = ((p98 - p2) / 255.0).coerceIn(0.15, 1.0)
+
+        // Balanced exposure correction toward crisp natural midtones (0.50)
+        val exposureAdj = ((0.50 - meanLum) * 0.62).toFloat().coerceIn(-0.34f, 0.38f)
+        // Adaptive contrast lift (noticeable punch even on average frames, stronger on hazy/flat frames)
+        val contrastAdj = ((0.90 - dynamicRange) * 0.72).toFloat().coerceIn(0.12f, 0.36f)
+        // Shadow recovery when darker, gentle micro-lift otherwise
+        val shadowsAdj = if (p2 < 28 && meanLum < 0.50) {
+            ((0.50 - meanLum) * 0.78).toFloat().coerceIn(0.14f, 0.38f)
+        } else {
+            0.10f
+        }
+        // Highlight roll-off to protect bright skies/speculars
+        val highlightsAdj = when {
+            p98 > 236 -> (-((p98 - 224) / 255f) * 1.85f).coerceIn(-0.36f, -0.08f)
+            p98 > 215 -> -0.05f
+            else -> 0f
+        }
+        // Rich, skin-tone-safe vibrance boost
+        val vibranceAdj = if (meanSat < 0.42) {
+            ((0.44 - meanSat) * 1.25).toFloat().coerceIn(0.14f, 0.38f)
+        } else {
+            0.12f
+        }
+        val blackPt = if (p2 > 14) ((p2 - 10) / 255f * 0.95f).coerceIn(0f, 0.24f) else 0f
+        // Mild color cast neutralization
+        val warmthAdj = (rbDiff * 0.38).toFloat().coerceIn(-0.14f, 0.14f)
+
+        return currentRecipe.copy(
+            exposure = exposureAdj,
+            contrast = contrastAdj,
+            highlights = highlightsAdj,
+            shadows = shadowsAdj,
+            blackPoint = blackPt,
+            vibrance = vibranceAdj,
+            saturation = 0.06f,
+            warmth = warmthAdj,
+            sharpen = 0.18f
+        )
+    }
+
+    /**
      * Analyzes tonal distribution and color saturation to compute balanced Auto-Enhance parameters.
      */
     suspend fun computeAutoEnhance(
         baseBitmap: Bitmap,
         currentRecipe: PhotoEditRecipe
     ): PhotoEditRecipe = withContext(Dispatchers.Default) {
+        if (baseBitmap.isRecycled || baseBitmap.width <= 0 || baseBitmap.height <= 0) {
+            return@withContext currentRecipe
+        }
         val sampleEdge = 160
         val scale = sampleEdge.toFloat() / max(baseBitmap.width, baseBitmap.height).coerceAtLeast(1)
         val sw = (baseBitmap.width * scale).roundToInt().coerceAtLeast(8)
@@ -334,7 +391,7 @@ object OfflinePhotoEditorEngine {
 
         val pixels = IntArray(sw * sh)
         small.getPixels(pixels, 0, sw, 0, 0, sw, sh)
-        if (small !== baseBitmap) small.recycle()
+        if (small !== baseBitmap && !small.isRecycled) small.recycle()
 
         val hist = IntArray(256)
         var sumLum = 0.0
@@ -381,50 +438,24 @@ object OfflinePhotoEditorEngine {
 
         val meanLum = (sumLum / count) / 255.0
         val meanSat = sumSat / count
-        val dynamicRange = ((p98 - p2) / 255.0).coerceIn(0.15, 1.0)
-
-        // Balanced exposure correction toward neutral midtones (0.48)
-        val exposureAdj = ((0.48 - meanLum) * 0.55).toFloat().coerceIn(-0.32f, 0.36f)
-        // Contrast boost if image is flat
-        val contrastAdj = ((0.82 - dynamicRange) * 0.65).toFloat().coerceIn(0.04f, 0.32f)
-        // Lift deep shadows gently when dark, recover highlights when bright
-        val shadowsAdj = if (p2 < 24 && meanLum < 0.48) {
-            ((0.48 - meanLum) * 0.70).toFloat().coerceIn(0.08f, 0.34f)
-        } else {
-            0.08f
-        }
-        val highlightsAdj = if (p98 > 238) {
-            (-((p98 - 230) / 255f) * 1.8f).coerceIn(-0.35f, -0.06f)
-        } else {
-            0f
-        }
-        val vibranceAdj = if (meanSat < 0.36) {
-            ((0.38 - meanSat) * 1.15).toFloat().coerceIn(0.10f, 0.34f)
-        } else {
-            0.08f
-        }
-        val blackPt = if (p2 > 16) ((p2 - 10) / 255f * 0.9f).coerceIn(0f, 0.25f) else 0f
-        // Mild color cast neutralization
         val rbDiff = ((sumB - sumR) / count) / 255.0
-        val warmthAdj = (rbDiff * 0.35).toFloat().coerceIn(-0.14f, 0.14f)
+
+        val enhanced = computeAutoEnhanceFromStats(
+            p2 = p2,
+            p98 = p98,
+            meanLum = meanLum,
+            meanSat = meanSat,
+            rbDiff = rbDiff,
+            currentRecipe = currentRecipe
+        )
 
         AppLogger.i(
             AppLogCategory.PHOTO_EDITOR,
             TAG,
-            "Auto-Enhance computed: exp=$exposureAdj, con=$contrastAdj, shd=$shadowsAdj, hi=$highlightsAdj, vib=$vibranceAdj"
+            "Auto-Enhance computed: exp=${"%.2f".format(enhanced.exposure)}, con=${"%.2f".format(enhanced.contrast)}, shd=${"%.2f".format(enhanced.shadows)}, hi=${"%.2f".format(enhanced.highlights)}, vib=${"%.2f".format(enhanced.vibrance)}"
         )
 
-        currentRecipe.copy(
-            exposure = exposureAdj,
-            contrast = contrastAdj,
-            highlights = highlightsAdj,
-            shadows = shadowsAdj,
-            blackPoint = blackPt,
-            vibrance = vibranceAdj,
-            saturation = 0.05f,
-            warmth = warmthAdj,
-            sharpen = 0.14f
-        )
+        enhanced
     }
 
     /**
@@ -434,6 +465,9 @@ object OfflinePhotoEditorEngine {
         baseBitmap: Bitmap,
         thumbEdgePx: Int = 136
     ): Map<PhotoFilterPreset, Bitmap> = withContext(Dispatchers.Default) {
+        if (baseBitmap.isRecycled || baseBitmap.width <= 0 || baseBitmap.height <= 0) {
+            return@withContext emptyMap()
+        }
         val w = baseBitmap.width.coerceAtLeast(1)
         val h = baseBitmap.height.coerceAtLeast(1)
         val side = min(w, h)
@@ -441,10 +475,11 @@ object OfflinePhotoEditorEngine {
         val cropY = (h - side) / 2
         val square = Bitmap.createBitmap(baseBitmap, cropX, cropY, side, side)
         val scaled = Bitmap.createScaledBitmap(square, thumbEdgePx, thumbEdgePx, true)
-        if (square !== baseBitmap && square !== scaled) square.recycle()
+        if (square !== baseBitmap && square !== scaled && !square.isRecycled) square.recycle()
 
         val result = linkedMapOf<PhotoFilterPreset, Bitmap>()
         for (preset in PhotoFilterPreset.entries) {
+            coroutineContext.ensureActive()
             if (preset == PhotoFilterPreset.NONE) {
                 result[preset] = scaled.copy(Bitmap.Config.ARGB_8888, false)
             } else {
@@ -452,7 +487,7 @@ object OfflinePhotoEditorEngine {
                 result[preset] = applyToneColorAndEffects(scaled, recipe, includeSharpen = false)
             }
         }
-        scaled.recycle()
+        if (scaled !== baseBitmap && !scaled.isRecycled) scaled.recycle()
         result
     }
 
@@ -467,7 +502,13 @@ object OfflinePhotoEditorEngine {
         applyCropRect: Boolean = true,
         includeStrokes: Boolean = true
     ): Bitmap = withContext(Dispatchers.Default) {
+        coroutineContext.ensureActive()
+        if (baseBitmap.isRecycled || baseBitmap.width <= 0 || baseBitmap.height <= 0) {
+            return@withContext Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        }
+
         val oriented = applyOrientationAndStraighten(baseBitmap, recipe)
+        coroutineContext.ensureActive()
 
         val cropped = if (applyCropRect && !recipe.cropRect.isFull) {
             val norm = recipe.cropRect.normalized()
@@ -476,26 +517,28 @@ object OfflinePhotoEditorEngine {
             val cw = (norm.width * oriented.width).roundToInt().coerceIn(1, oriented.width - x)
             val ch = (norm.height * oriented.height).roundToInt().coerceIn(1, oriented.height - y)
             val sub = Bitmap.createBitmap(oriented, x, y, cw, ch)
-            if (oriented !== baseBitmap) oriented.recycle()
+            if (oriented !== baseBitmap && !oriented.isRecycled) oriented.recycle()
             sub
         } else {
             oriented
         }
+        coroutineContext.ensureActive()
 
         val toned = if (recipe.hasToneOrColorEdits()) {
             val out = applyToneColorAndEffects(cropped, recipe, includeSharpen = true)
-            if (cropped !== baseBitmap) cropped.recycle()
+            if (cropped !== baseBitmap && !cropped.isRecycled) cropped.recycle()
             out
         } else {
             cropped
         }
+        coroutineContext.ensureActive()
 
         if (includeStrokes && recipe.strokes.isNotEmpty()) {
             val mutable = if (toned.isMutable && toned !== baseBitmap) {
                 toned
             } else {
                 val copy = toned.copy(Bitmap.Config.ARGB_8888, true)
-                if (toned !== baseBitmap) toned.recycle()
+                if (toned !== baseBitmap && !toned.isRecycled) toned.recycle()
                 copy
             }
             val activeCrop = if (applyCropRect) recipe.cropRect.normalized() else NormalizedCropRect.FULL
