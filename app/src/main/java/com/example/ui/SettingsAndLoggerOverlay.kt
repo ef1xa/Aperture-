@@ -476,6 +476,7 @@ private fun LoggerSettingsTab(
     onOpenCloudMediaSettings: (() -> Unit)?
 ) {
     val bufferOptions = remember { listOf(200, 500, 1000, 2000) }
+    var showSyncRules by remember { mutableStateOf(false) }
     var showAdvancedLogger by remember { mutableStateOf(false) }
 
     Column(
@@ -487,11 +488,22 @@ private fun LoggerSettingsTab(
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Appearance (5 popular themes, quick mode, palette swatches & full Theme Studio)
+        // 1. Themes & Appearance
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_display),
             icon = Icons.Filled.Palette
         ) {
+            ThemeModeSegmentedRow(
+                selectedMode = themeConfig.themeMode,
+                onSelectMode = { mode ->
+                    onUpdateThemeConfig(themeConfig.copy(themeMode = mode))
+                }
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+            SettingsRowDivider()
+            Spacer(modifier = Modifier.height(12.dp))
+
             PopularThemesSettingsStrip(
                 currentThemeConfig = themeConfig,
                 onSelectTheme = { chosen ->
@@ -502,38 +514,7 @@ private fun LoggerSettingsTab(
                 onOpenFullPreview = onOpenPopularThemes
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
-            SettingsRowDivider()
-            Spacer(modifier = Modifier.height(12.dp))
-
-            ThemeModeSegmentedRow(
-                selectedMode = themeConfig.themeMode,
-                onSelectMode = { mode ->
-                    onUpdateThemeConfig(themeConfig.copy(themeMode = mode))
-                }
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            ThemePalettePresetStrip(
-                selectedPreset = themeConfig.palettePreset,
-                customSeedArgb = themeConfig.customSeedColorArgb,
-                onSelectPreset = { preset ->
-                    if (preset == ThemePalettePreset.CUSTOM) {
-                        onUpdateThemeConfig(themeConfig.copy(palettePreset = ThemePalettePreset.CUSTOM))
-                        onOpenThemeCustomizer()
-                    } else {
-                        onUpdateThemeConfig(
-                            themeConfig.copy(
-                                palettePreset = preset,
-                                customSeedColorArgb = preset.seedColorArgb
-                            )
-                        )
-                    }
-                }
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             SettingsRowDivider()
 
             SettingsNavigationRow(
@@ -547,7 +528,47 @@ private fun LoggerSettingsTab(
             )
         }
 
-        // 2. Storage & Media (permissions, scanning, importing, connected folders)
+        // 2. Library & Privacy
+        SettingsSectionCard(
+            title = stringResource(R.string.settings_section_library_tools),
+            icon = Icons.Filled.PhotoLibrary
+        ) {
+            SettingsNavigationRow(
+                icon = Icons.Filled.Lock,
+                title = stringResource(R.string.private_vault_title),
+                subtitle = stringResource(R.string.private_vault_desc),
+                badgeText = if (vaultCount > 0) "$vaultCount item${if (vaultCount == 1) "" else "s"}" else "Protected",
+                badgeHighlighted = vaultCount > 0,
+                testTag = "settings_locked_folder_row",
+                onClick = onOpenPrivateVault
+            )
+
+            SettingsRowDivider()
+
+            SettingsNavigationRow(
+                icon = Icons.Filled.FilterNone,
+                title = stringResource(R.string.settings_duplicate_check_title),
+                subtitle = stringResource(R.string.settings_duplicate_check_desc),
+                badgeText = if (duplicateExtraCount > 0) "$duplicateExtraCount extra" else null,
+                badgeHighlighted = duplicateExtraCount > 0,
+                testTag = "settings_duplicate_check_row",
+                onClick = onOpenDuplicateCheck
+            )
+
+            SettingsRowDivider()
+
+            SettingsNavigationRow(
+                icon = Icons.Filled.DeleteOutline,
+                title = stringResource(R.string.settings_recycle_bin_title),
+                subtitle = stringResource(R.string.settings_recycle_bin_desc),
+                badgeText = if (trashedCount > 0) "$trashedCount item${if (trashedCount == 1) "" else "s"}" else "Empty",
+                badgeHighlighted = trashedCount > 0,
+                testTag = "settings_recycle_bin_row",
+                onClick = onOpenRecycleBin
+            )
+        }
+
+        // 3. Storage & Scanning
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_storage_scanning),
             icon = Icons.Filled.Radar
@@ -795,35 +816,6 @@ private fun LoggerSettingsTab(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            FilledTonalButton(
-                onClick = onGenerateSamplePhotos,
-                enabled = !isGeneratingSamplePhotos,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_add_sample_photos_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.AutoAwesome,
-                    contentDescription = null,
-                    modifier = Modifier.size(17.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(
-                        if (isGeneratingSamplePhotos) {
-                            R.string.action_adding_sample_photos
-                        } else {
-                            R.string.action_add_sample_photos
-                        }
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
             if (connectedRoots.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
@@ -890,6 +882,7 @@ private fun LoggerSettingsTab(
                 }
             }
 
+            Spacer(modifier = Modifier.height(8.dp))
             SettingsRowDivider()
 
             SettingsSwitchRow(
@@ -918,7 +911,7 @@ private fun LoggerSettingsTab(
             )
         }
 
-        // 3. Google Photos & Sync
+        // 4. Google Photos & Sync
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_google_photos),
             icon = if (isGooglePhotosInstalled) Icons.Filled.CloudDone else Icons.Filled.CloudQueue
@@ -1055,107 +1048,115 @@ private fun LoggerSettingsTab(
             Spacer(modifier = Modifier.height(10.dp))
             SettingsRowDivider()
 
-            SettingsSwitchRow(
-                icon = Icons.Filled.HighQuality,
-                title = stringResource(R.string.gp_keep_hq_title),
-                subtitle = stringResource(R.string.gp_keep_hq_desc),
-                checked = keepHigherQualityOnGooglePhotos,
-                testTag = "settings_gp_keep_hq_switch",
-                onCheckedChange = onToggleKeepHigherQuality
-            )
-
-            SettingsRowDivider()
-
-            SettingsSwitchRow(
-                icon = Icons.Filled.FilterNone,
-                title = stringResource(R.string.gp_skip_dupes_title),
-                subtitle = stringResource(R.string.gp_skip_dupes_desc),
-                checked = skipDuplicatesOnGooglePhotos,
-                testTag = "settings_gp_skip_dupes_switch",
-                onCheckedChange = onToggleSkipDuplicates
-            )
-
-            SettingsRowDivider()
-
-            SettingsSwitchRow(
-                icon = Icons.Filled.Sync,
-                title = stringResource(R.string.gp_auto_sync_check_title),
-                subtitle = stringResource(R.string.gp_auto_sync_check_desc),
-                checked = autoSyncGooglePhotosCheck,
-                testTag = "settings_gp_auto_sync_switch",
-                onCheckedChange = onToggleAutoSyncCheck
-            )
-
-            SettingsRowDivider()
-
-            Text(
-                text = stringResource(R.string.gp_retention_title),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-            Text(
-                text = syncStorageRetention.subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { showSyncRules = !showSyncRules }
+                    .padding(vertical = 8.dp)
+                    .testTag("settings_sync_rules_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SyncStorageRetention.entries.forEach { option ->
-                    FilterChip(
-                        selected = syncStorageRetention == option,
-                        onClick = { onSelectSyncStorageRetention(option) },
-                        label = { Text(option.label) },
-                        modifier = Modifier.testTag("settings_retention_${option.name.lowercase()}")
+                Icon(
+                    imageVector = Icons.Filled.Sync,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_sync_rules_toggle),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
+                    Text(
+                        text = "${syncStorageRetention.label} • ${stringResource(R.string.settings_sync_rules_desc)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = if (showSyncRules) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showSyncRules,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(modifier = Modifier.padding(top = 4.dp)) {
+                    SettingsRowDivider()
+
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.HighQuality,
+                        title = stringResource(R.string.gp_keep_hq_title),
+                        subtitle = stringResource(R.string.gp_keep_hq_desc),
+                        checked = keepHigherQualityOnGooglePhotos,
+                        testTag = "settings_gp_keep_hq_switch",
+                        onCheckedChange = onToggleKeepHigherQuality
+                    )
+
+                    SettingsRowDivider()
+
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.FilterNone,
+                        title = stringResource(R.string.gp_skip_dupes_title),
+                        subtitle = stringResource(R.string.gp_skip_dupes_desc),
+                        checked = skipDuplicatesOnGooglePhotos,
+                        testTag = "settings_gp_skip_dupes_switch",
+                        onCheckedChange = onToggleSkipDuplicates
+                    )
+
+                    SettingsRowDivider()
+
+                    SettingsSwitchRow(
+                        icon = Icons.Filled.Sync,
+                        title = stringResource(R.string.gp_auto_sync_check_title),
+                        subtitle = stringResource(R.string.gp_auto_sync_check_desc),
+                        checked = autoSyncGooglePhotosCheck,
+                        testTag = "settings_gp_auto_sync_switch",
+                        onCheckedChange = onToggleAutoSyncCheck
+                    )
+
+                    SettingsRowDivider()
+
+                    Text(
+                        text = stringResource(R.string.gp_retention_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                    Text(
+                        text = syncStorageRetention.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SyncStorageRetention.entries.forEach { option ->
+                            FilterChip(
+                                selected = syncStorageRetention == option,
+                                onClick = { onSelectSyncStorageRetention(option) },
+                                label = { Text(option.label) },
+                                modifier = Modifier.testTag("settings_retention_${option.name.lowercase()}")
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // 4. Cleanup & Recovery
-        SettingsSectionCard(
-            title = stringResource(R.string.settings_section_library_tools),
-            icon = Icons.Filled.PhotoLibrary
-        ) {
-            SettingsNavigationRow(
-                icon = Icons.Filled.Lock,
-                title = stringResource(R.string.private_vault_title),
-                subtitle = stringResource(R.string.private_vault_desc),
-                badgeText = if (vaultCount > 0) "$vaultCount item${if (vaultCount == 1) "" else "s"}" else "Protected",
-                badgeHighlighted = vaultCount > 0,
-                testTag = "settings_locked_folder_row",
-                onClick = onOpenPrivateVault
-            )
-
-            SettingsRowDivider()
-
-            SettingsNavigationRow(
-                icon = Icons.Filled.FilterNone,
-                title = stringResource(R.string.settings_duplicate_check_title),
-                subtitle = stringResource(R.string.settings_duplicate_check_desc),
-                badgeText = if (duplicateExtraCount > 0) "$duplicateExtraCount extra" else null,
-                badgeHighlighted = duplicateExtraCount > 0,
-                testTag = "settings_duplicate_check_row",
-                onClick = onOpenDuplicateCheck
-            )
-
-            SettingsRowDivider()
-
-            SettingsNavigationRow(
-                icon = Icons.Filled.DeleteOutline,
-                title = stringResource(R.string.settings_recycle_bin_title),
-                subtitle = stringResource(R.string.settings_recycle_bin_desc),
-                badgeText = if (trashedCount > 0) "$trashedCount item${if (trashedCount == 1) "" else "s"}" else "Empty",
-                badgeHighlighted = trashedCount > 0,
-                testTag = "settings_recycle_bin_row",
-                onClick = onOpenRecycleBin
-            )
-        }
-
-        // 5. Diagnostics (compact & non-intrusive; log export/copy live inside App Logs tab)
+        // 5. Diagnostics & Developer
         SettingsSectionCard(
             title = stringResource(R.string.settings_section_diagnostics),
             icon = Icons.Filled.Terminal
@@ -1418,6 +1419,35 @@ private fun LoggerSettingsTab(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    FilledTonalButton(
+                        onClick = onGenerateSamplePhotos,
+                        enabled = !isGeneratingSamplePhotos,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_add_sample_photos_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(
+                                if (isGeneratingSamplePhotos) {
+                                    R.string.action_adding_sample_photos
+                                } else {
+                                    R.string.action_add_sample_photos
+                                }
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

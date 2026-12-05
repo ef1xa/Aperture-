@@ -20,7 +20,6 @@ import com.example.data.ConnectedTreeRoot
 import com.example.data.DuplicateGroup
 import com.example.data.DuplicatePhotoDetector
 import com.example.data.EmulatorSamplePhotoGenerator
-import com.example.data.EmulatorSamplePhotoPlanner
 import com.example.data.ExportedGooglePhotoRecord
 import com.example.data.GalleryPreferences
 import com.example.data.GalleryPreferencesRepository
@@ -236,7 +235,6 @@ class GalleryViewModel(
     private var duplicateScanJob: Job? = null
     private var syncJob: Job? = null
     private var sampleSeedJob: Job? = null
-    private var emulatorAutoSeedAttempted: Boolean = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private val debouncedMediaRescan = Runnable { triggerRescan() }
 
@@ -2353,21 +2351,10 @@ class GalleryViewModel(
             if (prefs.autoSyncGooglePhotosCheck) {
                 refreshGooglePhotosSyncSummary(result.photos, prefs, recordSyncTime = false)
             }
-
-            // On Android Emulators with an empty library, auto-seed 20 varied random photos once
-            // so the user can immediately explore timeline zoom, collections, editor, print, and maps.
-            if (result.photos.isEmpty() &&
-                !prefs.emulatorSamplesSeeded &&
-                !emulatorAutoSeedAttempted &&
-                EmulatorSamplePhotoPlanner.isEmulatorBuild()
-            ) {
-                emulatorAutoSeedAttempted = true
-                generateSamplePhotos(count = 20, isAutoSeed = true)
-            }
         }
     }
 
-    fun generateSamplePhotos(count: Int = 20, isAutoSeed: Boolean = false) {
+    fun generateSamplePhotos(count: Int = 20) {
         if (internalState.value.isGeneratingSamplePhotos) return
         sampleSeedJob?.cancel()
         sampleSeedJob = viewModelScope.launch {
@@ -2380,12 +2367,9 @@ class GalleryViewModel(
                 )
                 preferencesRepository.setEmulatorSamplesSeeded(true)
                 if (created.isNotEmpty()) {
-                    val banner = if (isAutoSeed) {
-                        "Added ${created.size} random photos for emulator"
-                    } else {
-                        "Added ${created.size} random photos to Camera & Collections"
+                    internalState.update {
+                        it.copy(statusBannerMessage = "Added ${created.size} random photos to Camera & Collections")
                     }
-                    internalState.update { it.copy(statusBannerMessage = banner) }
                     triggerRescan()
                 } else {
                     internalState.update {
