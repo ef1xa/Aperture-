@@ -2,6 +2,7 @@ package com.example.editor
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.ai.getLastAppCheckInitStatus
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
 import com.google.firebase.Firebase
@@ -368,13 +369,19 @@ object GeminiPhotoEditorEngine {
     }
 
     fun formatUserErrorMessage(error: Exception, timeoutSeconds: Int): String {
+        val rawMessage = error.localizedMessage?.trim().orEmpty()
+        if ("app check" in rawMessage.lowercase()) {
+            val appCheckDiag = getLastAppCheckInitStatus()?.toDiagnosticMessage() ?: "status=uninitialized"
+            AppLogger.w(AppLogCategory.PHOTO_EDITOR, TAG, "App Check failure context: $appCheckDiag")
+            return "$rawMessage Ensure internet access and Google Play Services/reCAPTCHA are reachable, then try again."
+        }
         return when (error) {
             is TimeoutCancellationException ->
                 "Gemini request timed out after ${timeoutSeconds}s. Please try again."
             is QuotaExceededException ->
                 "Gemini quota or rate limit exceeded. Please try again later."
             else ->
-                error.localizedMessage?.takeIf { it.isNotBlank() }
+                rawMessage.takeIf { it.isNotBlank() }
                     ?: "Gemini AI edit failed. Check network connection and Firebase App Check."
         }
     }
