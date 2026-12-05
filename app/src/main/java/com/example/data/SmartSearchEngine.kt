@@ -255,7 +255,12 @@ class SmartSearchEngine(private val context: Context) {
         if (photo.isVideo) {
             val retriever = MediaMetadataRetriever()
             try {
-                retriever.setDataSource(context, photo.uri)
+                val videoUri = CameraFolderScanner.resolveOriginalLocationUri(context, photo.uri)
+                try {
+                    retriever.setDataSource(context, videoUri)
+                } catch (_: Throwable) {
+                    retriever.setDataSource(context, photo.uri)
+                }
                 cameraLabel = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_WRITER)
                     ?.takeIf { it.isNotBlank() }
                     ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_AUTHOR)
@@ -276,8 +281,11 @@ class SmartSearchEngine(private val context: Context) {
             }
         } else {
             runCatching {
-                context.contentResolver.openInputStream(photo.uri)?.use { stream ->
-                    val exif = ExifInterface(stream)
+                val exifUri = CameraFolderScanner.resolveOriginalLocationUri(context, photo.uri)
+                val stream = runCatching { context.contentResolver.openInputStream(exifUri) }.getOrNull()
+                    ?: context.contentResolver.openInputStream(photo.uri)
+                stream?.use { input ->
+                    val exif = ExifInterface(input)
                     val make = exif.getAttribute(ExifInterface.TAG_MAKE)?.trim().orEmpty()
                     val model = exif.getAttribute(ExifInterface.TAG_MODEL)?.trim().orEmpty()
                     cameraLabel = when {

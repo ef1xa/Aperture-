@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.graphics.Matrix
 import android.view.TextureView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -8,10 +9,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,6 +43,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -68,6 +71,62 @@ import com.example.data.PhotoItem
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
 import kotlinx.coroutines.delay
+
+object VideoViewportMath {
+    /**
+     * Computes aspect-fit dimensions (width, height) that fit completely inside the viewport
+     * in both portrait and landscape orientations without clipping.
+     */
+    fun computeAspectFitSize(
+        containerWidth: Float,
+        containerHeight: Float,
+        videoAspectRatio: Float
+    ): Pair<Float, Float> {
+        val safeW = containerWidth.coerceAtLeast(1f)
+        val safeH = containerHeight.coerceAtLeast(1f)
+        val safeAspect = if (videoAspectRatio.isFinite() && videoAspectRatio > 0.05f) {
+            videoAspectRatio.coerceIn(0.2f, 5f)
+        } else {
+            16f / 9f
+        }
+        val containerAspect = safeW / safeH
+        return if (safeAspect > containerAspect) {
+            safeW to (safeW / safeAspect)
+        } else {
+            (safeH * safeAspect) to safeH
+        }
+    }
+
+    /**
+     * Computes the effective display aspect ratio accounting for pixel aspect ratio and any
+     * unapplied rotation degrees reported by the decoder.
+     */
+    fun computeEffectiveAspectRatio(
+        width: Int,
+        height: Int,
+        pixelWidthHeightRatio: Float = 1f,
+        unappliedRotationDegrees: Int = 0
+    ): Float {
+        if (width <= 0 || height <= 0) return 16f / 9f
+        val safePar = if (pixelWidthHeightRatio.isFinite() && pixelWidthHeightRatio > 0f) {
+            pixelWidthHeightRatio
+        } else {
+            1f
+        }
+        val raw = (width * safePar) / height.toFloat()
+        val normalizedRotation = ((unappliedRotationDegrees % 360) + 360) % 360
+        val effective = if (normalizedRotation == 90 || normalizedRotation == 270) {
+            1f / raw
+        } else {
+            raw
+        }
+        return if (effective.isFinite() && effective > 0f) {
+            effective.coerceIn(0.25f, 3.5f)
+        } else {
+            16f / 9f
+        }
+    }
+}
 
 @Composable
 fun VideoPlayerPage(
@@ -89,12 +148,9 @@ fun VideoPlayerPage(
     var positionMs by remember(video.id) { mutableLongStateOf(0L) }
     var isScrubbing by remember(video.id) { mutableStateOf(false) }
     var scrubPositionMs by remember(video.id) { mutableLongStateOf(0L) }
+    var unappliedRotation by remember(video.id) { mutableIntStateOf(0) }
     var videoAspectRatio by remember(video.id) {
-        val ratio = if (video.width > 0 && video.height > 0) {
-            (video.width.toFloat() / video.height.toFloat()).coerceIn(0.35f, 2.8f)
-        } else {
-            16f / 9f
-        }
+        val ratio = VideoViewportMath.computeEffectiveAspectRatio(video.width, video.height)
         mutableFloatStateOf(ratio)
     }
 
@@ -126,10 +182,15 @@ fun VideoPlayerPage(
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
-                    val raw = (videoSize.width * videoSize.pixelWidthHeightRatio) / videoSize.height
-                    if (!raw.isNaN() && raw > 0f) {
-                        videoAspectRatio = raw.coerceIn(0.25f, 3.5f)
-                    }
+                    @Suppress("DEPRECATION")
+                    val rot = videoSize.unappliedRotationDegrees
+                    unappliedRotation = rot
+                    videoAspectRatio = VideoViewportMath.computeEffectiveAspectRatio(
+                        width = videoSize.width,
+                        height = videoSize.height,
+                        pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+                        unappliedRotationDegrees = rot
+                    )
                 }
             }
 
@@ -185,7 +246,7 @@ fun VideoPlayerPage(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
@@ -193,16 +254,47 @@ fun VideoPlayerPage(
                 detectTapGestures(onTap = { onToggleControls() })
             }
     ) {
+        val density = LocalDensity.current
+        val containerW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val containerH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val isCompactHeight = maxHeight < 480.dp
+
+        val (fitW, fitH) = VideoViewportMath.computeAspectFitSize(
+            containerWidth = containerW,
+            containerHeight = containerH,
+            videoAspectRatio = videoAspectRatio
+        )
+
         AndroidView(
             factory = { ctx ->
                 TextureView(ctx).also { textureView ->
                     exoPlayer.setVideoTextureView(textureView)
                 }
             },
+            update = { textureView ->
+                val normalizedRot = ((unappliedRotation % 360) + 360) % 360
+                if (normalizedRot == 0) {
+                    textureView.setTransform(null)
+                } else {
+                    val vw = textureView.width.toFloat()
+                    val vh = textureView.height.toFloat()
+                    if (vw > 0f && vh > 0f) {
+                        val matrix = Matrix().apply {
+                            postRotate(normalizedRot.toFloat(), vw / 2f, vh / 2f)
+                            if (normalizedRot == 90 || normalizedRot == 270) {
+                                postScale(vh / vw, vw / vh, vw / 2f, vh / 2f)
+                            }
+                        }
+                        textureView.setTransform(matrix)
+                    }
+                }
+            },
             modifier = Modifier
                 .align(Alignment.Center)
-                .fillMaxWidth()
-                .aspectRatio(videoAspectRatio)
+                .size(
+                    width = with(density) { fitW.toDp() },
+                    height = with(density) { fitH.toDp() }
+                )
                 .testTag("video_player_surface")
         )
 
@@ -339,7 +431,7 @@ fun VideoPlayerPage(
             }
         }
 
-        // Bottom scrubber bar above viewer action dock
+        // Bottom scrubber bar above viewer action dock (compact clearance in landscape)
         AnimatedVisibility(
             visible = showControls && !hasPlaybackError,
             enter = fadeIn(),
@@ -348,7 +440,11 @@ fun VideoPlayerPage(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, bottom = 92.dp)
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = if (isCompactHeight) 84.dp else 112.dp
+                )
         ) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -358,7 +454,7 @@ fun VideoPlayerPage(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
                     val effectiveDuration = durationMs.coerceAtLeast(1L)
                     val activePos = if (isScrubbing) scrubPositionMs else positionMs

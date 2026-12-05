@@ -82,16 +82,42 @@ class CameraFolderScanner(private val context: Context) {
             return normalized == "dcim/camera" || normalized.startsWith("dcim/camera/")
         }
 
+        fun hasMediaLocationPermission(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
+            return ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_MEDIA_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+
+        /**
+         * On Android 10+, MediaStore redacts GPS EXIF tags unless ACCESS_MEDIA_LOCATION is granted
+         * and MediaStore.setRequireOriginal(uri) is requested.
+         */
+        fun resolveOriginalLocationUri(context: Context, uri: Uri): Uri {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return uri
+            if (uri.scheme != ContentResolver.SCHEME_CONTENT) return uri
+            if (uri.authority != MediaStore.AUTHORITY) return uri
+            if (!hasMediaLocationPermission(context)) return uri
+            return runCatching { MediaStore.setRequireOriginal(uri) }.getOrDefault(uri)
+        }
+
         fun requiredStorageScanPermissions(): Array<String> {
             return when {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
                     Manifest.permission.READ_MEDIA_IMAGES,
                     Manifest.permission.READ_MEDIA_VIDEO,
-                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                    Manifest.permission.ACCESS_MEDIA_LOCATION
                 )
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
                     Manifest.permission.READ_MEDIA_IMAGES,
-                    Manifest.permission.READ_MEDIA_VIDEO
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.ACCESS_MEDIA_LOCATION
+                )
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.ACCESS_MEDIA_LOCATION
                 )
                 else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
             }
@@ -1225,9 +1251,12 @@ class CameraFolderScanner(private val context: Context) {
         var latitude: Double? = null
         var longitude: Double? = null
 
+        val exifUri = resolveOriginalLocationUri(context, photo.uri)
         runCatching {
-            context.contentResolver.openInputStream(photo.uri)?.use { stream ->
-                val exif = ExifInterface(stream)
+            val stream = runCatching { context.contentResolver.openInputStream(exifUri) }.getOrNull()
+                ?: context.contentResolver.openInputStream(photo.uri)
+            stream?.use { input ->
+                val exif = ExifInterface(input)
                 val exifW = exif.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0)
                 val exifH = exif.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, 0)
                 if (exifW > 0 && exifH > 0) {
@@ -1333,7 +1362,12 @@ class CameraFolderScanner(private val context: Context) {
 
         val retriever = MediaMetadataRetriever()
         try {
-            retriever.setDataSource(context, video.uri)
+            val videoUri = resolveOriginalLocationUri(context, video.uri)
+            try {
+                retriever.setDataSource(context, videoUri)
+            } catch (_: Throwable) {
+                retriever.setDataSource(context, video.uri)
+            }
 
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()

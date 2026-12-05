@@ -1,6 +1,13 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.os.Build
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -21,6 +28,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,6 +36,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,12 +56,16 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.HdrOff
 import androidx.compose.material.icons.filled.HdrOn
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Info
@@ -60,6 +73,7 @@ import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,6 +88,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,15 +108,21 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.data.CameraFolderScanner
 import com.example.data.DecodedViewerPhoto
 import com.example.data.HdrImageUtils
 import com.example.data.PhotoExifDetails
@@ -132,6 +153,8 @@ fun PhotoViewerOverlay(
     }
 
     val context = LocalContext.current
+    val view = LocalView.current
+    val configuration = LocalConfiguration.current
     val activity = remember(context) { HdrImageUtils.findActivity(context) }
 
     val initialIndex = remember(initialPhotoId, photos) {
@@ -160,15 +183,76 @@ fun PhotoViewerOverlay(
     val currentPhoto = photos.getOrElse(pagerState.currentPage) { photos.first() }
     var showChrome by remember { mutableStateOf(true) }
     var showDetailsSheet by remember { mutableStateOf(false) }
+    var showMapOverlay by remember { mutableStateOf(false) }
     var hdrEnabled by remember { mutableStateOf(true) }
     var isCurrentPageZoomed by remember { mutableStateOf(false) }
+    var requestedOrientationOverride by remember {
+        mutableIntStateOf(ActivityInfo.SCREEN_ORIENTATION_SENSOR)
+    }
+    var mediaLocationVersion by remember { mutableIntStateOf(0) }
+
+    val mediaLocationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            mediaLocationVersion++
+        }
+    }
+    val hasMediaLocationPermission = remember(context, mediaLocationVersion) {
+        CameraFolderScanner.hasMediaLocationPermission(context)
+    }
 
     val gainmapPresenceByPhotoId = remember { mutableStateMapOf<String, Boolean>() }
     val currentHasGainmap = !currentPhoto.isVideo && (gainmapPresenceByPhotoId[currentPhoto.id] == true)
 
-    DisposableEffect(activity) {
+    // Enable sensor-based auto-rotate for photos & videos while the viewer is open,
+    // plus edge-to-edge display cutout support, restoring the previous Activity state on exit.
+    DisposableEffect(activity, view) {
+        val window = activity?.window
+        val previousOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        val previousCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && window != null) {
+            window.attributes.layoutInDisplayCutoutMode
+        } else {
+            null
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && window != null) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        if (window != null) {
+            WindowCompat.getInsetsController(window, view).systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+
         onDispose {
             HdrImageUtils.applyWindowHdrMode(activity, enableHdr = false)
+            activity?.requestedOrientation = previousOrientation
+            if (window != null) {
+                WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && previousCutoutMode != null) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode = previousCutoutMode
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(activity, requestedOrientationOverride) {
+        activity?.requestedOrientation = requestedOrientationOverride
+    }
+
+    // True immersive fullscreen: hide Android status & navigation bars whenever chrome is hidden
+    val isImmersiveFullscreen = !showChrome && !showDetailsSheet && !showMapOverlay
+    LaunchedEffect(activity, view, isImmersiveFullscreen) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (isImmersiveFullscreen) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -179,22 +263,26 @@ fun PhotoViewerOverlay(
         )
     }
 
-    var detailsForCurrentPhoto by remember(currentPhoto.id) { mutableStateOf<PhotoExifDetails?>(null) }
-    var isLoadingDetails by remember(currentPhoto.id) { mutableStateOf(false) }
+    var detailsForCurrentPhoto by remember(currentPhoto.id, mediaLocationVersion) {
+        mutableStateOf<PhotoExifDetails?>(null)
+    }
+    var isLoadingDetails by remember(currentPhoto.id, mediaLocationVersion) {
+        mutableStateOf(false)
+    }
 
-    LaunchedEffect(showDetailsSheet, currentPhoto.id) {
-        if (showDetailsSheet && detailsForCurrentPhoto?.photoId != currentPhoto.id) {
-            isLoadingDetails = true
-            detailsForCurrentPhoto = runCatching { onLoadDetails(currentPhoto) }.getOrNull()
-            isLoadingDetails = false
-        }
+    // Preload photo/video metadata (including GPS coordinates) so the Map action appears immediately
+    LaunchedEffect(currentPhoto.id, mediaLocationVersion) {
+        isLoadingDetails = true
+        detailsForCurrentPhoto = runCatching { onLoadDetails(currentPhoto) }.getOrNull()
+        isLoadingDetails = false
     }
 
     BackHandler(enabled = true) {
-        if (showDetailsSheet) {
-            showDetailsSheet = false
-        } else {
-            onClose()
+        when {
+            showMapOverlay -> showMapOverlay = false
+            showDetailsSheet -> showDetailsSheet = false
+            !showChrome -> showChrome = true
+            else -> onClose()
         }
     }
 
@@ -338,14 +426,34 @@ fun PhotoViewerOverlay(
                     }
 
                     IconButton(
-                        onClick = { showDetailsSheet = true },
+                        onClick = {
+                            val isCurrentlyLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                            requestedOrientationOverride = if (isCurrentlyLandscape) {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            }
+                        },
                         modifier = Modifier
                             .size(48.dp)
-                            .testTag("viewer_info_top_button")
+                            .testTag("viewer_rotate_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = stringResource(R.string.action_details),
+                            imageVector = Icons.Filled.ScreenRotation,
+                            contentDescription = stringResource(R.string.action_rotate_screen),
+                            tint = Color.White
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { showChrome = false },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("viewer_fullscreen_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Fullscreen,
+                            contentDescription = stringResource(R.string.action_fullscreen),
                             tint = Color.White
                         )
                     }
@@ -362,6 +470,10 @@ fun PhotoViewerOverlay(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
         ) {
+            val hasLocation = detailsForCurrentPhoto?.hasLocation == true
+            val locationChipLabel = detailsForCurrentPhoto?.locationLabel?.takeIf { it.isNotBlank() }
+                ?: stringResource(R.string.action_open_maps)
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -370,39 +482,52 @@ fun PhotoViewerOverlay(
                             listOf(
                                 Color.Transparent,
                                 Color.Black.copy(alpha = 0.42f),
-                                Color.Black.copy(alpha = 0.80f)
+                                Color.Black.copy(alpha = 0.84f)
                             )
                         )
                     )
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (!currentPhoto.isVideo) {
+                    // Quick-access pill row: Location Map (when GPS exists), Print (for photos), and Swipe-up Details
+                    if (!currentPhoto.isVideo || hasLocation) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { showDetailsSheet = true }
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(bottom = 2.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.KeyboardArrowUp,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.72f),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.viewer_pull_up_hint),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.72f)
-                            )
+                            if (hasLocation) {
+                                ViewerQuickPill(
+                                    icon = Icons.Filled.LocationOn,
+                                    label = locationChipLabel,
+                                    highlighted = true,
+                                    onClick = { showMapOverlay = true },
+                                    tag = "viewer_quick_map_pill"
+                                )
+                            }
+                            if (!currentPhoto.isVideo) {
+                                ViewerQuickPill(
+                                    icon = Icons.Filled.Print,
+                                    label = stringResource(R.string.action_print),
+                                    highlighted = false,
+                                    onClick = { PhotoPrintHelper.printPhoto(context, currentPhoto) },
+                                    tag = "viewer_quick_print_pill"
+                                )
+                                ViewerQuickPill(
+                                    icon = Icons.Filled.KeyboardArrowUp,
+                                    label = stringResource(R.string.viewer_pull_up_hint),
+                                    highlighted = false,
+                                    onClick = { showDetailsSheet = true },
+                                    tag = "viewer_quick_details_pill"
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
                     }
 
                     Row(
@@ -456,6 +581,31 @@ fun PhotoViewerOverlay(
                 }
             }
         }
+
+        // Full-screen interactive Map Overlay for current photo/video
+        val activeDetails = detailsForCurrentPhoto
+        if (showMapOverlay && activeDetails != null && activeDetails.hasLocation) {
+            val lat = activeDetails.latitude!!
+            val lng = activeDetails.longitude!!
+            val mapLabel = activeDetails.locationLabel?.takeIf { it.isNotBlank() } ?: currentPhoto.displayName
+            PhotoMapOverlay(
+                photoTitle = currentPhoto.displayName,
+                capturedDateText = Formatters.formatDateTime(
+                    activeDetails.dateTakenMillis ?: currentPhoto.effectiveOriginalTimestampMillis
+                ),
+                latitude = lat,
+                longitude = lng,
+                placeLabel = activeDetails.locationLabel,
+                coordinatesText = activeDetails.formattedCoordinates ?: "",
+                onOpenInExternalMaps = {
+                    Formatters.openLocationInGoogleMaps(context, lat, lng, mapLabel)
+                },
+                onNavigateInMaps = {
+                    Formatters.navigateInGoogleMaps(context, lat, lng)
+                },
+                onClose = { showMapOverlay = false }
+            )
+        }
     }
 
     if (showDetailsSheet) {
@@ -470,6 +620,20 @@ fun PhotoViewerOverlay(
                 details = detailsForCurrentPhoto,
                 isLoading = isLoadingDetails,
                 hdrActive = hdrEnabled && currentHasGainmap,
+                hasMediaLocationPermission = hasMediaLocationPermission,
+                onRequestMediaLocationPermission = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        mediaLocationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                    }
+                },
+                onPrintPhoto = {
+                    showDetailsSheet = false
+                    PhotoPrintHelper.printPhoto(context, currentPhoto)
+                },
+                onOpenInteractiveMap = {
+                    showDetailsSheet = false
+                    showMapOverlay = true
+                },
                 onOpenInMaps = { lat, lng, label ->
                     Formatters.openLocationInGoogleMaps(context, lat, lng, label)
                 },
@@ -477,6 +641,63 @@ fun PhotoViewerOverlay(
                     Formatters.navigateInGoogleMaps(context, lat, lng)
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun ViewerQuickPill(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+    tag: String
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(tag)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (highlighted) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+            } else {
+                Color.White.copy(alpha = 0.14f)
+            },
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (highlighted) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    Color.White.copy(alpha = 0.22f)
+                }
+            )
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (highlighted) MaterialTheme.colorScheme.onPrimary else Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = if (highlighted) MaterialTheme.colorScheme.onPrimary else Color.White.copy(alpha = 0.92f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -649,6 +870,26 @@ private fun ZoomablePhotoPage(
             imageWidth = loadedIntrinsicW,
             imageHeight = loadedIntrinsicH
         )
+
+        // Keep zoomed offset safely clamped whenever the device rotates between portrait and landscape
+        LaunchedEffect(maxW, maxH, fittedW, fittedH) {
+            val currentScale = scaleAnim.value
+            if (currentScale > 1.02f) {
+                val clamped = PhotoZoomMath.clampOffset(
+                    rawOffset = offsetAnim.value,
+                    scale = currentScale,
+                    containerWidth = maxW,
+                    containerHeight = maxH,
+                    fittedWidth = fittedW,
+                    fittedHeight = fittedH
+                )
+                if (clamped != offsetAnim.value) {
+                    offsetAnim.snapTo(clamped)
+                }
+            } else if (offsetAnim.value != Offset.Zero) {
+                offsetAnim.snapTo(Offset.Zero)
+            }
+        }
 
         val springSpecFloat = remember {
             spring<Float>(
@@ -885,6 +1126,10 @@ private fun MediaDetailsSheetContent(
     details: PhotoExifDetails?,
     isLoading: Boolean,
     hdrActive: Boolean,
+    hasMediaLocationPermission: Boolean,
+    onRequestMediaLocationPermission: () -> Unit,
+    onPrintPhoto: () -> Unit,
+    onOpenInteractiveMap: () -> Unit,
     onOpenInMaps: (Double, Double, String) -> Unit,
     onNavigateInMaps: (Double, Double) -> Unit
 ) {
@@ -896,12 +1141,33 @@ private fun MediaDetailsSheetContent(
             .padding(horizontal = 20.dp)
             .padding(bottom = 28.dp)
     ) {
-        Text(
-            text = stringResource(R.string.details_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = stringResource(R.string.details_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (!photo.isVideo) {
+                FilledTonalButton(
+                    onClick = onPrintPhoto,
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("details_print_photo_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Print,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_print_photo))
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(14.dp))
 
         val effectiveDateMillis = details?.dateTakenMillis ?: photo.effectiveOriginalTimestampMillis
@@ -1036,61 +1302,131 @@ private fun MediaDetailsSheetContent(
                 }
             }
 
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = stringResource(R.string.details_location),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
             if (details.hasLocation) {
                 val lat = details.latitude!!
                 val lng = details.longitude!!
                 val coordText = details.formattedCoordinates ?: ""
                 val mapLabel = details.locationLabel?.takeIf { it.isNotBlank() } ?: photo.displayName
 
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    text = stringResource(R.string.details_location),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
                 LocationMiniMap(
                     latitude = lat,
                     longitude = lng,
                     placeLabel = details.locationLabel,
                     coordinatesText = coordText,
-                    onClickMap = { onOpenInMaps(lat, lng, mapLabel) }
+                    onClickMap = onOpenInteractiveMap
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    OutlinedButton(
-                        onClick = { onOpenInMaps(lat, lng, mapLabel) },
-                        modifier = Modifier.weight(1f)
+                    FilledTonalButton(
+                        onClick = onOpenInteractiveMap,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("details_open_interactive_map_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Map,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_open_maps))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = stringResource(R.string.action_interactive_map),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Button(
-                        onClick = { onNavigateInMaps(lat, lng) },
-                        modifier = Modifier.weight(1f)
+                    OutlinedButton(
+                        onClick = { onOpenInMaps(lat, lng, mapLabel) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("details_open_external_maps_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Directions,
+                            imageVector = Icons.Filled.LocationOn,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(stringResource(R.string.action_maps_short))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = stringResource(R.string.action_maps_short),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = { onNavigateInMaps(lat, lng) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("details_navigate_maps_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Directions,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_navigate_maps))
+                }
+            } else if (!hasMediaLocationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.details_location_permission_title),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.details_location_permission_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = onRequestMediaLocationPermission,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("details_grant_media_location_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.LocationOn,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.details_location_permission_action))
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.details_no_location),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
