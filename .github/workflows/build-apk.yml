@@ -1,4 +1,6 @@
-name: Build Android APK
+name: Build Aperture APK
+
+run-name: Aperture Build (${{ github.ref_name }})
 
 on:
   push:
@@ -6,19 +8,37 @@ on:
     tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
+  public:
   workflow_dispatch:
+    inputs:
+      build_release:
+        description: 'Also build signed Release APK (requires KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD secrets)'
+        required: false
+        type: boolean
+        default: false
+      publish_release:
+        description: 'Publish built APK(s) to GitHub Releases'
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: aperture-apk-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: write
 
 jobs:
   build-apk:
-    name: Build Debug & Release APK
+    name: Build & Release Aperture APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -26,27 +46,23 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v5
-
-      - name: Prepare debug keystore
+      - name: Accept Android SDK licenses
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 --decode debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK_ROOT" ]; then
+            SDK_ROOT="/usr/local/lib/android/sdk"
           fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.3.1'
 
       - name: Prepare Firebase config (when provided via secrets)
         env:
@@ -57,7 +73,7 @@ jobs:
             if [ -n "$GOOGLE_SERVICES_JSON" ]; then
               printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
               if ! python3 -m json.tool app/google-services.json > /dev/null 2>&1; then
-                echo "::error::GOOGLE_SERVICES_JSON secret is not valid JSON. Copy the entire contents of app/google-services.json without extra text."
+                echo "::error::GOOGLE_SERVICES_JSON secret is not valid JSON."
                 exit 1
               fi
             elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
@@ -71,52 +87,158 @@ jobs:
               fi
             fi
           fi
-          if [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json not found. Firebase AI Photo Editor requires app/google-services.json or the GOOGLE_SERVICES_JSON GitHub secret."
-          fi
 
-      - name: Ensure Gradle wrapper is executable
-        run: chmod +x gradlew
+      - name: Resolve build version
+        id: version
+        run: |
+          NOW_UTC="$(date -u +%s)"
+          VERSION_CODE=$(( NOW_UTC - 1735689600 ))
+          if [ "$VERSION_CODE" -lt 10000000 ]; then
+            VERSION_CODE=10000000
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+            VERSION_NAME="${RELEASE_TAG#v}"
+          else
+            VERSION_NAME="1.0.$(( VERSION_CODE % 100000 ))"
+            RELEASE_TAG="v${VERSION_NAME}"
+          fi
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        id: debug_build
+        run: |
+          bash build-apk.sh debug
+          DEBUG_APK="$(find dist -maxdepth 1 -name 'Aperture-v*.apk' ! -name '*-release.apk' | sort | tail -n 1)"
+          if [ -z "$DEBUG_APK" ] || [ ! -f "$DEBUG_APK" ]; then
+            echo "Error: Versioned Debug APK was not found in dist/." >&2
+            ls -la dist || true
+            exit 1
+          fi
+          APK_BASE="$(basename "$DEBUG_APK" .apk)"
+          APK_SIZE="$(du -h "$DEBUG_APK" | cut -f1)"
+          APK_SHA256="$(sha256sum "$DEBUG_APK" | awk '{print $1}')"
+          echo "path=$DEBUG_APK" >> "$GITHUB_OUTPUT"
+          echo "name=$APK_BASE" >> "$GITHUB_OUTPUT"
+          echo "size=$APK_SIZE" >> "$GITHUB_OUTPUT"
+          echo "sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Debug APK artifact
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v7
         with:
-          name: aperture-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: ${{ steps.debug_build.outputs.name }}
+          path: ${{ steps.debug_build.outputs.path }}
           if-no-files-found: error
+          retention-days: 30
 
-      - name: Build Signed Release APK (when keystore secrets are configured)
-        id: release_apk
+      - name: Build Signed Release APK
+        id: release_build
+        if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'public' || github.event.inputs.build_release == 'true' || github.event_name == 'push')
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
-            KEYSTORE_PATH="$PWD/my-upload-key.jks" ./gradlew assembleRelease --no-daemon
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            bash build-apk.sh release
+            rm -f "$KEYSTORE_PATH"
+            RELEASE_APK="$(find dist -maxdepth 1 -name 'Aperture-v*-release.apk' | sort | tail -n 1)"
+            if [ -z "$RELEASE_APK" ] || [ ! -f "$RELEASE_APK" ]; then
+              echo "Error: Versioned Release APK was not found in dist/." >&2
+              exit 1
+            fi
+            REL_BASE="$(basename "$RELEASE_APK" .apk)"
+            REL_SIZE="$(du -h "$RELEASE_APK" | cut -f1)"
+            REL_SHA256="$(sha256sum "$RELEASE_APK" | awk '{print $1}')"
             echo "built=true" >> "$GITHUB_OUTPUT"
+            echo "path=$RELEASE_APK" >> "$GITHUB_OUTPUT"
+            echo "name=$REL_BASE" >> "$GITHUB_OUTPUT"
+            echo "size=$REL_SIZE" >> "$GITHUB_OUTPUT"
+            echo "sha256=$REL_SHA256" >> "$GITHUB_OUTPUT"
           else
-            echo "Keystore secrets not configured; skipping signed release APK build."
+            echo "Skipping signed Release APK: signing secrets are not set."
             echo "built=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Upload Release APK artifact
-        if: steps.release_apk.outputs.built == 'true'
+      - name: Upload Release APK
+        if: steps.release_build.outputs.built == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: aperture-release-apk
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: ignore
+          name: ${{ steps.release_build.outputs.name }}
+          path: ${{ steps.release_build.outputs.path }}
+          if-no-files-found: error
+          retention-days: 90
 
-      - name: Attach APKs to GitHub Release on version tags
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          files: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
+      - name: Write Build Summary
+        run: |
+          {
+            echo "## Aperture Android Build (${{ steps.version.outputs.tag }})"
+            echo ""
+            echo "| Build | APK File | Size | SHA-256 |"
+            echo "| :--- | :--- | :--- | :--- |"
+            echo "| Debug | \`${{ steps.debug_build.outputs.name }}.apk\` | ${{ steps.debug_build.outputs.size }} | \`${{ steps.debug_build.outputs.sha256 }}\` |"
+            if [ "${{ steps.release_build.outputs.built }}" = "true" ]; then
+              echo "| Release | \`${{ steps.release_build.outputs.name }}.apk\` | ${{ steps.release_build.outputs.size }} | \`${{ steps.release_build.outputs.sha256 }}\` |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request' && (github.event_name != 'workflow_dispatch' || github.event.inputs.publish_release != 'false')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          mapfile -t APK_FILES < <(find dist -maxdepth 1 -name 'Aperture-v*.apk' | sort)
+          if [ "${#APK_FILES[@]}" -eq 0 ]; then
+            echo "Error: No APK files found in dist/ to publish." >&2
+            exit 1
+          fi
+
+          PREV_TAG="$(git tag --list 'v*' --sort=-creatordate | grep -vxF "$TAG" | head -n 1 || true)"
+          if [ -n "$PREV_TAG" ]; then
+            RECENT_COMMITS="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'- %s (`%h`)' -n 20 || true)"
+          else
+            RECENT_COMMITS="$(git log --no-merges --pretty=format:'- %s (`%h`)' -n 10 || true)"
+          fi
+
+          NOTES_FILE="$(mktemp)"
+          {
+            echo "## Aperture ${TAG}"
+            echo ""
+            if [ -n "$RECENT_COMMITS" ]; then
+              if [ -n "$PREV_TAG" ]; then
+                echo "### Recent Changes (since ${PREV_TAG})"
+              else
+                echo "### Recent Changes"
+              fi
+              echo "$RECENT_COMMITS"
+              echo ""
+            fi
+            echo "### Downloads & Checksums"
+            echo ""
+            echo "| Build | File | Size | SHA-256 |"
+            echo "| :--- | :--- | :--- | :--- |"
+            echo "| Debug | \`${{ steps.debug_build.outputs.name }}.apk\` | ${{ steps.debug_build.outputs.size }} | \`${{ steps.debug_build.outputs.sha256 }}\` |"
+            if [ "${{ steps.release_build.outputs.built }}" = "true" ]; then
+              echo "| Release | \`${{ steps.release_build.outputs.name }}.apk\` | ${{ steps.release_build.outputs.size }} | \`${{ steps.release_build.outputs.sha256 }}\` |"
+            fi
+          } > "$NOTES_FILE"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${APK_FILES[@]}" --clobber
+            gh release edit "$TAG" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$TAG" "${APK_FILES[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "Aperture $TAG" \
+              --latest \
+              --notes-file "$NOTES_FILE" \
+              --generate-notes
+          fi
+          rm -f "$NOTES_FILE"

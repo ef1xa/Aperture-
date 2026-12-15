@@ -42,7 +42,8 @@ data class GalleryPreferences(
     val themeConfig: AppThemeConfig = AppThemeConfig(),
     val syncStorageRetention: SyncStorageRetention = SyncStorageRetention.KEEP_BOTH,
     val collectionsCustomOrder: List<String> = emptyList(),
-    val emulatorSamplesSeeded: Boolean = false
+    val emulatorSamplesSeeded: Boolean = false,
+    val rootFileManagerEnabled: Boolean = false
 ) {
     val hasCustomVaultPin: Boolean
         get() = vaultPinHash.isNotBlank() && vaultPinSalt.isNotBlank()
@@ -85,6 +86,7 @@ class GalleryPreferencesRepository(private val context: Context) {
         val SYNC_STORAGE_RETENTION = stringPreferencesKey("sync_storage_retention")
         val COLLECTIONS_CUSTOM_ORDER = stringPreferencesKey("collections_custom_order")
         val EMULATOR_SAMPLES_SEEDED = booleanPreferencesKey("emulator_samples_seeded")
+        val ROOT_FILE_MANAGER_ENABLED = booleanPreferencesKey("root_file_manager_enabled")
     }
 
     val preferencesFlow: Flow<GalleryPreferences> = context.galleryDataStore.data.map { prefs ->
@@ -190,7 +192,8 @@ class GalleryPreferencesRepository(private val context: Context) {
             themeConfig = themeConfig,
             syncStorageRetention = syncRetention,
             collectionsCustomOrder = collectionsCustomOrder,
-            emulatorSamplesSeeded = prefs[Keys.EMULATOR_SAMPLES_SEEDED] ?: false
+            emulatorSamplesSeeded = prefs[Keys.EMULATOR_SAMPLES_SEEDED] ?: false,
+            rootFileManagerEnabled = prefs[Keys.ROOT_FILE_MANAGER_ENABLED] ?: false
         )
     }
 
@@ -378,6 +381,12 @@ class GalleryPreferencesRepository(private val context: Context) {
     suspend fun setEmulatorSamplesSeeded(seeded: Boolean) {
         context.galleryDataStore.edit { prefs ->
             prefs[Keys.EMULATOR_SAMPLES_SEEDED] = seeded
+        }
+    }
+
+    suspend fun setRootFileManagerEnabled(enabled: Boolean) {
+        context.galleryDataStore.edit { prefs ->
+            prefs[Keys.ROOT_FILE_MANAGER_ENABLED] = enabled
         }
     }
 }

@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.CloudUpload
@@ -96,6 +97,8 @@ fun FoldersScreen(
     onFolderLongClick: (ScannedFolder) -> Unit,
     onOpenFolderOptions: (ScannedFolder) -> Unit,
     onConnectCameraFolder: () -> Unit,
+    isRootActive: Boolean = false,
+    onOpenRootExplorer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var folderAsList by rememberSaveable { mutableStateOf(false) }
@@ -112,6 +115,8 @@ fun FoldersScreen(
                 OnDeviceHeaderRow(
                     folderCount = folders.size,
                     folderAsList = true,
+                    isRootActive = isRootActive,
+                    onOpenRootExplorer = onOpenRootExplorer,
                     onToggleLayout = { folderAsList = false }
                 )
             }
@@ -157,6 +162,8 @@ fun FoldersScreen(
                     OnDeviceHeaderRow(
                         folderCount = folders.size,
                         folderAsList = false,
+                        isRootActive = isRootActive,
+                        onOpenRootExplorer = onOpenRootExplorer,
                         onToggleLayout = { folderAsList = true }
                     )
                 }
@@ -189,6 +196,8 @@ fun FoldersScreen(
 private fun OnDeviceHeaderRow(
     folderCount: Int,
     folderAsList: Boolean,
+    isRootActive: Boolean,
+    onOpenRootExplorer: (() -> Unit)?,
     onToggleLayout: () -> Unit
 ) {
     Row(
@@ -211,6 +220,36 @@ private fun OnDeviceHeaderRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+
+        if (isRootActive && onOpenRootExplorer != null) {
+            Surface(
+                onClick = onOpenRootExplorer,
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .testTag("collections_open_root_explorer_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AdminPanelSettings,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Root",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
         }
 
         IconButton(
@@ -641,7 +680,8 @@ internal fun FolderFileOperationsSheet(
     onLockAll: () -> Unit,
     onExportGooglePhotos: () -> Unit,
     onMoveToBin: () -> Unit,
-    onDeletePermanently: () -> Unit
+    onDeletePermanently: () -> Unit,
+    isRootActive: Boolean = false
 ) {
     val singleFolder = targetFolders.singleOrNull()
     val hasMedia = totalItemCount > 0
@@ -658,15 +698,35 @@ internal fun FolderFileOperationsSheet(
             .padding(horizontal = 20.dp)
             .padding(bottom = 28.dp)
     ) {
-        Text(
-            text = singleFolder?.name
-                ?: "${targetFolders.size} folders selected",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = singleFolder?.name
+                    ?: "${targetFolders.size} folders selected",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (isRootActive) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = stringResource(R.string.root_fm_badge_active),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = buildString {

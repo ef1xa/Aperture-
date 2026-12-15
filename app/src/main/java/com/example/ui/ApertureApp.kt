@@ -174,6 +174,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
     var showRecycleBinOverlay by remember { mutableStateOf(false) }
     var showDuplicatesOverlay by remember { mutableStateOf(false) }
     var showPrivateFolderOverlay by remember { mutableStateOf(false) }
+    var showRootExplorerOverlay by remember { mutableStateOf(false) }
     var showGooglePhotosSyncSheet by remember { mutableStateOf(false) }
     var showSearchDropdown by remember { mutableStateOf(false) }
     var activeViewerPhotoId by remember { mutableStateOf<String?>(null) }
@@ -393,6 +394,7 @@ fun ApertureApp(viewModel: GalleryViewModel) {
         enabled = editingPhoto == null &&
             activeViewerPhotoId == null &&
             !showPrivateFolderOverlay &&
+            !showRootExplorerOverlay &&
             !showSettingsOverlay &&
             !showRecycleBinOverlay &&
             !showDuplicatesOverlay &&
@@ -618,6 +620,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                             folderOpsTargets = listOf(folder)
                                         },
                                         onConnectCameraFolder = launchScanPhoneStorage,
+                                        isRootActive = uiState.isRootActive,
+                                        onOpenRootExplorer = { showRootExplorerOverlay = true },
                                         modifier = Modifier.padding(top = topChromePadding)
                                     )
                                 }
@@ -1097,8 +1101,32 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     showSettingsOverlay = false
                     viewModel.generateSamplePhotos(20)
                 },
+                rootFileManagerEnabled = uiState.rootFileManagerEnabled,
+                rootStatus = uiState.rootStatus,
+                onToggleRootFileManager = { viewModel.setRootFileManagerEnabled(it) },
+                onTestRootAccess = { viewModel.checkRootAccess(showBanner = true) },
+                onOpenRootExplorer = {
+                    showSettingsOverlay = false
+                    showRootExplorerOverlay = true
+                },
                 onOpenCloudMediaSettings = launchCloudMediaSettings,
                 onClose = { showSettingsOverlay = false }
+            )
+        }
+
+        if (showRootExplorerOverlay) {
+            RootFileExplorerOverlay(
+                rootStatus = uiState.rootStatus,
+                onCheckRootAccess = { viewModel.checkRootAccess(showBanner = true) },
+                onListDirectory = { path -> viewModel.listRootDirectory(path) },
+                onCreateDirectory = { parent, name -> viewModel.createRootDirectory(parent, name) },
+                onRenameEntry = { src, name -> viewModel.renameRootEntry(src, name) },
+                onCopyEntry = { src, destDir -> viewModel.copyRootEntry(src, destDir) },
+                onMoveEntry = { src, destDir -> viewModel.moveRootEntry(src, destDir) },
+                onDeleteEntry = { target -> viewModel.deleteRootEntry(target) },
+                onChmodEntry = { target, octal -> viewModel.chmodRootEntry(target, octal) },
+                onReadDetails = { target -> viewModel.readRootEntryDetails(target) },
+                onClose = { showRootExplorerOverlay = false }
             )
         }
 
@@ -1237,7 +1265,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                     showSelectionFileOpsSheet = false
                     deletePermanentlyInstead = true
                     photosPendingDeleteConfirm = selectedList
-                }
+                },
+                isRootActive = uiState.isRootActive
             )
         }
     }
@@ -1337,7 +1366,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                         deletePermanentlyInstead = true
                         photosPendingDeleteConfirm = targetPhotos
                     }
-                }
+                },
+                isRootActive = uiState.isRootActive
             )
         }
     }
@@ -2259,7 +2289,8 @@ private fun SelectionFileOperationsSheet(
     onPrintSelected: () -> Unit,
     onSetWallpaperSingle: (PhotoItem) -> Unit,
     onSetContactAvatarSingle: (PhotoItem) -> Unit,
-    onDeletePermanently: () -> Unit
+    onDeletePermanently: () -> Unit,
+    isRootActive: Boolean = false
 ) {
     val totalBytes = remember(selectedPhotos) { selectedPhotos.sumOf { it.sizeBytes.coerceAtLeast(0L) } }
     Column(
@@ -2270,12 +2301,31 @@ private fun SelectionFileOperationsSheet(
             .padding(horizontal = 20.dp)
             .padding(bottom = 28.dp)
     ) {
-        Text(
-            text = stringResource(R.string.action_file_operations),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.action_file_operations),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (isRootActive) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = stringResource(R.string.root_fm_badge_active),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = buildString {

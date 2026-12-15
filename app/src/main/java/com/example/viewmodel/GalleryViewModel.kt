@@ -42,6 +42,11 @@ import com.example.data.PhotoSource
 import com.example.data.PrivateVaultItem
 import com.example.data.PrivateVaultManager
 import com.example.data.RecycleBinManager
+import com.example.data.RootAccessStatus
+import com.example.data.RootFileEntry
+import com.example.data.RootFileManager
+import com.example.data.RootOperationResult
+import com.example.data.RootStatusInfo
 import com.example.data.ScanProgress
 import com.example.data.ScannedFolder
 import com.example.data.SmartSearchEngine
@@ -121,8 +126,13 @@ data class GalleryUiState(
     val isVaultUnlocked: Boolean = false,
     val isVaultActionRunning: Boolean = false,
     val hasCustomVaultPin: Boolean = false,
-    val isGeneratingSamplePhotos: Boolean = false
+    val isGeneratingSamplePhotos: Boolean = false,
+    val rootFileManagerEnabled: Boolean = false,
+    val rootStatus: RootStatusInfo = RootStatusInfo()
 ) {
+    val isRootActive: Boolean
+        get() = rootFileManagerEnabled && rootStatus.isGranted
+
     val hasActiveSmartSearch: Boolean
         get() = searchQuery.isNotBlank() ||
             smartSearchPreset != SmartSearchPreset.ALL ||
@@ -214,7 +224,8 @@ private data class InternalState(
     val vaultItems: List<PrivateVaultItem> = emptyList(),
     val isVaultUnlocked: Boolean = false,
     val isVaultActionRunning: Boolean = false,
-    val isGeneratingSamplePhotos: Boolean = false
+    val isGeneratingSamplePhotos: Boolean = false,
+    val rootStatus: RootStatusInfo = RootStatusInfo()
 )
 
 class GalleryViewModel(
@@ -224,7 +235,8 @@ class GalleryViewModel(
     private val recycleBinManager: RecycleBinManager = RecycleBinManager(application),
     private val duplicateDetector: DuplicatePhotoDetector = DuplicatePhotoDetector(application),
     private val privateVaultManager: PrivateVaultManager = PrivateVaultManager(application),
-    private val smartSearchEngine: SmartSearchEngine = SmartSearchEngine(application)
+    private val smartSearchEngine: SmartSearchEngine = SmartSearchEngine(application),
+    private val rootFileManager: RootFileManager = RootFileManager(application)
 ) : AndroidViewModel(application) {
 
     private val internalState = MutableStateFlow(InternalState())
@@ -328,7 +340,9 @@ class GalleryViewModel(
             isVaultUnlocked = state.isVaultUnlocked,
             isVaultActionRunning = state.isVaultActionRunning,
             hasCustomVaultPin = prefs.hasCustomVaultPin,
-            isGeneratingSamplePhotos = state.isGeneratingSamplePhotos
+            isGeneratingSamplePhotos = state.isGeneratingSamplePhotos,
+            rootFileManagerEnabled = prefs.rootFileManagerEnabled,
+            rootStatus = state.rootStatus
         )
     }.stateIn(
         scope = viewModelScope,
@@ -381,6 +395,10 @@ class GalleryViewModel(
                     val syncPrefsChanged = latestPreferences.exportedGooglePhotosRecords != prefs.exportedGooglePhotosRecords
                     latestPreferences = prefs
                     hasStartedInitialScan = true
+
+                    if (prefs.rootFileManagerEnabled && internalState.value.rootStatus.status == RootAccessStatus.UNCHECKED) {
+                        checkRootAccess(showBanner = false)
+                    }
 
                     if (shouldRescan) {
                         triggerRescan(prefs)
@@ -511,6 +529,107 @@ class GalleryViewModel(
         viewModelScope.launch {
             preferencesRepository.setSmartQualityFilter(enabled)
         }
+    }
+
+    fun setRootFileManagerEnabled(enabled: Boolean) {
+        AppLogger.i(AppLogCategory.MEDIA, "GalleryVM", "Root file manager mode set to $enabled")
+        viewModelScope.launch {
+            preferencesRepository.setRootFileManagerEnabled(enabled)
+        }
+        if (enabled) {
+            checkRootAccess(showBanner = true)
+        } else {
+            internalState.update {
+                it.copy(
+                    rootStatus = RootStatusInfo(
+                        status = RootAccessStatus.UNCHECKED,
+                        detailMessage = "Root mode is off. Enable it to run file operations with superuser access."
+                    ),
+                    statusBannerMessage = "Root file manager disabled"
+                )
+            }
+        }
+    }
+
+    fun checkRootAccess(showBanner: Boolean = true) {
+        viewModelScope.launch {
+            internalState.update {
+                it.copy(
+                    rootStatus = it.rootStatus.copy(
+                        status = RootAccessStatus.CHECKING,
+                        detailMessage = "Requesting superuser access (su)…"
+                    )
+                )
+            }
+            val result = rootFileManager.checkRootAccess()
+            internalState.update { state ->
+                state.copy(
+                    rootStatus = result,
+                    statusBannerMessage = if (showBanner) {
+                        when (result.status) {
+                            RootAccessStatus.GRANTED -> "Root access granted (uid=0)"
+                            RootAccessStatus.DENIED -> "Root access denied by superuser manager"
+                            RootAccessStatus.UNAVAILABLE -> "No root binary (su) detected on this device"
+                            else -> null
+                        }
+                    } else {
+                        state.statusBannerMessage
+                    }
+                )
+            }
+        }
+    }
+
+    private fun shouldUseRootOperations(): Boolean =
+        latestPreferences.rootFileManagerEnabled && internalState.value.rootStatus.isGranted
+
+    suspend fun listRootDirectory(path: String): Result<List<RootFileEntry>> {
+        val useRoot = internalState.value.rootStatus.isGranted
+        return rootFileManager.listDirectory(path, useRoot = useRoot)
+    }
+
+    suspend fun createRootDirectory(parentPath: String, name: String): RootOperationResult {
+        val res = rootFileManager.createDirectory(parentPath, name)
+        if (res.success && isStorageMediaPath(parentPath)) triggerRescan()
+        return res
+    }
+
+    suspend fun renameRootEntry(sourcePath: String, newName: String): RootOperationResult {
+        val res = rootFileManager.renameEntry(sourcePath, newName)
+        if (res.success && isStorageMediaPath(sourcePath)) triggerRescan()
+        return res
+    }
+
+    suspend fun copyRootEntry(sourcePath: String, destinationDir: String): RootOperationResult {
+        val res = rootFileManager.copyEntry(sourcePath, destinationDir)
+        if (res.success && isStorageMediaPath(destinationDir)) triggerRescan()
+        return res
+    }
+
+    suspend fun moveRootEntry(sourcePath: String, destinationDir: String): RootOperationResult {
+        val res = rootFileManager.moveEntry(sourcePath, destinationDir)
+        if (res.success && (isStorageMediaPath(sourcePath) || isStorageMediaPath(destinationDir))) {
+            triggerRescan()
+        }
+        return res
+    }
+
+    suspend fun deleteRootEntry(targetPath: String): RootOperationResult {
+        val res = rootFileManager.deleteEntry(targetPath)
+        if (res.success && isStorageMediaPath(targetPath)) triggerRescan()
+        return res
+    }
+
+    suspend fun chmodRootEntry(targetPath: String, octalMode: String): RootOperationResult {
+        return rootFileManager.chmodEntry(targetPath, octalMode)
+    }
+
+    suspend fun readRootEntryDetails(targetPath: String): RootOperationResult {
+        return rootFileManager.readEntryDetails(targetPath)
+    }
+
+    private fun isStorageMediaPath(path: String): Boolean {
+        return path.startsWith("/storage/") || path.startsWith("/sdcard")
     }
 
     fun toggleDarkTheme() {
@@ -816,7 +935,33 @@ class GalleryViewModel(
 
     private fun deletePhotosPermanentlyInternal(photos: List<PhotoItem>) {
         viewModelScope.launch {
-            val outcome = scanner.deletePhotos(photos)
+            val useRoot = shouldUseRootOperations()
+            val rootDeletedIds = mutableSetOf<String>()
+            val remainingForStandard = mutableListOf<PhotoItem>()
+
+            if (useRoot) {
+                for (photo in photos) {
+                    if (photo.source == PhotoSource.MEDIA_STORE_CAMERA && rootFileManager.deletePhotoAsRoot(photo)) {
+                        rootDeletedIds.add(photo.id)
+                    } else {
+                        remainingForStandard.add(photo)
+                    }
+                }
+            } else {
+                remainingForStandard.addAll(photos)
+            }
+
+            val outcome = if (remainingForStandard.isNotEmpty()) {
+                scanner.deletePhotos(remainingForStandard)
+            } else {
+                CameraFolderScanner.DeleteOutcome(
+                    deletedIds = emptySet(),
+                    removedImportedUris = emptySet(),
+                    removedGooglePhotosUris = emptySet(),
+                    failedCount = 0,
+                    requiresMediaStoreConsentUris = emptyList()
+                )
+            }
 
             if (outcome.removedImportedUris.isNotEmpty()) {
                 preferencesRepository.removeImportedPhotoUris(outcome.removedImportedUris)
@@ -825,8 +970,9 @@ class GalleryViewModel(
                 preferencesRepository.removeGooglePhotosUris(outcome.removedGooglePhotosUris)
             }
 
-            if (outcome.deletedIds.isNotEmpty()) {
-                removeDeletedFromInMemoryState(outcome.deletedIds, internalState.value.trashedItems)
+            val allDeletedIds = rootDeletedIds + outcome.deletedIds
+            if (allDeletedIds.isNotEmpty()) {
+                removeDeletedFromInMemoryState(allDeletedIds, internalState.value.trashedItems)
                 triggerRescan()
             }
 
@@ -838,12 +984,13 @@ class GalleryViewModel(
                     )
                 }
             } else {
-                val deletedCount = outcome.deletedIds.size
+                val deletedCount = allDeletedIds.size
+                val rootSuffix = if (rootDeletedIds.isNotEmpty()) " (root)" else ""
                 val message = when {
                     deletedCount > 0 && outcome.failedCount > 0 ->
-                        "Permanently deleted $deletedCount item${if (deletedCount == 1) "" else "s"}; ${outcome.failedCount} failed"
+                        "Permanently deleted $deletedCount item${if (deletedCount == 1) "" else "s"}$rootSuffix; ${outcome.failedCount} failed"
                     deletedCount > 0 ->
-                        "Permanently deleted $deletedCount item${if (deletedCount == 1) "" else "s"}"
+                        "Permanently deleted $deletedCount item${if (deletedCount == 1) "" else "s"}$rootSuffix"
                     outcome.failedCount > 0 ->
                         "Unable to delete. Reconnect folder with write permission in Scanner."
                     else -> null
@@ -2036,18 +2183,28 @@ class GalleryViewModel(
         onCompleted: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
-            val copiedUri = scanner.copyPhotoToFolder(photo, destinationFolderPath)
             val normalizedLabel = CameraFolderScanner
                 .normalizeDestinationRelativePath(destinationFolderPath, photo.isVideo)
                 .trimEnd('/')
-            if (copiedUri != null) {
+            val rootCopiedPath = if (shouldUseRootOperations() && photo.source == PhotoSource.MEDIA_STORE_CAMERA) {
+                rootFileManager.copyPhotoAsRoot(photo, destinationFolderPath)
+            } else {
+                null
+            }
+            val copiedUri = if (rootCopiedPath == null) {
+                scanner.copyPhotoToFolder(photo, destinationFolderPath)
+            } else {
+                null
+            }
+            if (rootCopiedPath != null || copiedUri != null) {
+                val modeTag = if (rootCopiedPath != null) " (root)" else ""
                 AppLogger.i(
                     AppLogCategory.MEDIA,
                     "GalleryVM",
-                    "Copied ${photo.displayName} to $normalizedLabel ($copiedUri)"
+                    "Copied ${photo.displayName} to $normalizedLabel$modeTag (${rootCopiedPath ?: copiedUri})"
                 )
                 internalState.update {
-                    it.copy(statusBannerMessage = "Copied to $normalizedLabel")
+                    it.copy(statusBannerMessage = "Copied to $normalizedLabel$modeTag")
                 }
                 triggerRescan()
                 onCompleted(true)
@@ -2075,6 +2232,19 @@ class GalleryViewModel(
                 }
                 onCompleted(false)
                 return@launch
+            }
+
+            if (shouldUseRootOperations() && photo.source == PhotoSource.MEDIA_STORE_CAMERA) {
+                val movedPath = rootFileManager.movePhotoAsRoot(photo, destinationFolderPath)
+                if (movedPath != null) {
+                    removeDeletedFromInMemoryState(setOf(photo.id), internalState.value.trashedItems)
+                    internalState.update {
+                        it.copy(statusBannerMessage = "Moved to $normalizedDest (root)")
+                    }
+                    triggerRescan()
+                    onCompleted(true)
+                    return@launch
+                }
             }
 
             val copiedUri = scanner.copyPhotoToFolder(photo, destinationFolderPath)
@@ -2129,26 +2299,37 @@ class GalleryViewModel(
     ) {
         if (photos.isEmpty()) return
         viewModelScope.launch {
+            val useRoot = shouldUseRootOperations()
             var copiedCount = 0
+            var rootCopiedCount = 0
             val firstVideo = photos.any { it.isVideo }
             val normalizedLabel = CameraFolderScanner
                 .normalizeDestinationRelativePath(destinationFolderPath, firstVideo)
                 .trimEnd('/')
             for (photo in photos) {
+                if (useRoot && photo.source == PhotoSource.MEDIA_STORE_CAMERA) {
+                    val dest = rootFileManager.copyPhotoAsRoot(photo, destinationFolderPath)
+                    if (dest != null) {
+                        copiedCount++
+                        rootCopiedCount++
+                        continue
+                    }
+                }
                 val uri = scanner.copyPhotoToFolder(photo, destinationFolderPath)
                 if (uri != null) copiedCount++
             }
+            val modeSuffix = if (rootCopiedCount > 0) " (root)" else ""
             AppLogger.i(
                 AppLogCategory.MEDIA,
                 "GalleryVM",
-                "Batch copied $copiedCount/${photos.size} items to $normalizedLabel"
+                "Batch copied $copiedCount/${photos.size} items to $normalizedLabel$modeSuffix"
             )
             internalState.update {
                 it.copy(
                     isSelectionMode = false,
                     selectedPhotoIds = emptySet(),
                     statusBannerMessage = if (copiedCount > 0) {
-                        "Copied $copiedCount item${if (copiedCount == 1) "" else "s"} to $normalizedLabel"
+                        "Copied $copiedCount item${if (copiedCount == 1) "" else "s"} to $normalizedLabel$modeSuffix"
                     } else {
                         "Could not copy selected items to $normalizedLabel"
                     }
@@ -2166,6 +2347,8 @@ class GalleryViewModel(
     ) {
         if (photos.isEmpty()) return
         viewModelScope.launch {
+            val useRoot = shouldUseRootOperations()
+            val rootMovedIds = mutableSetOf<String>()
             val copiedOriginals = mutableListOf<PhotoItem>()
             var skippedSameFolder = 0
             val firstVideo = photos.any { it.isVideo }
@@ -2181,13 +2364,20 @@ class GalleryViewModel(
                     skippedSameFolder++
                     continue
                 }
+                if (useRoot && photo.source == PhotoSource.MEDIA_STORE_CAMERA) {
+                    val moved = rootFileManager.movePhotoAsRoot(photo, destinationFolderPath)
+                    if (moved != null) {
+                        rootMovedIds.add(photo.id)
+                        continue
+                    }
+                }
                 val copiedUri = scanner.copyPhotoToFolder(photo, destinationFolderPath)
                 if (copiedUri != null) {
                     copiedOriginals += photo
                 }
             }
 
-            if (copiedOriginals.isEmpty()) {
+            if (rootMovedIds.isEmpty() && copiedOriginals.isEmpty()) {
                 internalState.update {
                     it.copy(
                         isSelectionMode = false,
@@ -2202,23 +2392,35 @@ class GalleryViewModel(
                 return@launch
             }
 
-            val deleteOutcome = scanner.deletePhotos(copiedOriginals)
+            val deleteOutcome = if (copiedOriginals.isNotEmpty()) {
+                scanner.deletePhotos(copiedOriginals)
+            } else {
+                CameraFolderScanner.DeleteOutcome(
+                    deletedIds = emptySet(),
+                    removedImportedUris = emptySet(),
+                    removedGooglePhotosUris = emptySet(),
+                    failedCount = 0,
+                    requiresMediaStoreConsentUris = emptyList()
+                )
+            }
             if (deleteOutcome.removedImportedUris.isNotEmpty()) {
                 preferencesRepository.removeImportedPhotoUris(deleteOutcome.removedImportedUris)
             }
             if (deleteOutcome.removedGooglePhotosUris.isNotEmpty()) {
                 preferencesRepository.removeGooglePhotosUris(deleteOutcome.removedGooglePhotosUris)
             }
-            if (deleteOutcome.deletedIds.isNotEmpty()) {
-                removeDeletedFromInMemoryState(deleteOutcome.deletedIds, internalState.value.trashedItems)
+            val totalMovedIds = rootMovedIds + deleteOutcome.deletedIds
+            if (totalMovedIds.isNotEmpty()) {
+                removeDeletedFromInMemoryState(totalMovedIds, internalState.value.trashedItems)
             }
 
-            val movedNow = deleteOutcome.deletedIds.size
+            val movedNow = totalMovedIds.size
             val pendingConsent = deleteOutcome.requiresMediaStoreConsentUris
+            val rootSuffix = if (rootMovedIds.isNotEmpty()) " (root)" else ""
             AppLogger.i(
                 AppLogCategory.MEDIA,
                 "GalleryVM",
-                "Batch move to $normalizedLabel: copied=${copiedOriginals.size}, deletedNow=$movedNow, pendingConsent=${pendingConsent.size}"
+                "Batch move to $normalizedLabel: rootMoved=${rootMovedIds.size}, copied=${copiedOriginals.size}, deletedNow=$movedNow, pendingConsent=${pendingConsent.size}"
             )
             internalState.update {
                 it.copy(
@@ -2231,7 +2433,7 @@ class GalleryViewModel(
                         pendingConsent.isNotEmpty() ->
                             "Confirm to finish moving ${pendingConsent.size} item${if (pendingConsent.size == 1) "" else "s"} to $normalizedLabel"
                         movedNow > 0 ->
-                            "Moved $movedNow item${if (movedNow == 1) "" else "s"} to $normalizedLabel"
+                            "Moved $movedNow item${if (movedNow == 1) "" else "s"} to $normalizedLabel$rootSuffix"
                         else ->
                             "Copied ${copiedOriginals.size} item${if (copiedOriginals.size == 1) "" else "s"} to $normalizedLabel (originals kept)"
                     }
@@ -2276,6 +2478,20 @@ class GalleryViewModel(
             viewModelScope.launch {
                 preferencesRepository.setCollectionsCustomOrder(updatedOrder)
             }
+        }
+        if (shouldUseRootOperations() && folderPhotos.all { it.source == PhotoSource.MEDIA_STORE_CAMERA }) {
+            viewModelScope.launch {
+                val renamedAtomically = rootFileManager.renameFolderAsRoot(folder.path, targetPath)
+                if (renamedAtomically) {
+                    internalState.update {
+                        it.copy(statusBannerMessage = "Renamed folder to ${targetPath.substringAfterLast('/')} (root)")
+                    }
+                    triggerRescan()
+                } else {
+                    movePhotosToFolder(folderPhotos, targetPath)
+                }
+            }
+            return
         }
         movePhotosToFolder(folderPhotos, targetPath)
     }

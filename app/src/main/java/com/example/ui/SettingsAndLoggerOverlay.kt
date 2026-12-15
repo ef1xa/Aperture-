@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
@@ -123,6 +124,8 @@ import com.example.data.AppThemeConfig
 import com.example.data.ConnectedTreeRoot
 import com.example.data.GooglePhotosSyncSummary
 import com.example.data.MediaStorageAccess
+import com.example.data.RootAccessStatus
+import com.example.data.RootStatusInfo
 import com.example.data.ScanProgress
 import com.example.data.SyncStorageRetention
 import com.example.data.ThemePalettePreset
@@ -189,6 +192,11 @@ fun SettingsAndLoggerOverlay(
     onExportToGooglePhotos: () -> Unit = {},
     isGeneratingSamplePhotos: Boolean = false,
     onGenerateSamplePhotos: () -> Unit = {},
+    rootFileManagerEnabled: Boolean = false,
+    rootStatus: RootStatusInfo = RootStatusInfo(),
+    onToggleRootFileManager: (Boolean) -> Unit = {},
+    onTestRootAccess: () -> Unit = {},
+    onOpenRootExplorer: () -> Unit = {},
     onOpenCloudMediaSettings: (() -> Unit)? = null,
     onClose: () -> Unit
 ) {
@@ -384,6 +392,11 @@ fun SettingsAndLoggerOverlay(
                     onExportToGooglePhotos = onExportToGooglePhotos,
                     isGeneratingSamplePhotos = isGeneratingSamplePhotos,
                     onGenerateSamplePhotos = onGenerateSamplePhotos,
+                    rootFileManagerEnabled = rootFileManagerEnabled,
+                    rootStatus = rootStatus,
+                    onToggleRootFileManager = onToggleRootFileManager,
+                    onTestRootAccess = onTestRootAccess,
+                    onOpenRootExplorer = onOpenRootExplorer,
                     onOpenCloudMediaSettings = onOpenCloudMediaSettings
                 )
             } else {
@@ -473,6 +486,11 @@ private fun LoggerSettingsTab(
     onExportToGooglePhotos: () -> Unit,
     isGeneratingSamplePhotos: Boolean,
     onGenerateSamplePhotos: () -> Unit,
+    rootFileManagerEnabled: Boolean,
+    rootStatus: RootStatusInfo,
+    onToggleRootFileManager: (Boolean) -> Unit,
+    onTestRootAccess: () -> Unit,
+    onOpenRootExplorer: () -> Unit,
     onOpenCloudMediaSettings: (() -> Unit)?
 ) {
     val bufferOptions = remember { listOf(200, 500, 1000, 2000) }
@@ -909,6 +927,82 @@ private fun LoggerSettingsTab(
                 testTag = "settings_smart_quality_switch",
                 onCheckedChange = onToggleSmartQualityFilter
             )
+
+            SettingsRowDivider()
+
+            val rootSubtitle = if (rootFileManagerEnabled) {
+                "${rootStatus.status.label} • ${rootStatus.detailMessage}"
+            } else {
+                stringResource(R.string.root_fm_enable_desc)
+            }
+            SettingsSwitchRow(
+                icon = Icons.Filled.AdminPanelSettings,
+                title = stringResource(R.string.root_fm_enable_title),
+                subtitle = rootSubtitle,
+                checked = rootFileManagerEnabled,
+                testTag = "settings_root_mode_switch",
+                onCheckedChange = onToggleRootFileManager
+            )
+
+            AnimatedVisibility(
+                visible = rootFileManagerEnabled,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(modifier = Modifier.padding(top = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onTestRootAccess,
+                            enabled = rootStatus.status != RootAccessStatus.CHECKING,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_test_root_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AdminPanelSettings,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (rootStatus.status == RootAccessStatus.CHECKING) {
+                                    "Checking…"
+                                } else {
+                                    stringResource(R.string.root_fm_test_action)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        FilledTonalButton(
+                            onClick = onOpenRootExplorer,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_open_root_explorer_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.root_fm_open_explorer),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // 4. Google Photos & Sync

@@ -324,5 +324,22 @@
     <string name="collections_reset_order">Reset</string>
     <string name="action_add_sample_photos">Add 20 Random Photos</string>
     <string name="action_adding_sample_photos">Adding 20 photos…</string>
+
+    <!-- Root File Manager -->
+    <string name="root_fm_title">Root File Manager</string>
+    <string name="root_fm_enable_title">Root File Manager (su)</string>
+    <string name="root_fm_enable_desc">Use superuser privileges for direct moves, atomic folder renames, deletions, and system browsing</string>
+    <string name="root_fm_test_action">Test Root</string>
+    <string name="root_fm_open_explorer">Root Explorer</string>
+    <string name="root_fm_badge_active">Root active</string>
+    <string name="root_fm_new_folder">New folder</string>
+    <string name="root_fm_show_hidden">Toggle hidden files</string>
+    <string name="root_fm_refresh">Refresh directory</string>
+    <string name="root_fm_parent_dir">Up one folder</string>
+    <string name="root_fm_paste_here">Paste here</string>
+    <string name="root_fm_chmod_title">Permissions (chmod)</string>
+    <string name="root_fm_properties_title">File properties</string>
+    <string name="root_fm_delete_title">Delete permanently?</string>
+    <string name="root_fm_search_placeholder">Filter files &amp; folders…</string>
 </resources>
 
