@@ -1,1 +1,2 @@
-gallery app wri some goodes
+gallery app with some goodes
+and google photos support
