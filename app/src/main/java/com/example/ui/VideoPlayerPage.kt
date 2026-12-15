@@ -200,7 +200,7 @@ fun VideoPlayerPage(
                 AppLogger.e(
                     AppLogCategory.VIDEO,
                     "VideoPlayerPage",
-                    "ExoPlayer error playing ${video.displayName}",
+                    "ExoPlayer error during video playback",
                     error
                 )
             }

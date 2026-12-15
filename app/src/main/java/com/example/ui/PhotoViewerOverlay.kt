@@ -950,7 +950,7 @@ private fun ZoomablePhotoPage(
         }
         onGainmapDetected(decoded?.hasGainmap == true)
         if (decoded?.hasGainmap == true) {
-            AppLogger.d(AppLogCategory.MEDIA, "PhotoViewer", "Ultra HDR active for ${photo.displayName}")
+            AppLogger.d(AppLogCategory.MEDIA, "PhotoViewer", "Ultra HDR active for current photo")
         }
     }
 

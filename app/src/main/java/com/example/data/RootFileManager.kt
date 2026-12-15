@@ -396,7 +396,7 @@ class RootFileManager(private val context: Context) {
         val output = idResult.output.trim()
         when {
             idResult.success && output.contains("uid=0") -> {
-                AppLogger.i(AppLogCategory.MEDIA, "RootFileManager", "Root access granted: $output")
+                AppLogger.i(AppLogCategory.MEDIA, "RootFileManager", "Root access granted")
                 RootStatusInfo(
                     status = RootAccessStatus.GRANTED,
                     suBinaryPath = detectedPath ?: "su",
@@ -407,7 +407,7 @@ class RootFileManager(private val context: Context) {
             detectedPath != null || idResult.exitCode == 1 || idResult.exitCode == 13 ||
                 output.contains("permission denied", ignoreCase = true) ||
                 idResult.message.contains("denied", ignoreCase = true) -> {
-                AppLogger.w(AppLogCategory.MEDIA, "RootFileManager", "Root access denied (exit=${idResult.exitCode}): ${idResult.message}")
+                AppLogger.w(AppLogCategory.MEDIA, "RootFileManager", "Root access denied (exit=${idResult.exitCode})")
                 RootStatusInfo(
                     status = RootAccessStatus.DENIED,
                     suBinaryPath = detectedPath,

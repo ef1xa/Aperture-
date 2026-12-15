@@ -318,7 +318,6 @@ class PrivateVaultManager(private val context: Context) {
                     val current = loadIndexLocked()
                     persistIndexLocked(movedItems + current)
                 }
-                AppLogger.i(AppLogCategory.MEDIA, TAG, "Moved ${movedItems.size} item(s) to Locked Folder")
             }
 
             MoveToVaultOutcome(
@@ -359,7 +358,6 @@ class PrivateVaultManager(private val context: Context) {
                     val current = loadIndexLocked()
                     persistIndexLocked(added + current)
                 }
-                AppLogger.i(AppLogCategory.MEDIA, TAG, "Imported ${added.size} item(s) directly into Locked Folder")
             }
             added
         }
@@ -372,7 +370,6 @@ class PrivateVaultManager(private val context: Context) {
                 val current = loadIndexLocked()
                 val updated = items + current
                 persistIndexLocked(updated)
-                AppLogger.i(AppLogCategory.MEDIA, TAG, "Committed ${items.size} MediaStore-consented item(s) to Locked Folder")
                 updated.sortedByDescending { it.lockedAtMillis }
             }
         }
@@ -444,8 +441,6 @@ class PrivateVaultManager(private val context: Context) {
                 next.sortedByDescending { it.lockedAtMillis }
             }
 
-            AppLogger.i(AppLogCategory.MEDIA, TAG, "Unlocked ${restoredIds.size} item(s) back to gallery (failed=$failedCount)")
-
             RestoreFromVaultOutcome(
                 restoredCount = restoredIds.size,
                 restoredImportedUris = restoredImportedUris,
@@ -464,7 +459,6 @@ class PrivateVaultManager(private val context: Context) {
                 val current = loadIndexLocked()
                 val remaining = current.filterNot { it.id in idsToDelete }
                 persistIndexLocked(remaining)
-                AppLogger.i(AppLogCategory.MEDIA, TAG, "Permanently deleted ${items.size} item(s) from Locked Folder")
                 remaining.sortedByDescending { it.lockedAtMillis }
             }
         }

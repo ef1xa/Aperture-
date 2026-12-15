@@ -183,8 +183,8 @@
     <string name="settings_section_logger">App Logger</string>
     <string name="settings_advanced_logger_toggle">Advanced &amp; developer tools</string>
     <string name="settings_advanced_logger_desc">Log levels, file persistence, buffer size, and emulator test tools</string>
-    <string name="settings_logger_enabled">Enable full app logging</string>
-    <string name="settings_logger_enabled_desc">Record app lifecycle, scanner, media, HDR, video, and photo editor events</string>
+    <string name="settings_logger_enabled">Enable diagnostic logging</string>
+    <string name="settings_logger_enabled_desc">Records technical app events only — filenames, paths, URIs, locations, and personal info are never collected</string>
     <string name="settings_logger_min_level">Minimum log level</string>
     <string name="settings_logger_persist_file">Save logs to device file</string>
     <string name="settings_logger_persist_file_desc">Persist rotating diagnostic logs across app restarts</string>
@@ -341,5 +341,28 @@
     <string name="root_fm_properties_title">File properties</string>
     <string name="root_fm_delete_title">Delete permanently?</string>
     <string name="root_fm_search_placeholder">Filter files &amp; folders…</string>
+
+    <!-- About Aperture -->
+    <string name="settings_section_about">About</string>
+    <string name="about_aperture_title">About Aperture</string>
+    <string name="about_aperture_row_subtitle">Version %1$s • Developed by ef1x</string>
+    <string name="about_tagline">Editorial Android photo &amp; video gallery</string>
+    <string name="about_developer_section">Developer &amp; Build</string>
+    <string name="about_developer_label">Developer</string>
+    <string name="about_developer_name">ef1x</string>
+    <string name="about_developer_role">Creator &amp; Lead Developer</string>
+    <string name="about_version_label">Version</string>
+    <string name="about_package_label">Application ID</string>
+    <string name="about_platform_label">Platform</string>
+    <string name="about_copy_build_info">Copy Build Info</string>
+    <string name="about_copied_build_info">Build info copied to clipboard</string>
+    <string name="about_highlights_section">Crafted Features</string>
+    <string name="about_copyright_section">Copyright &amp; Legal</string>
+    <string name="about_copyright_notice">© 2025–2026 ef1x. All rights reserved.</string>
+    <string name="about_copyright_body">Aperture is designed and developed by ef1x. Unauthorized copying, redistribution, or commercial reuse of this software or its brand assets without permission is prohibited.</string>
+    <string name="about_privacy_note">Your photos and videos stay private on your device storage or the cloud services you explicitly connect.</string>
+    <string name="about_opensource_title">Open-Source Foundations &amp; Trademarks</string>
+    <string name="about_opensource_body">Built with Kotlin, Jetpack Compose, Material Design 3, AndroidX, Media3 ExoPlayer, and Coil (Apache License 2.0). Android, Material Design, and Google Photos are trademarks of Google LLC.</string>
 </resources>
+
 

@@ -132,7 +132,7 @@ object GooglePhotosBridge {
                 true
             }.getOrDefault(false)
             if (persisted) {
-                AppLogger.d(AppLogCategory.GOOGLE_PHOTOS, TAG, "Persisted URI permission directly: $uri")
+                AppLogger.d(AppLogCategory.GOOGLE_PHOTOS, TAG, "Persisted cloud media URI permission")
                 return uri.toString()
             }
         }
@@ -191,11 +191,11 @@ object GooglePhotosBridge {
             AppLogger.i(
                 AppLogCategory.GOOGLE_PHOTOS,
                 TAG,
-                "Materialized Google Photos item locally: ${destFile.name} (${destFile.length()} bytes)"
+                "Materialized Google Photos item locally (${destFile.length()} bytes)"
             )
             providerUri.toString()
         }.onFailure { err ->
-            AppLogger.e(AppLogCategory.GOOGLE_PHOTOS, TAG, "Failed to import Google Photos URI: $uri", err)
+            AppLogger.e(AppLogCategory.GOOGLE_PHOTOS, TAG, "Failed to import Google Photos media item", err)
         }.getOrNull()
     }
 
@@ -402,7 +402,7 @@ object GooglePhotosBridge {
             withSafeStartFlags(context)
         }
         if (runCatching { context.startActivity(viewIntent); true }.getOrDefault(false)) {
-            AppLogger.i(AppLogCategory.GOOGLE_PHOTOS, TAG, "Opened ${photo.displayName} in Google Photos (ACTION_VIEW)")
+            AppLogger.i(AppLogCategory.GOOGLE_PHOTOS, TAG, "Opened media item in Google Photos (ACTION_VIEW)")
             return true
         }
 
@@ -414,7 +414,7 @@ object GooglePhotosBridge {
             withSafeStartFlags(context)
         }
         if (runCatching { context.startActivity(sendIntent); true }.getOrDefault(false)) {
-            AppLogger.i(AppLogCategory.GOOGLE_PHOTOS, TAG, "Sent ${photo.displayName} to Google Photos (ACTION_SEND)")
+            AppLogger.i(AppLogCategory.GOOGLE_PHOTOS, TAG, "Sent media item to Google Photos (ACTION_SEND)")
             return true
         }
 

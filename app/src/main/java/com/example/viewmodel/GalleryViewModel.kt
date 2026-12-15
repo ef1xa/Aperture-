@@ -709,7 +709,7 @@ class GalleryViewModel(
         AppLogger.d(
             AppLogCategory.NAVIGATION,
             "GalleryVM",
-            "Selected folder=${folderPath ?: "ALL"} (switchToGallery=$switchToGallery)"
+            "Selected folder filter (scope=${if (folderPath == null) "ALL" else "SINGLE"}, switchToGallery=$switchToGallery)"
         )
         internalState.update { state ->
             state.copy(
@@ -730,7 +730,7 @@ class GalleryViewModel(
         AppLogger.d(
             AppLogCategory.NAVIGATION,
             "GalleryVM",
-            "Opened folder=$folderPath with ${folderPhotoIds.size} item(s) selected"
+            "Opened folder with ${folderPhotoIds.size} item(s) selected"
         )
         internalState.update { state ->
             state.copy(
@@ -1866,7 +1866,7 @@ class GalleryViewModel(
         } else {
             "Connected $decoded for folder scanning"
         }
-        AppLogger.i(AppLogCategory.SCANNER, "GalleryVM", "Granted folder tree access: $decoded")
+        AppLogger.i(AppLogCategory.SCANNER, "GalleryVM", "Granted folder tree access")
         viewModelScope.launch {
             preferencesRepository.addConnectedTreeUri(treeUri.toString())
             internalState.update {
@@ -2104,7 +2104,7 @@ class GalleryViewModel(
                     AppLogger.w(
                         AppLogCategory.PHOTO_EDITOR,
                         "GalleryVM",
-                        "High-res export OOM for ${sourcePhoto.displayName}; retrying at 2560px",
+                        "High-res export OOM; retrying at 2560px",
                         oom
                     )
                     renderForExport(app, sourcePhoto.uri, recipe, 2560)
@@ -2125,7 +2125,7 @@ class GalleryViewModel(
                 AppLogger.e(
                     AppLogCategory.PHOTO_EDITOR,
                     "GalleryVM",
-                    "Failed to export edited photo ${sourcePhoto.displayName}",
+                    "Failed to export edited photo",
                     err
                 )
             }.getOrNull()
@@ -2134,7 +2134,7 @@ class GalleryViewModel(
                 AppLogger.i(
                     AppLogCategory.PHOTO_EDITOR,
                     "GalleryVM",
-                    "Saved edited photo copy: $savedUri"
+                    "Saved edited photo copy"
                 )
                 if (internalState.value.mediaStorageAccess == MediaStorageAccess.NONE) {
                     preferencesRepository.addImportedPhotoUris(listOf(savedUri.toString()))
@@ -2201,7 +2201,7 @@ class GalleryViewModel(
                 AppLogger.i(
                     AppLogCategory.MEDIA,
                     "GalleryVM",
-                    "Copied ${photo.displayName} to $normalizedLabel$modeTag (${rootCopiedPath ?: copiedUri})"
+                    "Copied 1 media item to destination folder$modeTag"
                 )
                 internalState.update {
                     it.copy(statusBannerMessage = "Copied to $normalizedLabel$modeTag")
@@ -2322,7 +2322,7 @@ class GalleryViewModel(
             AppLogger.i(
                 AppLogCategory.MEDIA,
                 "GalleryVM",
-                "Batch copied $copiedCount/${photos.size} items to $normalizedLabel$modeSuffix"
+                "Batch copied $copiedCount/${photos.size} items to destination folder$modeSuffix"
             )
             internalState.update {
                 it.copy(
@@ -2420,7 +2420,7 @@ class GalleryViewModel(
             AppLogger.i(
                 AppLogCategory.MEDIA,
                 "GalleryVM",
-                "Batch move to $normalizedLabel: rootMoved=${rootMovedIds.size}, copied=${copiedOriginals.size}, deletedNow=$movedNow, pendingConsent=${pendingConsent.size}"
+                "Batch move complete: rootMoved=${rootMovedIds.size}, copied=${copiedOriginals.size}, deletedNow=$movedNow, pendingConsent=${pendingConsent.size}"
             )
             internalState.update {
                 it.copy(
@@ -2468,7 +2468,7 @@ class GalleryViewModel(
         AppLogger.i(
             AppLogCategory.MEDIA,
             "GalleryVM",
-            "Renaming folder ${folder.path} -> $targetPath (${folderPhotos.size} items)"
+            "Renaming folder (${folderPhotos.size} items)"
         )
         val currentCustomOrder = latestPreferences.collectionsCustomOrder
         if (currentCustomOrder.isNotEmpty() && folder.path in currentCustomOrder) {

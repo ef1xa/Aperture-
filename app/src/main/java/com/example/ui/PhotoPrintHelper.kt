@@ -217,7 +217,7 @@ object PhotoPrintHelper {
             AppLogger.i(
                 AppLogCategory.MEDIA,
                 "PhotoPrintHelper",
-                "Launched print job '$jobTitle' (${printablePhotos.size} page(s))"
+                "Launched print job (${printablePhotos.size} page(s))"
             )
             true
         }.onFailure { err ->
@@ -327,7 +327,7 @@ object PhotoPrintHelper {
                             AppLogger.w(
                                 AppLogCategory.MEDIA,
                                 "PhotoPrintHelper",
-                                "Skipped unreadable photo at print page $pageIndex ($uri)"
+                                "Skipped unreadable photo at print page $pageIndex"
                             )
                             continue
                         }

@@ -235,7 +235,7 @@ object OfflinePhotoEditorEngine {
                 decodeLegacyBitmapWithOrientation(context, uri, maxEdgePx)
             }
         }.onFailure { err ->
-            AppLogger.e(AppLogCategory.PHOTO_EDITOR, TAG, "Failed to decode photo $uri", err)
+            AppLogger.e(AppLogCategory.PHOTO_EDITOR, TAG, "Failed to decode photo for editing", err)
         }.getOrNull() ?: return@withContext null
 
         if (decoded.config != Bitmap.Config.ARGB_8888) {

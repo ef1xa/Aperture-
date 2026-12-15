@@ -259,7 +259,7 @@ class RecycleBinManager(private val context: Context) {
                 val staged = stagePhotoCopy(photo)
                 if (staged == null) {
                     failedCount++
-                    AppLogger.w(AppLogCategory.MEDIA, TAG, "Could not stage copy for Recycle Bin: ${photo.displayName}")
+                    AppLogger.w(AppLogCategory.MEDIA, TAG, "Could not stage media copy for Recycle Bin")
                     continue
                 }
 
@@ -641,7 +641,7 @@ class RecycleBinManager(private val context: Context) {
                 null
             }
         }.onFailure { err ->
-            AppLogger.e(AppLogCategory.MEDIA, TAG, "Failed restoring ${item.displayName} to MediaStore", err)
+            AppLogger.e(AppLogCategory.MEDIA, TAG, "Failed restoring Recycle Bin item to MediaStore", err)
         }.getOrNull()
     }
 

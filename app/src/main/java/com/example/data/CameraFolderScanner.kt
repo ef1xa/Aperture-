@@ -1092,7 +1092,7 @@ class CameraFolderScanner(private val context: Context) {
             val insertedUri = runCatching {
                 resolver.insert(collection, values)
             }.onFailure { err ->
-                AppLogger.e(AppLogCategory.MEDIA, "CameraScanner", "Failed to create destination entry in $relativePath", err)
+                AppLogger.e(AppLogCategory.MEDIA, "CameraScanner", "Failed to create destination media entry", err)
             }.getOrNull() ?: return@withContext null
 
             val copied = runCatching {
@@ -1107,7 +1107,7 @@ class CameraFolderScanner(private val context: Context) {
                     } ?: false
                 }
             }.onFailure { err ->
-                AppLogger.e(AppLogCategory.MEDIA, "CameraScanner", "Failed streaming bytes for $cleanName to $relativePath", err)
+                AppLogger.e(AppLogCategory.MEDIA, "CameraScanner", "Failed streaming bytes to destination media entry", err)
             }.getOrDefault(false)
 
             if (copied) {

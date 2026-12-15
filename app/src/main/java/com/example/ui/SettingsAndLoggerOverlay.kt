@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.FilterNone
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -119,6 +120,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.AppThemeConfig
 import com.example.data.ConnectedTreeRoot
@@ -208,8 +210,9 @@ fun SettingsAndLoggerOverlay(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showThemeCustomizer by remember { mutableStateOf(false) }
+    var showAboutPage by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = !showThemeCustomizer, onBack = onClose)
+    BackHandler(enabled = !showThemeCustomizer && !showAboutPage, onBack = onClose)
 
     val shareExportedLogs: (List<AppLogEntry>) -> Unit = { entriesToShare ->
         scope.launch {
@@ -397,7 +400,8 @@ fun SettingsAndLoggerOverlay(
                     onToggleRootFileManager = onToggleRootFileManager,
                     onTestRootAccess = onTestRootAccess,
                     onOpenRootExplorer = onOpenRootExplorer,
-                    onOpenCloudMediaSettings = onOpenCloudMediaSettings
+                    onOpenCloudMediaSettings = onOpenCloudMediaSettings,
+                    onOpenAbout = { showAboutPage = true }
                 )
             } else {
                 LiveLogsTab(
@@ -422,6 +426,12 @@ fun SettingsAndLoggerOverlay(
                 onUpdateThemeConfig = onUpdateThemeConfig,
                 onResetThemeConfig = onResetThemeConfig,
                 onClose = { showThemeCustomizer = false }
+            )
+        }
+
+        if (showAboutPage) {
+            AboutApertureOverlay(
+                onClose = { showAboutPage = false }
             )
         }
     }
@@ -491,7 +501,8 @@ private fun LoggerSettingsTab(
     onToggleRootFileManager: (Boolean) -> Unit,
     onTestRootAccess: () -> Unit,
     onOpenRootExplorer: () -> Unit,
-    onOpenCloudMediaSettings: (() -> Unit)?
+    onOpenCloudMediaSettings: (() -> Unit)?,
+    onOpenAbout: () -> Unit
 ) {
     val bufferOptions = remember { listOf(200, 500, 1000, 2000) }
     var showSyncRules by remember { mutableStateOf(false) }
@@ -1545,6 +1556,22 @@ private fun LoggerSettingsTab(
                     }
                 }
             }
+        }
+
+        // 6. About
+        SettingsSectionCard(
+            title = stringResource(R.string.settings_section_about),
+            icon = Icons.Filled.Info
+        ) {
+            SettingsNavigationRow(
+                icon = Icons.Filled.Info,
+                title = stringResource(R.string.about_aperture_title),
+                subtitle = stringResource(R.string.about_aperture_row_subtitle, BuildConfig.VERSION_NAME),
+                badgeText = "v${BuildConfig.VERSION_NAME}",
+                badgeHighlighted = false,
+                testTag = "settings_about_aperture_row",
+                onClick = onOpenAbout
+            )
         }
 
         Spacer(modifier = Modifier.height(24.dp))
