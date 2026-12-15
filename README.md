@@ -1,2 +1,3 @@
-gallery app with some goodes
+gallery app with some goodies 
 and google photos support
+with photo editor
