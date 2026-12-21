@@ -256,7 +256,7 @@ fun PrivateFolderOverlay(
                         },
                         actions = {
                             if (isUnlocked) {
-                                if (isSelectionMode) {
+                                if (vaultItems.isNotEmpty()) {
                                     IconButton(
                                         onClick = {
                                             selectedIds = if (selectedIds.size == vaultItems.size) {
@@ -264,14 +264,21 @@ fun PrivateFolderOverlay(
                                             } else {
                                                 vaultItems.mapTo(HashSet()) { it.id }
                                             }
-                                        }
+                                        },
+                                        modifier = Modifier.testTag("vault_select_all_button")
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.SelectAll,
-                                            contentDescription = stringResource(R.string.action_select_all)
+                                            contentDescription = stringResource(R.string.action_select_all),
+                                            tint = if (selectedIds.size == vaultItems.size) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
                                         )
                                     }
-                                } else {
+                                }
+                                if (!isSelectionMode) {
                                     IconButton(
                                         onClick = {
                                             vaultPickerLauncher.launch(

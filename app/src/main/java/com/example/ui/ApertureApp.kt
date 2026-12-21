@@ -655,10 +655,17 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                     SelectionTopBar(
                                         selectedCount = uiState.selectedPhotoIds.size,
                                         totalCount = uiState.visiblePhotos.size,
+                                        totalLibraryCount = uiState.allPhotos.size,
+                                        isFolderSelectionBar = false,
                                         singleSelectedImage = singleSelectedImage,
                                         printablePhotoCount = printableSelectedCount,
                                         onClearSelection = { viewModel.clearSelection() },
                                         onToggleSelectAll = { viewModel.toggleSelectAllVisible() },
+                                        onSelectAllAcrossApp = if (uiState.allPhotos.size > uiState.visiblePhotos.size) {
+                                            { viewModel.selectAllPhotosAcrossApp() }
+                                        } else {
+                                            null
+                                        },
                                         onCopySelected = {
                                             if (uiState.selectedPhotos.isNotEmpty()) {
                                                 batchTransferPhotos = uiState.selectedPhotos
@@ -713,6 +720,8 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                     SelectionTopBar(
                                         selectedCount = selectedFoldersList.size,
                                         totalCount = uiState.scannedFolders.size,
+                                        totalLibraryCount = uiState.allPhotos.size,
+                                        isFolderSelectionBar = true,
                                         singleSelectedImage = null,
                                         printablePhotoCount = printableFolderPhotoCount,
                                         onClearSelection = {
@@ -723,6 +732,15 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                             val allPaths = uiState.scannedFolders.mapTo(LinkedHashSet()) { it.path }
                                             val allSelected = allPaths.isNotEmpty() && allPaths.all { it in selectedFolderPaths }
                                             selectedFolderPaths = if (allSelected) emptySet() else allPaths
+                                        },
+                                        onSelectAllAcrossApp = if (uiState.allPhotos.isNotEmpty()) {
+                                            {
+                                                isFolderSelectionMode = false
+                                                selectedFolderPaths = emptySet()
+                                                viewModel.selectAllPhotosAcrossApp()
+                                            }
+                                        } else {
+                                            null
                                         },
                                         onCopySelected = {
                                             if (selectedFoldersPhotos.isNotEmpty()) {
@@ -818,6 +836,19 @@ fun ApertureApp(viewModel: GalleryViewModel) {
                                             } else {
                                                 viewModel.enterSelectionMode()
                                             }
+                                        },
+                                        onSelectAllHere = {
+                                            if (uiState.destination == MainDestination.FOLDERS) {
+                                                isFolderSelectionMode = true
+                                                selectedFolderPaths = uiState.scannedFolders.mapTo(LinkedHashSet()) { it.path }
+                                            } else {
+                                                viewModel.toggleSelectAllVisible()
+                                            }
+                                        },
+                                        onSelectAllAcrossApp = {
+                                            isFolderSelectionMode = false
+                                            selectedFolderPaths = emptySet()
+                                            viewModel.selectAllPhotosAcrossApp()
                                         },
                                         onToggleSearch = { viewModel.setSearchActive(!uiState.isSearchActive) },
                                         onSearchChange = { viewModel.updateSearchQuery(it) },
@@ -2076,10 +2107,13 @@ private fun FloatingBottomDockContainer(
 private fun SelectionTopBar(
     selectedCount: Int,
     totalCount: Int,
+    totalLibraryCount: Int = totalCount,
+    isFolderSelectionBar: Boolean = false,
     singleSelectedImage: PhotoItem?,
     printablePhotoCount: Int,
     onClearSelection: () -> Unit,
     onToggleSelectAll: () -> Unit,
+    onSelectAllAcrossApp: (() -> Unit)? = null,
     onCopySelected: () -> Unit,
     onMoveSelected: () -> Unit,
     onLockSelected: () -> Unit,
@@ -2092,6 +2126,8 @@ private fun SelectionTopBar(
     onDeletePermanentlySelected: () -> Unit
 ) {
     var showFileOpsMenu by remember { mutableStateOf(false) }
+    val showSelectAllAcrossApp = onSelectAllAcrossApp != null &&
+        if (isFolderSelectionBar) totalLibraryCount > 0 else totalLibraryCount > totalCount
 
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
@@ -2160,7 +2196,7 @@ private fun SelectionTopBar(
             Box {
                 IconButton(
                     onClick = { showFileOpsMenu = true },
-                    enabled = selectedCount > 0,
+                    enabled = selectedCount > 0 || showSelectAllAcrossApp,
                     modifier = Modifier.testTag("selection_file_ops_menu_button")
                 ) {
                     Icon(
@@ -2172,6 +2208,32 @@ private fun SelectionTopBar(
                     expanded = showFileOpsMenu,
                     onDismissRequest = { showFileOpsMenu = false }
                 ) {
+                    if (showSelectAllAcrossApp && onSelectAllAcrossApp != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.action_select_all_across_app, totalLibraryCount),
+                                    fontWeight = FontWeight.Medium
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.SelectAll,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            onClick = {
+                                showFileOpsMenu = false
+                                onSelectAllAcrossApp()
+                            },
+                            modifier = Modifier.testTag("selection_menu_select_all_across_app")
+                        )
+                        if (selectedCount > 0) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        }
+                    }
+                    if (selectedCount > 0) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.action_copy_to)) },
                         leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
@@ -2271,6 +2333,7 @@ private fun SelectionTopBar(
                         },
                         modifier = Modifier.testTag("selection_menu_delete_permanently")
                     )
+                    }
                 }
             }
         }
@@ -2497,12 +2560,15 @@ private fun ApertureTopBar(
     onBackToPhotos: () -> Unit,
     onClearFolder: () -> Unit,
     onEnterSelection: () -> Unit,
+    onSelectAllHere: () -> Unit,
+    onSelectAllAcrossApp: () -> Unit,
     onToggleSearch: () -> Unit,
     onSearchChange: (String) -> Unit,
     onOpenSort: () -> Unit,
     onRescan: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    var showSelectMenu by remember { mutableStateOf(false) }
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.background,
@@ -2585,16 +2651,67 @@ private fun ApertureTopBar(
         actions = {
             if (!uiState.isSearchActive) {
                 if (uiState.destination == MainDestination.GALLERY) {
-                    if (uiState.visiblePhotos.isNotEmpty()) {
-                        IconButton(
-                            onClick = onEnterSelection,
-                            modifier = Modifier.testTag("top_bar_select_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Checklist,
-                                contentDescription = stringResource(R.string.action_select),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    if (uiState.allPhotos.isNotEmpty()) {
+                        Box {
+                            IconButton(
+                                onClick = { showSelectMenu = true },
+                                modifier = Modifier.testTag("top_bar_select_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Checklist,
+                                    contentDescription = stringResource(R.string.action_select),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showSelectMenu,
+                                onDismissRequest = { showSelectMenu = false }
+                            ) {
+                                if (uiState.visiblePhotos.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.action_select)) },
+                                        leadingIcon = { Icon(Icons.Filled.Checklist, contentDescription = null) },
+                                        onClick = {
+                                            showSelectMenu = false
+                                            onEnterSelection()
+                                        },
+                                        modifier = Modifier.testTag("top_bar_select_menu_enter")
+                                    )
+                                }
+                                if (uiState.visiblePhotos.isNotEmpty() && uiState.visiblePhotos.size < uiState.allPhotos.size) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(stringResource(R.string.action_select_all_here, uiState.visiblePhotos.size))
+                                        },
+                                        leadingIcon = { Icon(Icons.Filled.SelectAll, contentDescription = null) },
+                                        onClick = {
+                                            showSelectMenu = false
+                                            onSelectAllHere()
+                                        },
+                                        modifier = Modifier.testTag("top_bar_select_menu_all_visible")
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.action_select_all_photos_count, uiState.allPhotos.size),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.SelectAll,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        showSelectMenu = false
+                                        onSelectAllAcrossApp()
+                                    },
+                                    modifier = Modifier.testTag("top_bar_select_menu_all_library")
+                                )
+                            }
                         }
                     }
                     Box {
@@ -2639,16 +2756,67 @@ private fun ApertureTopBar(
                         )
                     }
                 } else {
-                    if (uiState.scannedFolders.isNotEmpty()) {
-                        IconButton(
-                            onClick = onEnterSelection,
-                            modifier = Modifier.testTag("top_bar_select_folders_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Checklist,
-                                contentDescription = stringResource(R.string.action_select),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    if (uiState.scannedFolders.isNotEmpty() || uiState.allPhotos.isNotEmpty()) {
+                        Box {
+                            IconButton(
+                                onClick = { showSelectMenu = true },
+                                modifier = Modifier.testTag("top_bar_select_folders_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Checklist,
+                                    contentDescription = stringResource(R.string.action_select),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showSelectMenu,
+                                onDismissRequest = { showSelectMenu = false }
+                            ) {
+                                if (uiState.scannedFolders.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.action_select_collections)) },
+                                        leadingIcon = { Icon(Icons.Filled.Checklist, contentDescription = null) },
+                                        onClick = {
+                                            showSelectMenu = false
+                                            onEnterSelection()
+                                        },
+                                        modifier = Modifier.testTag("top_bar_select_folders_menu_enter")
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(stringResource(R.string.action_select_all_collections_count, uiState.scannedFolders.size))
+                                        },
+                                        leadingIcon = { Icon(Icons.Filled.SelectAll, contentDescription = null) },
+                                        onClick = {
+                                            showSelectMenu = false
+                                            onSelectAllHere()
+                                        },
+                                        modifier = Modifier.testTag("top_bar_select_folders_menu_all_collections")
+                                    )
+                                }
+                                if (uiState.allPhotos.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.action_select_all_photos_count, uiState.allPhotos.size),
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.SelectAll,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        onClick = {
+                                            showSelectMenu = false
+                                            onSelectAllAcrossApp()
+                                        },
+                                        modifier = Modifier.testTag("top_bar_select_folders_menu_all_library")
+                                    )
+                                }
+                            }
                         }
                     }
                     IconButton(

@@ -49,6 +49,11 @@
     <string name="action_remove_folder">Disconnect folder</string>
     <string name="action_select">Select items</string>
     <string name="action_select_all">Select all</string>
+    <string name="action_select_all_here">Select all here (%1$d)</string>
+    <string name="action_select_all_photos_count">Select all photos (%1$d)</string>
+    <string name="action_select_collections">Select collections</string>
+    <string name="action_select_all_collections_count">Select all collections (%1$d)</string>
+    <string name="action_select_all_across_app">Select all across app (%1$d)</string>
     <string name="action_delete">Delete</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_open_maps">View on Map</string>

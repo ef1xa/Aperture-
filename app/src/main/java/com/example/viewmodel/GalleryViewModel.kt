@@ -873,6 +873,30 @@ class GalleryViewModel(
         }
     }
 
+    fun selectAllPhotosAcrossApp() {
+        val allIds = internalState.value.allPhotos.mapTo(LinkedHashSet()) { it.id }
+        if (allIds.isEmpty()) return
+        AppLogger.d(
+            AppLogCategory.UI,
+            "GalleryVM",
+            "Selected all ${allIds.size} item(s) across library"
+        )
+        internalState.update { state ->
+            state.copy(
+                destination = MainDestination.GALLERY,
+                selectedFolderPath = null,
+                mediaFilter = MediaFilter.ALL,
+                searchQuery = "",
+                isSearchActive = false,
+                smartSearchPreset = SmartSearchPreset.ALL,
+                smartSearchCamera = null,
+                smartSearchLocation = null,
+                isSelectionMode = true,
+                selectedPhotoIds = allIds
+            )
+        }
+    }
+
     fun clearSelection() {
         internalState.update {
             it.copy(

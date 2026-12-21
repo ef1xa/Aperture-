@@ -183,7 +183,12 @@ fun RecycleBinOverlay(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.SelectAll,
-                                    contentDescription = stringResource(R.string.action_select_all)
+                                    contentDescription = stringResource(R.string.action_select_all),
+                                    tint = if (isSelectionMode && selectedIds.size == trashedItems.size) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                             TextButton(
