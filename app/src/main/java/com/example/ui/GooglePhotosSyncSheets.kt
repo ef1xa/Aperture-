@@ -94,6 +94,8 @@ import com.example.data.ImportDuplicatePolicy
 import com.example.data.PhotoItem
 import com.example.data.PhotoSource
 import com.example.data.SyncStorageRetention
+import com.example.data.VideoThumbnailUtils
+import com.example.data.applyVideoThumbnailOptions
 
 private sealed interface InlineSyncPendingAction {
     data object AllLowerQuality : InlineSyncPendingAction
@@ -1025,6 +1027,10 @@ private fun InlineSyncDuplicateGroupCard(
                                 .data(photo.uri)
                                 .crossfade(true)
                                 .size(180)
+                                .applyVideoThumbnailOptions(
+                                    isVideo = photo.isVideo,
+                                    durationMillis = photo.durationMillis
+                                )
                                 .build(),
                             contentDescription = photo.displayName,
                             contentScale = ContentScale.Crop,
@@ -1477,6 +1483,10 @@ fun GooglePhotosExportSheet(
                                 .data(item.photo.uri)
                                 .crossfade(true)
                                 .size(160)
+                                .applyVideoThumbnailOptions(
+                                    isVideo = item.photo.isVideo,
+                                    durationMillis = item.photo.durationMillis
+                                )
                                 .build(),
                             contentDescription = item.photo.displayName,
                             contentScale = ContentScale.Crop,
@@ -1776,6 +1786,10 @@ fun GooglePhotosImportDuplicateSheet(
                                 .data(android.net.Uri.parse(item.persistedOrStagedUriString))
                                 .crossfade(true)
                                 .size(140)
+                                .applyVideoThumbnailOptions(
+                                    isVideo = VideoThumbnailUtils.isVideoUriString(item.fingerprint.displayName) ||
+                                        VideoThumbnailUtils.isVideoUriString(item.persistedOrStagedUriString)
+                                )
                                 .build(),
                             contentDescription = item.fingerprint.displayName,
                             contentScale = ContentScale.Crop,

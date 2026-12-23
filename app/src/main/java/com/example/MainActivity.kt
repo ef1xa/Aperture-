@@ -43,8 +43,8 @@ class MainActivity : FragmentActivity() {
             ImageLoader.Builder(applicationContext)
                 .components {
                     add(MediaStoreThumbnailFetcher.Factory(applicationContext))
-                    add(BitmapFactoryDecoder.Factory(maxParallelism = 8))
                     add(VideoFrameDecoder.Factory())
+                    add(BitmapFactoryDecoder.Factory(maxParallelism = 8))
                 }
                 .memoryCache {
                     MemoryCache.Builder(applicationContext)

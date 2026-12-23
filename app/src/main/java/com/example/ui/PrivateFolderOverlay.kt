@@ -92,6 +92,7 @@ import com.example.data.HdrImageUtils
 import com.example.data.PhotoExifDetails
 import com.example.data.PhotoItem
 import com.example.data.PrivateVaultItem
+import com.example.data.applyVideoThumbnailOptions
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -500,6 +501,7 @@ fun PrivateFolderOverlay(
                                         .data(item.vaultUri)
                                         .size(360)
                                         .crossfade(true)
+                                        .applyVideoThumbnailOptions(isVideo = item.isVideo)
                                         .build(),
                                     contentDescription = item.displayName,
                                     contentScale = ContentScale.Crop,

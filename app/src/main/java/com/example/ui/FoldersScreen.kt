@@ -83,6 +83,7 @@ import com.example.R
 import com.example.data.CollectionFolderSorter
 import com.example.data.GooglePhotosBridge
 import com.example.data.ScannedFolder
+import com.example.data.applyVideoThumbnailOptions
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -357,6 +358,7 @@ private fun FolderGridCard(
                         .data(folder.coverUri)
                         .crossfade(true)
                         .size(512)
+                        .applyVideoThumbnailOptions(isVideo = folder.coverIsVideo)
                         .build(),
                     contentDescription = folder.name,
                     contentScale = ContentScale.Crop,
@@ -553,6 +555,7 @@ private fun FolderListRow(
                         .data(folder.coverUri)
                         .crossfade(true)
                         .size(200)
+                        .applyVideoThumbnailOptions(isVideo = folder.coverIsVideo)
                         .build(),
                     contentDescription = folder.name,
                     contentScale = ContentScale.Crop,

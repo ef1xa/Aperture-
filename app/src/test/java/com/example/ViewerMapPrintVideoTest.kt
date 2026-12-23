@@ -245,4 +245,28 @@ class ViewerMapPrintVideoTest {
         assertEquals("37/1,49/1,1164/100", com.example.data.EmulatorSamplePhotoPlanner.toExifDms(37.8199))
         assertEquals("122/1,28/1,4188/100", com.example.data.EmulatorSamplePhotoPlanner.toExifDms(-122.4783))
     }
+
+    @Test
+    fun videoThumbnailUtils_selectsSafeTimestampsAndDetectsVideoUris() {
+        assertEquals(0L, com.example.data.VideoThumbnailUtils.chooseFrameTimeUs(0L))
+        assertEquals(500_000L, com.example.data.VideoThumbnailUtils.chooseFrameTimeUs(2_000L))
+        assertEquals(1_000_000L, com.example.data.VideoThumbnailUtils.chooseFrameTimeUs(20_000L))
+
+        assertEquals(
+            listOf(1_000_000L, 10_000_000L, 0L),
+            com.example.data.VideoThumbnailUtils.chooseFallbackFrameTimesUs(20_000L)
+        )
+        assertEquals(
+            listOf(1_000_000L, 0L),
+            com.example.data.VideoThumbnailUtils.chooseFallbackFrameTimesUs(0L)
+        )
+
+        assertTrue(com.example.data.VideoThumbnailUtils.isVideoUriString("content://media/external/video/media/42"))
+        assertTrue(com.example.data.VideoThumbnailUtils.isVideoUriString("content://media/external_primary/VIDEO/media/99"))
+        assertTrue(com.example.data.VideoThumbnailUtils.isVideoUriString("content://com.example.fileprovider/google_photos/clip.MP4?foo=bar"))
+        assertTrue(com.example.data.VideoThumbnailUtils.isVideoUriString("file:///storage/emulated/0/Movies/test.mov"))
+        assertFalse(com.example.data.VideoThumbnailUtils.isVideoUriString("content://media/external/images/media/42"))
+        assertFalse(com.example.data.VideoThumbnailUtils.isVideoUriString("content://com.example.fileprovider/google_photos/photo.jpg"))
+    }
 }
+

@@ -77,6 +77,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.TrashedMediaItem
+import com.example.data.applyVideoThumbnailOptions
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -419,6 +420,7 @@ fun RecycleBinOverlay(
                             model = ImageRequest.Builder(LocalContext.current)
                                 .data(item.stagedUri)
                                 .crossfade(true)
+                                .applyVideoThumbnailOptions(isVideo = item.isVideo)
                                 .build(),
                             contentDescription = item.displayName,
                             contentScale = ContentScale.Fit,
@@ -632,6 +634,7 @@ private fun TrashedItemCell(
                 .data(item.stagedUri)
                 .crossfade(true)
                 .size(360)
+                .applyVideoThumbnailOptions(isVideo = item.isVideo)
                 .build(),
             contentDescription = item.displayName,
             contentScale = ContentScale.Crop,

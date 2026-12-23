@@ -132,6 +132,7 @@ import com.example.data.DecodedViewerPhoto
 import com.example.data.HdrImageUtils
 import com.example.data.PhotoExifDetails
 import com.example.data.PhotoItem
+import com.example.data.applyVideoThumbnailOptions
 import com.example.logging.AppLogCategory
 import com.example.logging.AppLogger
 import kotlinx.coroutines.CoroutineStart
@@ -1230,10 +1231,14 @@ private fun ZoomablePhotoPage(
                 )
             } else {
                 AsyncImage(
-                    model = remember(photo.uri) {
+                    model = remember(photo.uri, photo.isVideo, photo.durationMillis) {
                         ImageRequest.Builder(context)
                             .data(photo.uri)
                             .crossfade(false)
+                            .applyVideoThumbnailOptions(
+                                isVideo = photo.isVideo,
+                                durationMillis = photo.durationMillis
+                            )
                             .build()
                     },
                     onSuccess = { success ->

@@ -123,6 +123,7 @@ import com.example.data.PhotoItem
 import com.example.data.ScannedFolder
 import com.example.data.SortOrder
 import com.example.data.ThumbnailTier
+import com.example.data.applyVideoThumbnailOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -650,13 +651,15 @@ fun FolderHighlightsCarousel(
                         .testTag("highlight_card_${folder.name.lowercase()}")
                 ) {
                     if (folder.coverUri != null) {
-                        val coverRequest = remember(folder.coverUri) {
+                        val coverRequest = remember(folder.coverUri, folder.coverIsVideo) {
                             ImageRequest.Builder(context)
                                 .data(folder.coverUri)
                                 .memoryCacheKey("folder_cover_${folder.path}")
                                 .size(320)
                                 .allowRgb565(true)
+                                .allowHardware(!folder.coverIsVideo)
                                 .crossfade(false)
+                                .applyVideoThumbnailOptions(isVideo = folder.coverIsVideo)
                                 .build()
                         }
                         AsyncImage(
@@ -2173,14 +2176,19 @@ private fun ComfortablePhotoCard(
                     }
                 )
         ) {
-            val cardRequest = remember(photo.id, photo.uri) {
+            val cardRequest = remember(photo.id, photo.uri, photo.isVideo, photo.durationMillis) {
                 ImageRequest.Builder(context)
                     .data(photo.uri)
                     .memoryCacheKey("${photo.id}_grid")
                     .placeholderMemoryCacheKey("${photo.id}_micro")
                     .allowRgb565(true)
+                    .allowHardware(!photo.isVideo)
                     .crossfade(false)
                     .size(512)
+                    .applyVideoThumbnailOptions(
+                        isVideo = photo.isVideo,
+                        durationMillis = photo.durationMillis
+                    )
                     .build()
             }
             AsyncImage(
@@ -2311,14 +2319,19 @@ private fun MasonryPhotoWall(
                     )
                     .testTag("photo_masonry_item_${photo.displayName}")
             ) {
-                val masonryRequest = remember(photo.id, photo.uri) {
+                val masonryRequest = remember(photo.id, photo.uri, photo.isVideo, photo.durationMillis) {
                     ImageRequest.Builder(context)
                         .data(photo.uri)
                         .memoryCacheKey("${photo.id}_grid")
                         .placeholderMemoryCacheKey("${photo.id}_micro")
                         .allowRgb565(true)
+                        .allowHardware(!photo.isVideo)
                         .crossfade(false)
                         .size(512)
+                        .applyVideoThumbnailOptions(
+                            isVideo = photo.isVideo,
+                            durationMillis = photo.durationMillis
+                        )
                         .build()
                 }
                 AsyncImage(

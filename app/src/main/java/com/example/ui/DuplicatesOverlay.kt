@@ -73,6 +73,7 @@ import com.example.R
 import com.example.data.DuplicateCandidate
 import com.example.data.DuplicateGroup
 import com.example.data.DuplicateMatchType
+import com.example.data.applyVideoThumbnailOptions
 import com.example.data.PhotoSource
 
 private sealed interface PendingDuplicateClean {
@@ -639,6 +640,10 @@ private fun DuplicateCandidateRow(
                     .data(photo.uri)
                     .crossfade(true)
                     .size(220)
+                    .applyVideoThumbnailOptions(
+                        isVideo = photo.isVideo,
+                        durationMillis = photo.durationMillis
+                    )
                     .build(),
                 contentDescription = photo.displayName,
                 contentScale = ContentScale.Crop,
